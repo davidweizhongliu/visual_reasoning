@@ -1,0 +1,58 @@
+import collections
+import json
+import os
+import re
+
+import yaml
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+    config = yaml.safe_load(f)
+
+PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
+
+with open(PREDICTIONS) as f:
+    records = [json.loads(line) for line in f]
+
+
+def is_correct(record):
+    prediction = record["prediction"].strip()
+    if record["answer_type"] == "mcq":
+        # The model often explains its choice ("(A) ball_2"), so compare on the
+        # first uppercase letter only.
+        match = re.search(r"[A-Z]", prediction)
+        return match is not None and match.group() == record["answer"]
+    # The model occasionally ends a number with a period ("12.").
+    return prediction.rstrip(".") == str(record["answer"])
+
+
+for record in records:
+    record["correct"] = is_correct(record)
+
+
+def report(title, groups):
+    print(f"\n{title}")
+    for name, group in sorted(groups.items()):
+        correct = sum(r["correct"] for r in group)
+        print(f"  {name:<24} {correct:>4}/{len(group):<4} {correct / len(group):6.1%}")
+
+
+overall = sum(r["correct"] for r in records)
+print(f"overall {overall}/{len(records)} {overall / len(records):.1%}")
+
+by_type = collections.defaultdict(list)
+by_source = collections.defaultdict(list)
+by_task = collections.defaultdict(list)
+for r in records:
+    by_type[r["answer_type"]].append(r)
+    by_source[r["video_source"]].append(r)
+    by_task[r["source_task"]].append(r)
+
+report("by answer type", by_type)
+report("by video source", by_source)
+report("by task", by_task)
+
+graded = PREDICTIONS.replace(".jsonl", "_graded.jsonl")
+with open(graded, "w") as f:
+    for r in records:
+        f.write(json.dumps(r) + "\n")
+print(f"\nwrote {graded}")
