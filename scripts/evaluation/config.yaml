@@ -1,0 +1,7 @@
+model: lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct
+dataset: /scratch/gpfs/KARTHIKN/dl3533/vstat_code/datasets/vstat
+out: vstat_llava_ov2_predictions.jsonl
+
+num_frames: 64
+max_pixels: 200704   # 448*448 per frame
+max_new_tokens: 64

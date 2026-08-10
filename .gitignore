@@ -1,0 +1,28 @@
+# Dataset: ~2GB of videos, cloned separately from
+# https://huggingface.co/datasets/nyu-visionx/vstat
+datasets/
+
+# Media and model weights
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.png
+*.jpg
+*.jpeg
+*.safetensors
+*.bin
+*.pt
+*.pth
+
+# Evaluation outputs
+*.jsonl
+scripts/logs/
+slurm-*.out
+
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+*.egg-info/
+.venv/

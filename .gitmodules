@@ -1,0 +1,3 @@
+[submodule "models/aria"]
+	path = models/aria
+	url = https://github.com/rhymes-ai/aria
