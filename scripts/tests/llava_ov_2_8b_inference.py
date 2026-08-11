@@ -7,9 +7,11 @@ from media_utils import DEFAULT_IMAGE, load_image
 
 DEFAULT_MODEL = "lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct"
 
-# 448*448. The video processor's own default (1605632 = 1288*1288) is far too
-# large for many frames on one GPU; the model's demo recommends this.
-DEFAULT_MAX_PIXELS = 200704
+# The video processor's own default (~1267^2). Note 200704 (448*448), which the
+# model's demo suggests for smaller GPUs, is actually the processor's
+# *min_pixels* -- using it pins every frame to the bottom of the supported
+# range. On an 80GB card the default is fine: 64 frames peaks at ~22GiB.
+DEFAULT_MAX_PIXELS = 1605632
 
 parser = argparse.ArgumentParser(description="Run LLaVA-OneVision-2 on images or a video.")
 parser.add_argument(
@@ -19,7 +21,7 @@ parser.add_argument(
     help="local image paths and/or URLs (defaults to the sample cat image)",
 )
 parser.add_argument("--video", help="local video file; decoded by the processor itself")
-parser.add_argument("--num-frames", type=int, default=32, help="frames sampled from --video")
+parser.add_argument("--num-frames", type=int, default=64, help="frames sampled from --video")
 parser.add_argument("--max-pixels", type=int, default=DEFAULT_MAX_PIXELS,
                     help="per-frame pixel budget for video; lower to fit memory")
 parser.add_argument("--prompt", default=None)
