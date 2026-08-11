@@ -1,3 +1,6 @@
 [submodule "models/aria"]
 	path = models/aria
 	url = https://github.com/rhymes-ai/aria
+[submodule "models/STAVEQ2"]
+	path = models/STAVEQ2
+	url = https://github.com/AliRasekh/STAVEQ2

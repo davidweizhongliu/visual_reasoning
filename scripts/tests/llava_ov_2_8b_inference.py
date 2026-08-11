@@ -27,7 +27,7 @@ parser.add_argument("--max-pixels", type=int, default=DEFAULT_MAX_PIXELS,
 parser.add_argument("--prompt", default=None)
 parser.add_argument("--model", default=DEFAULT_MODEL)
 parser.add_argument("--max-new-tokens", type=int, default=500)
-parser.add_argument("--temperature", type=float, default=0.9,
+parser.add_argument("--temperature", type=float, default=0,
                     help="0 selects greedy decoding (reproducible output)")
 args = parser.parse_args()
 

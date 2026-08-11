@@ -19,6 +19,8 @@ datasets/
 *.jsonl
 scripts/logs/
 slurm-*.out
+*.err
+*.out
 
 # Python
 __pycache__/
