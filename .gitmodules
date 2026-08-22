@@ -4,3 +4,12 @@
 [submodule "models/STAVEQ2"]
 	path = models/STAVEQ2
 	url = https://github.com/AliRasekh/STAVEQ2
+[submodule "models/co-tracker"]
+	path = models/co-tracker
+	url = https://github.com/facebookresearch/co-tracker
+[submodule "models/MaP"]
+	path = models/MaP
+	url = https://github.com/SunVictor23/MaP
+[submodule "models/SpaTrackerV2"]
+	path = models/SpaTrackerV2
+	url = https://github.com/henry123-boy/SpaTrackerV2

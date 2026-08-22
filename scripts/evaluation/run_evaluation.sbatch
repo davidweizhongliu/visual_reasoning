@@ -1,7 +1,8 @@
 #!/bin/bash
 #SBATCH --job-name=vstat_eval
-#SBATCH --account=karthikn
-#SBATCH --qos=gpu-short
+#SBATCH --account=pli_x
+#SBATCH --partition=pli
+#SBATCH --qos=pli-low
 #SBATCH --array=0-3
 #SBATCH --nodes=1
 #SBATCH --ntasks=1

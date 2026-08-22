@@ -5,3 +5,11 @@ out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/vstat_lla
 num_frames: 64
 max_pixels: 1605632   # the video processor's own default (~1267^2)
 max_new_tokens: 64
+
+# full_llava_ov_2_8b_evaluation_map.py: MaP motion-guided sampling + trajectory
+# marks in front of the same model, instead of uniform frame sampling.
+map_out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/vstat_llava_ov2_map_predictions.jsonl
+map_budget: 64
+map_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/MaP
+map_cotracker_ckpt: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/co-tracker/checkpoints/scaled_offline.pth
+map_tmp_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/map_tmp
