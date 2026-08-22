@@ -7,7 +7,7 @@ import yaml
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-OUT = config["out"]
+OUT = config["map_out"]
 MERGED = OUT.replace(".jsonl", "_all.jsonl")
 
 records = {}

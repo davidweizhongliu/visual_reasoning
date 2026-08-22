@@ -8,7 +8,7 @@ import yaml
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
+PREDICTIONS = config["map_out"].replace(".jsonl", "_all.jsonl")
 
 with open(PREDICTIONS) as f:
     records = [json.loads(line) for line in f]
