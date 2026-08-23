@@ -19,7 +19,7 @@ import yaml
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-PREDICTIONS = config["map_out"].replace(".jsonl", "_all.jsonl")
+PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
 
 with open(PREDICTIONS) as f:
     records = [json.loads(line) for line in f]
@@ -106,22 +106,30 @@ def aggregate_mean(values):
     return sum(values) / len(values) if values else 0.0
 
 
+summary_lines = []
+
+
+def emit(line=""):
+    print(line)
+    summary_lines.append(line)
+
+
 def report(title, groups):
-    print(f"\n{title}")
+    emit(f"\n{title}")
     for name, group in sorted(groups.items()):
         mean = aggregate_mean([r["score"] for r in group])
-        print(f"  {name:<24} {mean:6.1%}  (n={len(group)})")
+        emit(f"  {name:<24} {mean:6.1%}  (n={len(group)})")
 
 
 overall = aggregate_mean([r["score"] for r in records])
-print(f"ALL_Score_avg {overall:.1%}  (n={len(records)})")
+emit(f"ALL_Score_avg {overall:.1%}  (n={len(records)})")
 
 mcq_records = [r for r in records if r["metric"] == "MCQ_ACC"]
 numeric_records = [r for r in records if r["metric"] == "Numeric_MRA"]
 if mcq_records:
-    print(f"MCQ_ACC       {aggregate_mean([r['score'] for r in mcq_records]):.1%}  (n={len(mcq_records)})")
+    emit(f"MCQ_ACC       {aggregate_mean([r['score'] for r in mcq_records]):.1%}  (n={len(mcq_records)})")
 if numeric_records:
-    print(f"Numeric_MRA   {aggregate_mean([r['score'] for r in numeric_records]):.1%}  (n={len(numeric_records)})")
+    emit(f"Numeric_MRA   {aggregate_mean([r['score'] for r in numeric_records]):.1%}  (n={len(numeric_records)})")
 
 by_type = collections.defaultdict(list)
 by_source = collections.defaultdict(list)
@@ -140,3 +148,8 @@ with open(graded, "w") as f:
     for r in records:
         f.write(json.dumps(r) + "\n")
 print(f"\nwrote {graded}")
+
+summary = PREDICTIONS.replace(".jsonl", "_lmms_eval_summary.txt")
+with open(summary, "w") as f:
+    f.write("\n".join(summary_lines) + "\n")
+print(f"wrote {summary}")

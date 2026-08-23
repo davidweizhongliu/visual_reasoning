@@ -75,9 +75,16 @@ def map_process(video_path, tmp_path):
     tmp_path as an mp4. Returns the legend sentence describing the marks
     (empty string if no moving objects were found to mark)."""
     res = sampler.sample(video_path, budget=MAP_BUDGET)
-    groups = select_object_tracks(res.tracks, res.visibility, res.obj_vel, hw=res.frames.shape[1:3])
-    marked = draw_marks_on_frames(res.frames, res.indices, groups, res.timestamps, span="frame")
-    legend = legend_text(len(groups))
+    if res.tracks is None:
+        # Videos with <= budget tracked frames hit MotionAdaptiveSampler's
+        # "nothing to select from; return everything" path, which returns
+        # early without ever running the tracker -- there are no trajectories
+        # to mark, so fall back to the plain (unmarked) selected frames.
+        marked, legend = res.frames, ""
+    else:
+        groups = select_object_tracks(res.tracks, res.visibility, res.obj_vel, hw=res.frames.shape[1:3])
+        marked = draw_marks_on_frames(res.frames, res.indices, groups, res.timestamps, span="frame")
+        legend = legend_text(len(groups))
 
     # Selected frames are non-uniformly spaced in time (res.timestamps holds
     # the true seconds); there's no single "correct" playback fps, so this

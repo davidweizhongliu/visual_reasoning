@@ -8,7 +8,7 @@ import yaml
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-PREDICTIONS = config["map_out"].replace(".jsonl", "_all.jsonl")
+PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
 
 with open(PREDICTIONS) as f:
     records = [json.loads(line) for line in f]
@@ -29,15 +29,23 @@ for record in records:
     record["correct"] = is_correct(record)
 
 
+summary_lines = []
+
+
+def emit(line=""):
+    print(line)
+    summary_lines.append(line)
+
+
 def report(title, groups):
-    print(f"\n{title}")
+    emit(f"\n{title}")
     for name, group in sorted(groups.items()):
         correct = sum(r["correct"] for r in group)
-        print(f"  {name:<24} {correct:>4}/{len(group):<4} {correct / len(group):6.1%}")
+        emit(f"  {name:<24} {correct:>4}/{len(group):<4} {correct / len(group):6.1%}")
 
 
 overall = sum(r["correct"] for r in records)
-print(f"overall {overall}/{len(records)} {overall / len(records):.1%}")
+emit(f"overall {overall}/{len(records)} {overall / len(records):.1%}")
 
 by_type = collections.defaultdict(list)
 by_source = collections.defaultdict(list)
@@ -56,3 +64,8 @@ with open(graded, "w") as f:
     for r in records:
         f.write(json.dumps(r) + "\n")
 print(f"\nwrote {graded}")
+
+summary = PREDICTIONS.replace(".jsonl", "_summary.txt")
+with open(summary, "w") as f:
+    f.write("\n".join(summary_lines) + "\n")
+print(f"wrote {summary}")
