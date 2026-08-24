@@ -3,7 +3,7 @@ import argparse
 import torch
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-from media_utils import DEFAULT_IMAGE, load_image
+from media_utils import load_image
 
 DEFAULT_MODEL = "lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct"
 
@@ -17,8 +17,7 @@ parser = argparse.ArgumentParser(description="Run LLaVA-OneVision-2 on images or
 parser.add_argument(
     "images",
     nargs="*",
-    default=[DEFAULT_IMAGE],
-    help="local image paths and/or URLs (defaults to the sample cat image)",
+    help="local image paths and/or URLs (omit for a text-only prompt)",
 )
 parser.add_argument("--video", help="local video file; decoded by the processor itself")
 parser.add_argument("--num-frames", type=int, default=64, help="frames sampled from --video")
@@ -31,9 +30,7 @@ parser.add_argument("--temperature", type=float, default=0,
                     help="0 selects greedy decoding (reproducible output)")
 args = parser.parse_args()
 
-# argparse gives `images` its default even when --video is used, so an explicit
-# check is needed; otherwise the images would be silently dropped.
-if args.video and args.images != [DEFAULT_IMAGE]:
+if args.video and args.images:
     parser.error("pass either --video or image paths, not both")
 
 print("CUDA available:", torch.cuda.is_available())
@@ -47,12 +44,15 @@ if args.video:
     prompt = args.prompt or "Describe what happens in this video in detail."
     content = [{"type": "video"}]
     print(f"video: {args.video} ({args.num_frames} frames, max_pixels={args.max_pixels})")
-else:
+elif args.images:
     images = [load_image(p) for p in args.images]
     for path, image in zip(args.images, images):
         print(f"loaded {path} {image.size}")
     prompt = args.prompt or "Describe this image in detail."
     content = [{"type": "image"} for _ in images]
+else:
+    prompt = args.prompt or "Hello!"
+    content = []
 
 model = AutoModelForImageTextToText.from_pretrained(
     args.model,
@@ -78,8 +78,10 @@ if args.video:
         padding=True,
         num_frames=args.num_frames,
     )
-else:
+elif args.images:
     inputs = processor(text=[text], images=images, return_tensors="pt", padding=True)
+else: 
+    inputs = processor(text=[text], return_tensors="pt", padding=True)
 
 inputs = {k: (v.to(model.device) if isinstance(v, torch.Tensor) else v) for k, v in inputs.items()}
 
