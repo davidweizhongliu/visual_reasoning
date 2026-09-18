@@ -4,7 +4,10 @@ import os
 
 import yaml
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+# config.yaml sits in the evaluation/ dir, one level up from grading/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
     config = yaml.safe_load(f)
 
 OUT = config["map_out"]

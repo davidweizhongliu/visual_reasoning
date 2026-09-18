@@ -20,7 +20,10 @@ from decord import VideoReader
 from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+# config.yaml sits in the evaluation/ dir, one level up from inference/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
     config = yaml.safe_load(f)
 
 MODEL = config["model"]
@@ -40,7 +43,7 @@ VIDEO = os.environ.get("VIDEO")
 name = f"chunked_{TASK}_{CHUNK_FRAMES}f"
 if VIDEO:
     name += "_" + os.path.basename(VIDEO).replace(".mp4", "")
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".jsonl")
+OUT = os.path.join(EVAL_DIR, "results", name + ".jsonl")
 
 with open(os.path.join(DATASET, "vstat_qa_clean.json")) as f:
     dataset = json.load(f)

@@ -2,13 +2,20 @@ import collections
 import json
 import os
 import re
+import sys
 
 import yaml
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+# config.yaml sits in the evaluation/ dir, one level up from grading/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
+# Defaults to the LLaVA sweep's merged output. Pass a path to grade any other
+# file with the same schema, e.g.
+#   python grading/grade.py results/agent_predictions_fable.jsonl
+PREDICTIONS = sys.argv[1] if len(sys.argv) > 1 else config["out"].replace(".jsonl", "_all.jsonl")
 
 with open(PREDICTIONS) as f:
     records = [json.loads(line) for line in f]

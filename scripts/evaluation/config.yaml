@@ -1,6 +1,6 @@
 model: lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct
 dataset: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/datasets/vstat
-out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/vstat_llava_ov2_predictions.jsonl
+out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/results/vstat_llava_ov2_predictions.jsonl
 
 num_frames: 64
 max_pixels: 1605632   # the video processor's own default (~1267^2)
@@ -8,8 +8,44 @@ max_new_tokens: 64
 
 # full_llava_ov_2_8b_evaluation_map.py: MaP motion-guided sampling + trajectory
 # marks in front of the same model, instead of uniform frame sampling.
-map_out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/vstat_llava_ov2_map_predictions.jsonl
+map_out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/results/vstat_llava_ov2_map_predictions.jsonl
 map_budget: 64
 map_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/MaP
 map_cotracker_ckpt: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/co-tracker/checkpoints/scaled_offline.pth
 map_tmp_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/map_tmp
+
+# inference/agent_evaluation.py: coding agents instead of a bare model. Each
+# agent is handed only a video path and the question and does its own frame
+# extraction with ffmpeg, so this measures the shipped agent (harness + model),
+# not a fixed sampling pipeline. Neither underlying model accepts video input --
+# claude-fable-5-1 advertises only image_input/pdf_input and gpt-6-astra only
+# "text, image" -- so the frame extraction the agent does for itself IS the task.
+agent_dataset: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/datasets/fable_test_data
+agent_out: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/results/agent_predictions.jsonl
+agent_tmp_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/agent_tmp
+
+# One full trace per question per agent, under <trace_dir>/<agent>/. The .jsonl
+# is the verbatim event stream from the CLI (nothing dropped or truncated); the
+# .txt is a rendered transcript of the same events for reading.
+agent_trace_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/results/agent_traces
+
+# Per-question wall-clock ceiling. A hand-run carousel question took ~90s; the
+# ceiling is generous because a long video with many extracted frames can take
+# considerably longer, and a killed run is recorded as a failure, not a wrong
+# answer.
+agent_timeout: 1200
+agent_workers: 4
+
+# grading/judge.py: cheap model used to pull the final answer out of a verbose
+# agent reply before the real scorer runs. It never sees the gold answer -- it
+# normalises, it does not judge -- so scoring stays exact and unbiased.
+judge_model: claude-haiku-4-5
+
+# The two agents under test. `cmd` is the CLI, `model` the id passed to it.
+agents:
+  fable:
+    cmd: claude
+    model: claude-fable-5-1
+  astra:
+    cmd: codex
+    model: gpt-6-astra

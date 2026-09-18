@@ -1,20 +1,34 @@
 import json
 import os
+import sys
+import uuid
 
+import imageio.v3 as iio
 import torch
 import yaml
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-# Config sits next to this script, so it resolves from any working directory.
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+# config.yaml sits in the evaluation/ dir, one level up from inference/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
     config = yaml.safe_load(f)
 
 MODEL = config["model"]
 DATASET = config["dataset"]
-OUT = config["out"]
-NUM_FRAMES = config["num_frames"]
+OUT = config["map_out"]
 MAX_PIXELS = config["max_pixels"]
 MAX_NEW_TOKENS = config["max_new_tokens"]
+MAP_BUDGET = config["map_budget"]
+MAP_COTRACKER_CKPT = config["map_cotracker_ckpt"]
+MAP_TMP_DIR = config["map_tmp_dir"]
+
+# map_kit isn't pip-installed; it's a plain package directory in the MaP repo.
+sys.path.insert(0, config["map_dir"])
+from map_kit import MotionAdaptiveSampler
+from map_kit.core.track_marker import draw_marks_on_frames, legend_text, select_object_tracks
+
+os.makedirs(MAP_TMP_DIR, exist_ok=True)
 
 with open(os.path.join(DATASET, "vstat_qa_clean.json")) as f:
     dataset = json.load(f)
@@ -55,6 +69,34 @@ processor = AutoProcessor.from_pretrained(MODEL, trust_remote_code=True)
 processor.video_processor.max_pixels = MAX_PIXELS
 tokenizer = processor.tokenizer
 
+sampler = MotionAdaptiveSampler(cotracker_ckpt=MAP_COTRACKER_CKPT, segment_track=True)
+
+
+def map_process(video_path, tmp_path):
+    """Motion-guided sampling + inter-frame trajectory marks, written to
+    tmp_path as an mp4. Returns the legend sentence describing the marks
+    (empty string if no moving objects were found to mark)."""
+    res = sampler.sample(video_path, budget=MAP_BUDGET)
+    if res.tracks is None:
+        # Videos with <= budget tracked frames hit MotionAdaptiveSampler's
+        # "nothing to select from; return everything" path, which returns
+        # early without ever running the tracker -- there are no trajectories
+        # to mark, so fall back to the plain (unmarked) selected frames.
+        marked, legend = res.frames, ""
+    else:
+        groups = select_object_tracks(res.tracks, res.visibility, res.obj_vel, hw=res.frames.shape[1:3])
+        marked = draw_marks_on_frames(res.frames, res.indices, groups, res.timestamps, span="frame")
+        legend = legend_text(len(groups))
+
+    # Selected frames are non-uniformly spaced in time (res.timestamps holds
+    # the true seconds); there's no single "correct" playback fps, so this
+    # just approximates a natural-looking speed from the average spacing.
+    duration = float(res.timestamps[-1] - res.timestamps[0]) or 1.0
+    out_fps = max(1.0, (len(res.timestamps) - 1) / duration)
+    iio.imwrite(tmp_path, marked, fps=out_fps, plugin="pyav", codec="h264")
+    return legend, len(marked)
+
+
 with open(OUT, "a") as out:
     for i, q in enumerate(questions, 1):
         if key(q) in done:
@@ -71,25 +113,31 @@ with open(OUT, "a") as out:
             instruction = "Answer with the letter of the correct option only."
         else:
             instruction = "Answer with a single number only."
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "video"},
-                    {"type": "text", "text": f"{question}\n\n{instruction}"},
-                ],
-            }
-        ]
-        text = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
 
-        # A corrupt video or a long question shouldn't kill a multi-hour run.
+        tmp_path = os.path.join(MAP_TMP_DIR, f"{uuid.uuid4().hex}.mp4")
+
+        # A corrupt video, a failed tracking pass, or a long question shouldn't
+        # kill a multi-hour run.
         try:
+            legend, num_frames = map_process(os.path.join(DATASET, q["video_path"]), tmp_path)
+            prompt = f"{question}\n\n{legend}\n\n{instruction}" if legend else f"{question}\n\n{instruction}"
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "video"},
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ]
+            text = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+
             inputs = processor(
                 text=[text],
-                videos=[os.path.join(DATASET, q["video_path"])],
+                videos=[tmp_path],
                 return_tensors="pt",
                 padding=True,
-                num_frames=NUM_FRAMES,
+                num_frames=num_frames,
             )
             inputs = {k: (v.to(model.device) if isinstance(v, torch.Tensor) else v) for k, v in inputs.items()}
 
@@ -107,6 +155,9 @@ with open(OUT, "a") as out:
             print(f"[{i}/{len(questions)}] {q['video_path']} FAILED: {type(e).__name__}: {e}", flush=True)
             torch.cuda.empty_cache()
             continue
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
         out.write(json.dumps({
             "key": key(q),

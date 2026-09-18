@@ -12,14 +12,21 @@ import collections
 import json
 import os
 import re
+import sys
 
 import numpy as np
 import yaml
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")) as f:
+# config.yaml sits in the evaluation/ dir, one level up from grading/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
     config = yaml.safe_load(f)
 
-PREDICTIONS = config["out"].replace(".jsonl", "_all.jsonl")
+# Defaults to the LLaVA sweep's merged output. Pass a path to grade any other
+# file with the same schema, e.g.
+#   python grading/grade_lmms_eval.py results/agent_predictions_fable.jsonl
+PREDICTIONS = sys.argv[1] if len(sys.argv) > 1 else config["out"].replace(".jsonl", "_all.jsonl")
 
 with open(PREDICTIONS) as f:
     records = [json.loads(line) for line in f]
@@ -142,6 +149,39 @@ for r in records:
 report("by answer type", by_type)
 report("by video source", by_source)
 report("by task", by_task)
+
+# Agent runs carry columns a bare-model run doesn't, and they change how the
+# score should be read: a row that viewed no frames can only have guessed, and
+# a row that ignored the ANSWER: contract was scored by parsing prose, where the
+# last-integer rule is unreliable. Errors and timeouts score 0 by design (an
+# unanswered question is not a free pass), so their count belongs next to the
+# headline number.
+if any("images_viewed" in r for r in records):
+    emit("\nagent diagnostics")
+    errored = [r for r in records if r.get("error")]
+    no_frames = [r for r in records if not r.get("images_viewed")]
+    no_contract = [r for r in records if not r.get("answer_line_found")]
+    emit(f"  {'errored/timed out':<24} {len(errored):>4}/{len(records):<4} (scored 0)")
+    emit(f"  {'viewed no frames':<24} {len(no_frames):>4}/{len(records):<4}")
+    emit(f"  {'ignored ANSWER: format':<24} {len(no_contract):>4}/{len(records):<4}")
+
+    def mean_of(field):
+        vals = [r[field] for r in records if isinstance(r.get(field), (int, float))]
+        return sum(vals) / len(vals) if vals else 0.0
+
+    emit(f"  {'mean images viewed':<24} {mean_of('images_viewed'):>7.1f}")
+    emit(f"  {'mean reasoning tokens':<24} {mean_of('reasoning_tokens'):>7.0f}")
+    emit(f"  {'mean wall seconds':<24} {mean_of('wall_seconds'):>7.1f}")
+    spend = sum(r.get("cost_usd") or r.get("cost_usd_estimated") or 0 for r in records)
+    estimated = not any(r.get("cost_usd") for r in records)
+    emit(f"  {'total spend':<24} ${spend:>6.2f}" + ("  (estimated)" if estimated else ""))
+
+    # Accuracy restricted to rows that actually looked at something, so the
+    # headline can be compared against a perception-only subset.
+    saw = [r for r in records if r.get("images_viewed")]
+    if saw and len(saw) != len(records):
+        emit(f"  {'score on frame-viewing rows':<24} "
+             f"{aggregate_mean([r['score'] for r in saw]):>7.1%}  (n={len(saw)})")
 
 graded = PREDICTIONS.replace(".jsonl", "_lmms_eval_graded.jsonl")
 with open(graded, "w") as f:

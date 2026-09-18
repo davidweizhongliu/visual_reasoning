@@ -1,0 +1,519 @@
+"""Evaluate coding agents, rather than bare models, on the VSTAT subset.
+
+The other scripts here drive a model directly: we sample frames and hand them
+over. This one hands an agent nothing but a video path and the question, and
+lets it work the problem however it likes -- typically shelling out to ffmpeg,
+extracting frames, and viewing them. Both agents can do that: Claude Code reads
+images with its Read tool, Codex with its `view_image` tool.
+
+That difference is the point. Neither underlying model accepts video input
+(claude-fable-5-1 advertises only image_input/pdf_input; gpt-6-astra only
+"text, image"), so *something* has to turn the mp4 into frames. Here the agent
+decides how many frames, from where, and whether to go back for more -- so the
+score reflects the shipped agent, harness included, not our sampling choices.
+
+Both agents get a byte-identical prompt, the same answer contract, and an
+equivalent no-prompt permission posture. Each runs in its own throwaway
+directory holding a copy of just the one video under test. The copy matters: the
+real dataset directory also contains vstat_qa_clean.json, and an agent that
+wandered into it could read the gold answer -- the traces are complete enough to
+audit for that.
+
+Every run writes a full trace to <agent_trace_dir>/<agent>/: a verbatim .jsonl
+event stream plus a rendered .txt transcript, with every reasoning block, tool
+call, and command output kept at full length.
+
+  AGENT=fable python inference/agent_evaluation.py
+  AGENT=astra python inference/agent_evaluation.py
+
+Env knobs: AGENT (required), WORKERS, LIMIT, VIDEO, TIMEOUT.
+"""
+
+import concurrent.futures
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+
+import yaml
+
+# config.yaml sits in the evaluation/ dir, one level up from inference/, so
+# this resolves from any working directory.
+EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
+    config = yaml.safe_load(f)
+
+# DATASET/TAG let one runner serve several corpora without their results
+# colliding: the fable_test_data subset and the full VSTAT tree use different
+# video_path conventions, so mixing them in one predictions file would produce a
+# resume set spanning two key spaces.
+#   DATASET=.../datasets/vstat TAG=full  ->  agent_predictions_astra_full.jsonl
+DATASET = os.environ.get("DATASET", config["agent_dataset"])
+TAG = os.environ.get("TAG", "")
+TMP_DIR = config["agent_tmp_dir"]
+TIMEOUT = int(os.environ.get("TIMEOUT", config["agent_timeout"]))
+WORKERS = int(os.environ.get("WORKERS", config["agent_workers"]))
+
+AGENT = os.environ.get("AGENT")
+if AGENT not in config["agents"]:
+    raise SystemExit(f"set AGENT to one of {sorted(config['agents'])}")
+CLI = config["agents"][AGENT]["cmd"]
+MODEL = config["agents"][AGENT]["model"]
+
+# One output file and one trace directory per agent (and per TAG), so the
+# graders and the transcripts can be pointed at either.
+SLUG = f"{AGENT}_{TAG}" if TAG else AGENT
+OUT = config["agent_out"].replace(".jsonl", f"_{SLUG}.jsonl")
+TRACE_DIR = os.path.join(config["agent_trace_dir"], SLUG)
+
+# Optional: restrict to one video (VIDEO=carousel-0003-pt2.mp4), to questions
+# containing a substring (QGREP="complete rounds"), or to the first N, for smoke
+# tests before committing to a full paid run.
+VIDEO = os.environ.get("VIDEO")
+QGREP = os.environ.get("QGREP")
+LIMIT = int(os.environ.get("LIMIT", 0))
+
+# "detailed" asks gpt-6-astra for full reasoning summaries; "auto" and "none"
+# are the other accepted values if a model rejects it.
+CODEX_REASONING_SUMMARY = os.environ.get("CODEX_REASONING_SUMMARY", "detailed")
+
+with open(os.path.join(DATASET, "vstat_qa_clean.json")) as f:
+    dataset = json.load(f)
+
+questions = [q for task in dataset["data"].values() for q in task]
+questions = [q for q in questions if os.path.exists(os.path.join(DATASET, q["video_path"]))]
+if VIDEO:
+    questions = [q for q in questions if q["video_path"] == VIDEO]
+if QGREP:
+    questions = [q for q in questions if QGREP.lower() in q["question"].lower()]
+if LIMIT:
+    questions = questions[:LIMIT]
+
+
+# video_id is NOT unique across task folders, so key on the video path plus the
+# question text -- same convention as the other scripts here.
+def key(q):
+    return f"{q['video_path']}::{q['question']}"
+
+
+def trace_stem(q):
+    """Stable, collision-free basename for a question's trace files. A video can
+    carry several questions, so the question text is hashed in."""
+    video = os.path.splitext(os.path.basename(q["video_path"]))[0]
+    digest = hashlib.md5(q["question"].encode()).hexdigest()[:8]
+    return f"{video}__{digest}"
+
+
+done = set()
+if os.path.exists(OUT):
+    with open(OUT) as f:
+        done = {json.loads(line)["key"] for line in f}
+    print(f"resuming, {len(done)} already done")
+
+pending = [q for q in questions if key(q) not in done]
+print(f"{AGENT} ({CLI}, {MODEL}): {len(pending)} of {len(questions)} questions to run, "
+      f"{WORKERS} at a time, {TIMEOUT}s ceiling each")
+print(f"traces -> {TRACE_DIR}")
+
+os.makedirs(TMP_DIR, exist_ok=True)
+os.makedirs(TRACE_DIR, exist_ok=True)
+
+# Trailing "ANSWER: x" line. Agents narrate their reasoning, and that prose
+# frequently ends with an unrelated number -- one hand-run answer closed with
+# "not any laps from a part 1", which a naive last-integer parse scores as 1.
+# An explicit contract avoids marking correct answers wrong. findall + [-1]
+# because the agent may quote the format line before honouring it.
+ANSWER_LINE = re.compile(r"^[ \t>*-]*ANSWER:\s*(.+?)\s*$", re.M)
+
+
+def build_prompt(q, video_name):
+    """Byte-identical for both agents apart from the video filename."""
+    question = q["question"]
+    if q["answer_type"] == "mcq":
+        # Most questions already embed the options, but some do not.
+        if "(A)" not in question:
+            options = "\n".join(
+                f"({chr(65 + i)}) {c}" for i, c in enumerate(q["choices"])
+            )
+            question = f"{question}\n\n{options}"
+        instruction = "Answer with the letter of the correct option."
+    else:
+        instruction = "Answer with a single number."
+
+    return (
+        f"The video file {video_name} is in your working directory.\n\n"
+        f"Watch it and answer this question:\n\n{question}\n\n"
+        f"{instruction}\n\n"
+        "End your reply with a final line in exactly this form, nothing after it:\n"
+        "ANSWER: <your answer>"
+    )
+
+
+def stream_cli(cmd, cwd, trace_path):
+    """Run cmd and tee its JSONL stdout into trace_path as each line arrives.
+
+    Streaming rather than buffering means a run that times out or dies still
+    leaves a usable partial trace on disk, which is where the interesting
+    failures live. A watchdog timer does the killing, so a silently hung agent
+    is caught even though no further lines arrive to check a deadline against.
+    """
+    events = []
+    with open(trace_path, "w") as trace:
+        proc = subprocess.Popen(
+            # stdin must be closed: `codex exec` treats a piped stdin as extra
+            # instructions and blocks indefinitely waiting for EOF, which looks
+            # exactly like a hung model (no output, no CPU).
+            cmd, cwd=cwd, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1,
+        )
+        timer = threading.Timer(TIMEOUT, proc.kill)
+        timer.start()
+        try:
+            for line in proc.stdout:
+                trace.write(line)
+                trace.flush()
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    events.append(json.loads(stripped))
+                except json.JSONDecodeError:
+                    # Keep non-JSON chatter rather than dropping it.
+                    events.append({"_unparsed": stripped})
+            proc.wait()
+        finally:
+            timer.cancel()
+        stderr = proc.stderr.read()
+
+    if proc.returncode is not None and proc.returncode < 0:
+        raise TimeoutError(f"killed after {TIMEOUT}s")
+    if proc.returncode != 0:
+        raise RuntimeError(f"exit {proc.returncode}: {stderr.strip()[:400]}")
+    return events
+
+
+def blocks_to_text(content):
+    """Render one assistant/user message's content blocks. Nothing is truncated:
+    the whole point of the trace is to keep every thought and every command."""
+    lines = []
+    for block in content if isinstance(content, list) else []:
+        kind = block.get("type")
+        if kind == "text":
+            lines.append(f"[text]\n{block.get('text', '')}")
+        elif kind == "thinking":
+            # Fable 5.1 never returns its raw chain of thought -- only a
+            # summary, and only when display is "summarized". Blocks that come
+            # back empty are labelled rather than rendered as a blank heading,
+            # so an empty block is visibly "the API withheld this", not "the
+            # agent thought nothing".
+            thought = block.get("thinking", "")
+            lines.append(f"[thinking]\n{thought}" if thought
+                         else "[thinking: withheld by API - no summary returned]")
+        elif kind == "tool_use":
+            args = json.dumps(block.get("input", {}), indent=2)
+            lines.append(f"[tool_use: {block.get('name')}]\n{args}")
+        elif kind == "tool_result":
+            body = block.get("content")
+            if not isinstance(body, str):
+                body = json.dumps(body, indent=2)
+            lines.append(f"[tool_result]\n{body}")
+        else:
+            lines.append(f"[{kind}]\n{json.dumps(block, indent=2)}")
+    return lines
+
+
+# Frames the agent viewed come back as base64 and accounted for 97% of the
+# first trace we rendered -- 2MB of payload around 60KB of reasoning. The .jsonl
+# keeps them verbatim (they are the evidence of what the agent actually saw);
+# the .txt swaps them for a size marker so the transcript is readable.
+BASE64_BLOB = re.compile(r"[A-Za-z0-9+/]{256,}={0,2}")
+
+
+def elide_base64(text):
+    return BASE64_BLOB.sub(
+        lambda m: f"<base64 payload: {len(m.group()):,} chars elided>", text
+    )
+
+
+# Codex writes the authoritative transcript here. `codex exec --json` is only a
+# partial view: it omits custom_tool_call items, which is where code-mode tool
+# calls (`tools.view_image(...)`) live -- so an agent can look at an image
+# without the event stream showing anything at all.
+CODEX_HOME = os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
+
+
+def find_codex_rollout(thread_id):
+    """Rollouts are named rollout-<timestamp>-<thread_id>.jsonl. Matching on
+    thread_id rather than picking the newest file matters: with WORKERS > 1
+    several sessions are open at once and finish interleaved."""
+    if not thread_id:
+        return None
+    hits = glob.glob(
+        os.path.join(CODEX_HOME, "sessions", "**", f"*{thread_id}*.jsonl"),
+        recursive=True,
+    )
+    return hits[0] if hits else None
+
+
+def count_images_viewed(node):
+    """Images that actually reached the model. Claude returns them as `image`
+    blocks inside tool results; Codex code-mode returns them as `input_image`
+    blocks in custom_tool_call_output. A structural walk, deliberately not a
+    grep for a tool name -- the tool name is precisely what Codex's --json
+    stream leaves out, which is how an earlier version of this script concluded
+    the agent never looked at anything."""
+    if isinstance(node, dict):
+        hit = 1 if node.get("type") in ("image", "input_image") else 0
+        return hit + sum(count_images_viewed(v) for v in node.values())
+    if isinstance(node, list):
+        return sum(count_images_viewed(v) for v in node)
+    return 0
+
+
+def render_trace(events, header):
+    """Human-readable transcript. Unrecognised events are pretty-printed whole
+    rather than skipped, so the .txt stays a faithful view of the .jsonl even
+    when a CLI changes its event schema."""
+    lines = [header, "=" * len(header), ""]
+    for event in events:
+        kind = event.get("type", "?")
+
+        # Claude Code stream-json: assistant/user turns carry content blocks.
+        if kind in ("assistant", "user") and isinstance(event.get("message"), dict):
+            for rendered in blocks_to_text(event["message"].get("content")):
+                lines.append(f"--- {kind} {rendered}")
+            continue
+
+        # Codex session rollout: the real content hangs off "payload". This is
+        # the only place code-mode tool calls and viewed images appear.
+        payload = event.get("payload")
+        if isinstance(payload, dict):
+            ptype = payload.get("type", "?")
+            if ptype == "custom_tool_call":
+                lines.append(f"--- {ptype}: {payload.get('name')}\n"
+                             f"{payload.get('input', '')}")
+            elif ptype == "custom_tool_call_output":
+                body = payload.get("output")
+                lines.append(f"--- {ptype}\n"
+                             f"{body if isinstance(body, str) else json.dumps(body, indent=2)}")
+            elif ptype == "reasoning":
+                lines.append(f"--- reasoning\n{payload.get('text', '')}")
+            else:
+                lines.append(f"--- {kind} [{ptype}]\n{json.dumps(payload, indent=2)}")
+            continue
+
+        # Codex --json: the payload of interest hangs off "item".
+        item = event.get("item")
+        if isinstance(item, dict):
+            lines.append(f"--- {kind} [{item.get('type', '?')}]\n"
+                         f"{json.dumps(item, indent=2)}")
+            continue
+
+        lines.append(f"--- {kind}\n{json.dumps(event, indent=2)}")
+    return elide_base64("\n\n".join(lines)) + "\n"
+
+
+def run_claude(prompt, workdir, trace_path):
+    """--bare keeps this machine's CLAUDE.md, hooks, memory and keychain out of
+    the run, so the score isn't a function of the operator's local config.
+    bypassPermissions is what makes it answer without ever asking.
+
+    --thinking-display summarized asks the API for reasoning summaries. Without
+    it the CLI's default leaves most thinking blocks empty (8 of 15 on the first
+    carousel run) -- the tokens are spent and billed either way, display only
+    controls what comes back, so this changes the trace and not the behaviour.
+    """
+    events = stream_cli(
+        [
+            CLI, "-p", prompt,
+            "--model", MODEL,
+            "--output-format", "stream-json",
+            "--verbose",
+            "--permission-mode", "bypassPermissions",
+            "--thinking-display", "summarized",
+            "--bare",
+        ],
+        workdir, trace_path,
+    )
+
+    final = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    usage = final.get("usage") or {}
+    return events, final.get("result", ""), {
+        "cost_usd": final.get("total_cost_usd"),
+        "num_turns": final.get("num_turns"),
+        "duration_ms": final.get("duration_ms"),
+        "usage": usage,
+        "reasoning_tokens": (usage.get("output_tokens_details") or {}).get("thinking_tokens"),
+        "images_viewed": count_images_viewed(events),
+        # stream-json carries the whole conversation, so unlike Codex there is
+        # no second, more complete source to reconcile against.
+        "trace_complete": True,
+    }
+
+
+def run_codex(prompt, workdir, trace_path):
+    """--ignore-user-config is the counterpart to Claude's --bare (auth still
+    comes from CODEX_HOME, so the sidebar's API key is picked up).
+    --dangerously-bypass-approvals-and-sandbox is the counterpart to
+    bypassPermissions: never prompts, and leaves both agents equally
+    unrestricted rather than handicapping one with a sandbox the other lacks.
+    Each run is confined to a throwaway workdir regardless.
+
+    Deliberately NOT --ephemeral: that suppresses the session rollout, which is
+    the only complete transcript. The rollout is copied next to the trace and is
+    what gets rendered, because --json alone hides every image the agent viewed.
+    """
+    last_message = os.path.join(workdir, "_final.txt")
+    events = stream_cli(
+        [
+            CLI, "exec", prompt,
+            "-m", MODEL,
+            "-C", workdir,
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--json",
+            # Counterpart to Claude's --thinking-display summarized: ask for
+            # reasoning summaries in the event stream. Logging only -- effort is
+            # deliberately left at the shipped default so this doesn't change
+            # how hard the agent works.
+            "-c", f"model_reasoning_summary={CODEX_REASONING_SUMMARY}",
+            "-o", last_message,
+        ],
+        workdir, trace_path,
+    )
+
+    # Codex reports tokens but not dollars, so cost is derived from the
+    # published gpt-6-astra rates ($10/MTok in, $50/MTok out, $1/MTok cached)
+    # and flagged estimated -- Claude Code returns a real total_cost_usd.
+    usage = next(
+        (e["usage"] for e in reversed(events)
+         if e.get("type") == "turn.completed" and isinstance(e.get("usage"), dict)),
+        {},
+    )
+    meta = {"usage": usage} if usage else {}
+    if usage:
+        cached = usage.get("cached_input_tokens", 0)
+        uncached = max(usage.get("input_tokens", 0) - cached, 0)
+        meta["cost_usd_estimated"] = round(
+            uncached * 10e-6 + cached * 1e-6 + usage.get("output_tokens", 0) * 50e-6, 6
+        )
+        meta["reasoning_tokens"] = usage.get("reasoning_output_tokens")
+
+    # Pull the authoritative transcript across from CODEX_HOME and render that
+    # instead of the --json stream.
+    thread_id = next(
+        (e.get("thread_id") for e in events if e.get("type") == "thread.started"), None
+    )
+    rollout = find_codex_rollout(thread_id)
+    render_events = events
+    if rollout:
+        local = os.path.join(os.path.dirname(trace_path), "rollout.jsonl")
+        shutil.copy2(rollout, local)
+        with open(local) as f:
+            render_events = [json.loads(l) for l in f if l.strip().startswith("{")]
+        meta["trace_rollout"] = local
+    meta["images_viewed"] = count_images_viewed(render_events)
+    meta["trace_complete"] = bool(rollout)
+
+    if os.path.exists(last_message):
+        with open(last_message) as f:
+            return render_events, f.read().strip(), meta
+
+    # Fall back to the last message-ish event if the file never appeared.
+    for event in reversed(events):
+        item = event.get("item") or {}
+        if item.get("type") in ("agent_message", "assistant_message"):
+            return render_events, str(item.get("text") or item.get("content") or "").strip(), meta
+    return render_events, "", meta
+
+
+RUNNERS = {"fable": run_claude, "astra": run_codex}
+
+write_lock = threading.Lock()
+out_file = open(OUT, "a")
+counter = {"n": 0}
+
+
+def evaluate(q):
+    video_name = os.path.basename(q["video_path"])
+    # One directory per question rather than a flat pile: a video carries
+    # several questions and each produces two or three files, so the flat
+    # layout interleaved unrelated runs.
+    trace_dir = os.path.join(TRACE_DIR, trace_stem(q))
+    os.makedirs(trace_dir, exist_ok=True)
+    trace_jsonl = os.path.join(trace_dir, "events.jsonl")
+    trace_txt = os.path.join(trace_dir, "transcript.txt")
+    workdir = os.path.join(TMP_DIR, f"{AGENT}_{uuid.uuid4().hex}")
+    os.makedirs(workdir, exist_ok=True)
+
+    started = time.monotonic()
+    events, raw, meta, error = [], "", {}, None
+    try:
+        # Copy rather than symlink: a symlink leaks the dataset directory, which
+        # holds the answer key, to anything that calls readlink.
+        shutil.copy2(os.path.join(DATASET, q["video_path"]), os.path.join(workdir, video_name))
+        prompt = build_prompt(q, video_name)
+        events, raw, meta = RUNNERS[AGENT](prompt, workdir, trace_jsonl)
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        # stream_cli already flushed whatever arrived before the failure.
+        if os.path.exists(trace_jsonl):
+            with open(trace_jsonl) as f:
+                events = [json.loads(l) for l in f if l.strip().startswith("{")]
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    header = (f"{AGENT} / {MODEL} | {video_name} | {q['source_task']}\n"
+              f"Q: {q['question']}\n"
+              f"gold: {q['answer']!r}"
+              + (f"\nERROR: {error}" if error else ""))
+    with open(trace_txt, "w") as f:
+        f.write(render_trace(events, header))
+
+    matches = ANSWER_LINE.findall(raw)
+    # Keep the full reply as the prediction when the contract was ignored, so
+    # the graders' own extractors still have something to work with.
+    prediction = matches[-1].strip() if matches else raw
+
+    record = {
+        "key": key(q),
+        "agent": AGENT,
+        "model": MODEL,
+        "video_id": q["video_id"],
+        "video_path": q["video_path"],
+        "video_source": q["video_source"],
+        "source_task": q["source_task"],
+        "answer_type": q["answer_type"],
+        "answer": q["answer"],
+        "prediction": prediction,
+        "answer_line_found": bool(matches),
+        "raw_response": raw,
+        "wall_seconds": round(time.monotonic() - started, 1),
+        "trace_jsonl": trace_jsonl,
+        "trace_txt": trace_txt,
+        "error": error,
+        **meta,
+    }
+
+    with write_lock:
+        out_file.write(json.dumps(record) + "\n")
+        out_file.flush()
+        counter["n"] += 1
+        status = error or f"{prediction!r} (gold {q['answer']!r})"
+        print(f"[{counter['n']}/{len(pending)}] {video_name} "
+              f"{record['wall_seconds']}s: {status}", flush=True)
+
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    list(pool.map(evaluate, pending))
+
+out_file.close()
+print(f"\nwrote {OUT}")

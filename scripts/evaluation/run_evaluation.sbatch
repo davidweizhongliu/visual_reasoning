@@ -37,7 +37,7 @@ echo
 
 # The script resumes from its own shard file, so resubmitting after a timeout
 # picks up where the previous job stopped.
-python "$SLURM_SUBMIT_DIR/full_llava_ov_2_8b_evaluation.py"
+python "$SLURM_SUBMIT_DIR/inference/full_llava_ov_2_8b_evaluation.py"
 
 echo
 echo "end: $(date)"
