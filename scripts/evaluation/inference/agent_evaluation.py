@@ -87,6 +87,21 @@ with open(os.path.join(DATASET, "vstat_qa_clean.json")) as f:
     dataset = json.load(f)
 
 questions = [q for task in dataset["data"].values() for q in task]
+
+
+# video_id is NOT unique across task folders, so key on the video path plus the
+# question text -- same convention as the other scripts here.
+def key(q):
+    return f"{q['video_path']}::{q['question']}"
+
+
+# A 1-based index over every question in the QA file, in file order, assigned
+# BEFORE any filtering so it does not shift with VIDEO/QGREP/LIMIT or with which
+# videos happen to be on disk. It gives trace directories a sort order matching
+# the dataset (and so a predictions file sorted by `index`), and makes them
+# unique without needing a hash.
+INDEX = {key(q): i for i, q in enumerate(questions, 1)}
+
 questions = [q for q in questions if os.path.exists(os.path.join(DATASET, q["video_path"]))]
 if VIDEO:
     questions = [q for q in questions if q["video_path"] == VIDEO]
@@ -96,18 +111,18 @@ if LIMIT:
     questions = questions[:LIMIT]
 
 
-# video_id is NOT unique across task folders, so key on the video path plus the
-# question text -- same convention as the other scripts here.
-def key(q):
-    return f"{q['video_path']}::{q['question']}"
-
-
 def trace_stem(q):
-    """Stable, collision-free basename for a question's trace files. A video can
-    carry several questions, so the question text is hashed in."""
+    """Readable, ordered, collision-free directory name for one question.
+
+    `<index>__<task>__<video>`, e.g. 0042__basketball__0001_pt1. The index
+    leads so `ls` matches dataset order; the task is included because in the
+    full VSTAT tree the identifying part of video_path is the directory
+    (videos/youtube/basketball/0001_pt1.mp4) and the basename alone is a bare
+    "0001_pt1" that recurs under many tasks. The index also guarantees
+    uniqueness, so the question-text hash this used to carry is unnecessary.
+    """
     video = os.path.splitext(os.path.basename(q["video_path"]))[0]
-    digest = hashlib.md5(q["question"].encode()).hexdigest()[:8]
-    return f"{video}__{digest}"
+    return f"{INDEX[key(q)]:04d}__{q['source_task']}__{video}"
 
 
 done = set()
@@ -484,6 +499,10 @@ def evaluate(q):
     prediction = matches[-1].strip() if matches else raw
 
     record = {
+        # Dataset-order position, mirrored in the trace directory name. Rows are
+        # appended in completion order, which under WORKERS>1 is not dataset
+        # order -- sort by this to line the file up with `ls` of the traces.
+        "index": INDEX[key(q)],
         "key": key(q),
         "agent": AGENT,
         "model": MODEL,
