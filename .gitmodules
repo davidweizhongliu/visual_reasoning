@@ -13,3 +13,6 @@
 [submodule "models/SpaTrackerV2"]
 	path = models/SpaTrackerV2
 	url = https://github.com/henry123-boy/SpaTrackerV2
+[submodule "models/deepseek-harness"]
+	path = models/deepseek-harness
+	url = https://github.com/deepseek-ai/deepseek-harness.git
