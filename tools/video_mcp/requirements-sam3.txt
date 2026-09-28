@@ -1,0 +1,6 @@
+# Additional runtime imports for the current SAM3 checkout; install in the
+# sam3 conda environment after installing SAM3 and its matching CUDA PyTorch.
+# SAM3 currently imports pkg_resources, removed by newer setuptools releases.
+setuptools==80.9.0
+pycocotools==2.0.11
+psutil==7.2.2

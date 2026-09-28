@@ -37,11 +37,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
 
 import yaml
+from pathlib import Path
 
 # config.yaml sits in the evaluation/ dir, one level up from inference/, so
 # this resolves from any working directory.
@@ -55,7 +57,10 @@ with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
 # resume set spanning two key spaces.
 #   DATASET=.../datasets/vstat TAG=full  ->  agent_predictions_astra_full.jsonl
 DATASET = os.environ.get("DATASET", config["agent_dataset"])
-TAG = os.environ.get("TAG", "")
+VIDEO_TOOLS = os.environ.get("AGENT") == "deepseek" and os.environ.get("DEEPSEEK_VIDEO_TOOLS") == "1"
+TAG = os.environ.get("TAG", "video_tools_autonomous" if VIDEO_TOOLS else "")
+if VIDEO_TOOLS and not TAG:
+    raise SystemExit("Set a nonempty TAG for video-tool evaluations to keep baseline results separate")
 TMP_DIR = config["agent_tmp_dir"]
 TIMEOUT = int(os.environ.get("TIMEOUT", config["agent_timeout"]))
 WORKERS = int(os.environ.get("WORKERS", config["agent_workers"]))
@@ -147,8 +152,15 @@ os.makedirs(TRACE_DIR, exist_ok=True)
 ANSWER_LINE = re.compile(r"^[ \t>*-]*ANSWER:\s*(.+?)\s*$", re.M)
 
 
+PROMPT_SUFFIX = (config["agents"][AGENT].get("prompt_suffix") or "").strip()
+
+
 def build_prompt(q, video_name):
-    """Byte-identical for both agents apart from the video filename."""
+    """Identical across agents apart from the video filename and an optional
+    per-agent suffix. The suffix exists solely to counter behaviour an agent
+    actually exhibited (see agents.<name>.prompt_suffix in config.yaml); any
+    agent without one gets the original wording unchanged, so results produced
+    before a suffix was added remain comparable for those agents."""
     question = q["question"]
     if q["answer_type"] == "mcq":
         # Most questions already embed the options, but some do not.
@@ -161,13 +173,24 @@ def build_prompt(q, video_name):
     else:
         instruction = "Answer with a single number."
 
-    return (
+    prompt = (
         f"The video file {video_name} is in your working directory.\n\n"
         f"Watch it and answer this question:\n\n{question}\n\n"
         f"{instruction}\n\n"
         "End your reply with a final line in exactly this form, nothing after it:\n"
         "ANSWER: <your answer>"
     )
+    # Appended before the answer-format contract would be lost at the end, so
+    # the required final line stays the last thing the model reads.
+    if PROMPT_SUFFIX:
+        prompt = (
+            f"The video file {video_name} is in your working directory.\n\n"
+            f"Watch it and answer this question:\n\n{question}\n\n"
+            f"{instruction}\n\n{PROMPT_SUFFIX}\n\n"
+            "End your reply with a final line in exactly this form, nothing after it:\n"
+            "ANSWER: <your answer>"
+        )
+    return prompt
 
 
 def stream_cli(cmd, cwd, trace_path):
@@ -304,6 +327,33 @@ def render_trace(events, header):
         if kind in ("assistant", "user") and isinstance(event.get("message"), dict):
             for rendered in blocks_to_text(event["message"].get("content")):
                 lines.append(f"--- {kind} {rendered}")
+            continue
+
+        # DeepSeek Harness session log: reasoning and tool calls hang off
+        # data.message.content; tool results carry an `image` block per frame
+        # the agent actually viewed.
+        if kind in ("assistant/message", "tool/result", "user/message"):
+            data = event.get("data") or {}
+            message = data.get("message") or {}
+            for block in message.get("content") or []:
+                btype = block.get("type")
+                if btype == "reasoning":
+                    lines.append(f"--- reasoning\n{block.get('text', '')}")
+                elif btype == "tool-call":
+                    lines.append(f"--- tool-call: {block.get('name')}\n"
+                                 f"{block.get('arguments', '')}")
+                elif btype == "tool-result":
+                    body = json.dumps(block.get("content"), indent=2)
+                    lines.append(f"--- tool-result"
+                                 f"{' (ERROR)' if block.get('isError') else ''}\n{body}")
+                elif btype == "text":
+                    lines.append(f"--- {message.get('role', kind)}\n{block.get('text', '')}")
+                else:
+                    lines.append(f"--- {btype}\n{json.dumps(block, indent=2)}")
+            continue
+        if kind == "tool/call":
+            d = event.get("data") or {}
+            lines.append(f"--- tool/call: {d.get('name')}\n{d.get('arguments', '')}")
             continue
 
         # Codex session rollout: the real content hangs off "payload". This is
@@ -450,7 +500,227 @@ def run_codex(prompt, workdir, trace_path):
     return render_events, "", meta
 
 
-RUNNERS = {"fable": run_claude, "astra": run_codex}
+DSH_PACKAGE = os.environ.get("DSH_PACKAGE", config.get("deepseek_package", "@deepseek-ai/dsh"))
+DSH_PATCH = config.get("deepseek_patch")
+DSH_HOME = config.get("deepseek_dsh_home")
+DSH_VIDEO_TOOL_DIR = os.path.abspath(os.path.join(EVAL_DIR, "../../tools/video_mcp"))
+if VIDEO_TOOLS:
+    sys.path.insert(0, DSH_VIDEO_TOOL_DIR)
+STAGE_SAM3 = VIDEO_TOOLS and os.environ.get("DEEPSEEK_STAGE_SAM3", "0") == "1"
+SAM3_RESULTS_DIR = os.environ.get(
+    "DEEPSEEK_SAM3_RESULTS_DIR", os.path.join(DSH_VIDEO_TOOL_DIR, "sam3_outputs")
+)
+SAM3_INDEX = None
+if STAGE_SAM3 and not os.path.isdir(SAM3_RESULTS_DIR):
+    if "DEEPSEEK_SAM3_RESULTS_DIR" in os.environ:
+        raise SystemExit(f"SAM3 results directory does not exist: {SAM3_RESULTS_DIR}")
+    print(f"SAM3 staging disabled: default results directory does not exist: {SAM3_RESULTS_DIR}")
+    STAGE_SAM3 = False
+if STAGE_SAM3:
+    sys.path.insert(0, DSH_VIDEO_TOOL_DIR)
+    from sam3_stage import Sam3ResultIndex
+    SAM3_INDEX = Sam3ResultIndex(Path(SAM3_RESULTS_DIR))
+    print(f"indexed {sum(map(len, SAM3_INDEX.by_hash.values()))} completed SAM3 result(s) "
+          f"from {SAM3_RESULTS_DIR}")
+    for warning in SAM3_INDEX.skipped:
+        print(f"skipping unsafe/invalid SAM3 result: {warning}")
+
+
+def add_video_tools_prompt(prompt):
+    from tracking_workflow import TRACKING_GUIDANCE
+
+    evidence = (
+        "Video inspection and on-demand tracking tools are available. Decide which objects "
+        "need tracking from the question and frames. Use mcp__video__sam3_submit with your "
+        "chosen text prompts, or a point_xy and prompt_frame selected from original frames "
+        "or a candidate you selected with video_motion_candidates and reviewed with "
+        "mcp__video__video_motion_inspect (submit motion_report_id and candidate_id). "
+        "Submission starts or reuses a Slurm GPU job. Continue visual analysis while it queues; "
+        "use mcp__video__sam3_status (wait_seconds up to 30), then "
+        "mcp__video__sam3_tracks with the completed results_path. Never treat a pending "
+        "request as tracking evidence. Tracks may drift; verify against original frames.\n\n"
+        + TRACKING_GUIDANCE
+    )
+    marker = "End your reply with a final line in exactly this form, nothing after it:"
+    if marker not in prompt:
+        raise ValueError("answer contract marker missing from prompt")
+    return prompt.replace(marker, f"{evidence}\n\n{marker}", 1)
+
+
+def add_staged_results_prompt(prompt, staged):
+    if not staged:
+        return prompt
+    paths = "\n".join(f"- {path}" for path in staged)
+    evidence = (
+        "Precomputed SAM3 tracking results for this exact video are available:\n"
+        f"{paths}\n"
+        "Use mcp__video__sam3_tracks with one of these result paths when identity or "
+        "mask evidence could help. Track labels and motion seeds are hypotheses, may "
+        "drift or be incorrect, and do not by themselves establish an event. Compare "
+        "them with the original video frames."
+    )
+    marker = "End your reply with a final line in exactly this form, nothing after it:"
+    if marker not in prompt:
+        raise ValueError("answer contract marker missing from prompt")
+    return prompt.replace(marker, f"{evidence}\n\n{marker}", 1)
+
+
+def find_dsh_session(workdir):
+    """Select the parent session; delegated agents share its workspace directory."""
+    if not DSH_HOME:
+        return None
+    mangled = "--" + workdir.strip("/").replace("/", "-") + "--"
+    hits = glob.glob(os.path.join(DSH_HOME, "sessions", mangled, "*",
+                                  "session.v3.jsonl.zstd"))
+    roots = []
+    for path in hits:
+        raw = subprocess.run(["zstd", "-dc", path], capture_output=True,
+                             check=True, timeout=30).stdout
+        header = json.loads(raw.splitlines()[0])
+        if header.get("type") == "session" and not header.get("parentSession"):
+            roots.append(path)
+    if len(roots) > 1 or (hits and not roots):
+        raise RuntimeError("Cannot uniquely identify the parent DeepSeek session")
+    return roots[0] if roots else None
+
+
+def run_deepseek(prompt, workdir, trace_path):
+    """DeepSeek Harness headless. stdout is the final message and stderr is
+    diagnostics, but neither is the real record: the authoritative transcript is
+    a zstd-compressed JSONL session log under DSH_HOME, carrying every reasoning
+    block, tool call, tool result, per-step usage, and -- unlike Codex -- the
+    provider/model that actually served each message.
+
+    The published CLI has no --json flag (that exists only in the alpha), so the
+    session log is the only structured source. It is decompressed next to the
+    trace and rendered from there.
+    """
+    env = dict(os.environ)
+    if DSH_HOME:
+        env["DSH_HOME"] = DSH_HOME
+
+    # These agents write their own numpy to analyse frames, and numpy's BLAS
+    # spawns one thread per core: a single question was observed at 1104% CPU
+    # and 37.9GB RSS, and three of those concurrently would exceed the ~108GB
+    # cgroup memory cap and OOM the runner itself. Capping the thread pools
+    # bounds the blast radius without constraining what the agent may compute.
+    env.update({
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+        "VECLIB_MAXIMUM_THREADS": "1",
+    })
+
+    cmd = [CLI, "-y", DSH_PACKAGE, "--profile", "headless"]
+    if DSH_PATCH:
+        cmd += ["--patch", DSH_PATCH]
+    if VIDEO_TOOLS:
+        python = os.path.join(DSH_VIDEO_TOOL_DIR, ".venv/bin/python")
+        if not os.path.isfile(python):
+            raise RuntimeError("Video MCP environment is missing; see tools/video_mcp/README.md")
+        env["VR_VIDEO_TOOL_DIR"] = DSH_VIDEO_TOOL_DIR
+        cmd += ["--patch", os.path.join(DSH_VIDEO_TOOL_DIR, "deepseek.patch.yml")]
+    cmd.append(prompt)
+
+    # stdout is the final message and only appears at the end, but stderr
+    # carries progress. It is pointed straight at a file so the OS writes it
+    # live: a long run stays observable, and a killed one still leaves partial
+    # evidence on disk. Buffering both in memory would make a slow run
+    # indistinguishable from a hang, which is the mistake this replaces.
+    trace_dir = os.path.dirname(trace_path)
+    stdout_path = os.path.join(trace_dir, "stdout.txt")
+    stderr_path = os.path.join(trace_dir, "stderr.txt")
+    meta = {}
+    with open(stderr_path, "w") as errfile:
+        proc = subprocess.Popen(
+            cmd, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=errfile, text=True,
+        )
+        # Watchdog rather than a deadline checked on output: a silently hung
+        # run produces nothing to check against.
+        timer = threading.Timer(TIMEOUT, proc.kill)
+        timer.start()
+        try:
+            stdout, _ = proc.communicate()
+        finally:
+            timer.cancel()
+
+    with open(stdout_path, "w") as f:
+        f.write(stdout or "")
+
+    # A timeout kills the npx wrapper, but the node grandchild survives and
+    # often finishes anyway; communicate() keeps draining the inherited pipe
+    # until it exits, so stdout can hold a complete answer even though the
+    # wrapper's return code says killed. Treat the answer as authoritative when
+    # one is present -- discarding it threw away 6 of 8 real answers -- and
+    # record that the ceiling was hit rather than pretending the run was clean.
+    killed = proc.returncode is not None and proc.returncode < 0
+    if killed and not ANSWER_LINE.search(stdout or ""):
+        raise TimeoutError(f"killed after {TIMEOUT}s, no answer on stdout")
+    if killed:
+        meta["timed_out"] = True
+    # A killed process exits non-zero (-9), so the generic failure check below
+    # must not also fire on it -- otherwise the answer just rescued above is
+    # discarded a second time, which is exactly what happened on the first
+    # clean run: 5 of 6 "failures" had a complete answer sitting in stdout.
+    elif proc.returncode != 0:
+        with open(stderr_path) as f:
+            tail = f.read()[-400:]
+        raise RuntimeError(f"exit {proc.returncode}: {tail.strip()}")
+    raw = (stdout or "").strip()
+
+    session = find_dsh_session(workdir)
+    events = []
+    if session:
+        local = os.path.join(os.path.dirname(trace_path), "session.jsonl")
+        with open(local, "wb") as out:
+            subprocess.run(["zstd", "-dc", session], stdout=out, check=True)
+        with open(local) as f:
+            events = [json.loads(l) for l in f if l.strip().startswith("{")]
+        meta["trace_session"] = local
+
+    usage = {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0}
+    models, steps = set(), 0
+    for event in events:
+        if event.get("type") != "assistant/message":
+            continue
+        steps += 1
+        for field, value in (event["data"].get("usage") or {}).items():
+            if field in usage:
+                usage[field] += value
+        source = (event["data"].get("message") or {}).get("source") or {}
+        if source.get("model"):
+            models.add(source["model"])
+
+    meta.update({
+        "usage": usage,
+        "num_turns": steps,
+        "images_viewed": count_images_viewed(events),
+        "reasoning_tokens": None,  # dsh reports no separate reasoning count
+        # Attested by the transcript rather than by what we asked for.
+        "model_served": sorted(models) or None,
+        "harness_package": DSH_PACKAGE,
+        "external_video_tools": VIDEO_TOOLS,
+        "trace_complete": bool(session),
+    })
+    # Flash-series rates from config, not Astra's. Cache hits are ~50x cheaper
+    # than misses and dominate the token count on long agentic runs, so that one
+    # rate drives almost the whole figure. Peak hours bill at double, and the
+    # peak windows are not pinned down here, so both bounds are recorded and the
+    # true cost lies between them.
+    rates = config.get("deepseek_rates_per_mtok") or {}
+    offpeak = (
+        usage["cacheReadTokens"] * rates.get("cache_hit", 0) / 1e6
+        + max(usage["inputTokens"], 0) * rates.get("cache_miss", 0) / 1e6
+        + usage["outputTokens"] * rates.get("output", 0) / 1e6
+    )
+    meta["cost_usd_offpeak"] = round(offpeak, 6)
+    meta["cost_usd_peak"] = round(offpeak * config.get("deepseek_peak_multiplier", 2), 6)
+    return events, raw, meta
+
+
+RUNNERS = {"fable": run_claude, "astra": run_codex, "deepseek": run_deepseek}
 
 write_lock = threading.Lock()
 out_file = open(OUT, "a")
@@ -474,9 +744,15 @@ def evaluate(q):
     try:
         # Copy rather than symlink: a symlink leaks the dataset directory, which
         # holds the answer key, to anything that calls readlink.
-        shutil.copy2(os.path.join(DATASET, q["video_path"]), os.path.join(workdir, video_name))
-        prompt = build_prompt(q, video_name)
+        source_video = os.path.join(DATASET, q["video_path"])
+        shutil.copy2(source_video, os.path.join(workdir, video_name))
+        staged = SAM3_INDEX.stage(Path(source_video), Path(workdir)) if SAM3_INDEX else []
+        prompt = add_staged_results_prompt(build_prompt(q, video_name), staged)
+        if VIDEO_TOOLS:
+            prompt = add_video_tools_prompt(prompt)
         events, raw, meta = RUNNERS[AGENT](prompt, workdir, trace_jsonl)
+        if staged:
+            meta["sam3_results"] = staged
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
         # stream_cli already flushed whatever arrived before the failure.
@@ -484,6 +760,21 @@ def evaluate(q):
             with open(trace_jsonl) as f:
                 events = [json.loads(l) for l in f if l.strip().startswith("{")]
     finally:
+        request_log = Path(workdir) / "sam3_requests.json"
+        if request_log.is_file() and not request_log.is_symlink():
+            try:
+                meta["sam3_requests"] = json.loads(request_log.read_text())["requests"]
+                shutil.copy2(request_log, Path(trace_dir) / "sam3_requests.json")
+            except (OSError, ValueError, KeyError) as exc:
+                meta["sam3_request_log_error"] = str(exc)
+        motion_log = Path(workdir) / "motion_requests.json"
+        if motion_log.is_file() and not motion_log.is_symlink():
+            try:
+                motion_audit = json.loads(motion_log.read_text())
+                meta["motion_events"] = motion_audit["events"]
+                shutil.copy2(motion_log, Path(trace_dir) / "motion_requests.json")
+            except (OSError, ValueError, KeyError) as exc:
+                meta["motion_request_log_error"] = str(exc)
         shutil.rmtree(workdir, ignore_errors=True)
 
     header = (f"{AGENT} / {MODEL} | {video_name} | {q['source_task']}\n"

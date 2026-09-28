@@ -1,0 +1,12 @@
+# The launcher supplies a checkout-specific path; no credentials are stored here.
+- insert:
+    - id: mcp-video
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: video
+        transport: stdio
+        command: !!js process.env.VR_VIDEO_TOOL_DIR + '/.venv/bin/python'
+        args: !!js "[process.env.VR_VIDEO_TOOL_DIR + '/server.py', '--workspace', process.cwd()]"
+        cwd: !!js process.cwd()
+        toolCallTimeoutMs: 120000
+        failOnStartupError: true

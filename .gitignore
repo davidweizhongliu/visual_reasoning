@@ -3,6 +3,9 @@
 datasets/
 scripts/evaluation/results/
 scripts/evaluation/docs
+models/sam3
+tools/video_mcp/sam3_outputs
+tools/video_mcp/sam3_jobs
 # Media and model weights
 *.mp4
 *.avi
@@ -16,7 +19,14 @@ scripts/evaluation/docs
 *.pt
 *.pth
 
-# Evaluation outputs
+# Generated frame arrays and raw grayscale dumps
+*.npy
+*.npz
+*.gray
+
+# Evaluation outputs and disposable agent workspaces
+/scripts/evaluation/dsh_ws/
+/scripts/evaluation/agent_tmp/
 *.jsonl
 scripts/logs/
 slurm-*.out

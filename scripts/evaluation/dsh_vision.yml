@@ -1,0 +1,14 @@
+# Route the agent to DeepSeek's multimodal model.
+#
+# The default headless profile uses `deepseek-flash`. `deepseek-v4-flash-vision-exp`
+# is the V4-Flash backbone plus a vision tower, and is served by the API even
+# though /v1/models does not list it (that listing, and the "supported API model
+# names" error text, both omit experimental models -- verified by a direct 200).
+#
+# `provider` must be restated: a patch entry REPLACES the target's config rather
+# than merging into it, so omitting it fails loading with
+# "$.provider missing required value".
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4-flash-vision-exp
