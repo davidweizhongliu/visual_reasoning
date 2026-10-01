@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -64,6 +65,15 @@ if VIDEO_TOOLS and not TAG:
 TMP_DIR = config["agent_tmp_dir"]
 TIMEOUT = int(os.environ.get("TIMEOUT", config["agent_timeout"]))
 WORKERS = int(os.environ.get("WORKERS", config["agent_workers"]))
+SAM3_WAIT_SECONDS = int(os.environ.get("VR_SAM3_WAIT_SECONDS", "0")) if VIDEO_TOOLS else 0
+EVIDENCE_MAX_REPAIRS = int(os.environ.get("VR_EVIDENCE_MAX_REPAIRS", "3")) if VIDEO_TOOLS else 0
+if not 0 <= EVIDENCE_MAX_REPAIRS <= 20:
+    raise SystemExit("VR_EVIDENCE_MAX_REPAIRS must be 0..20")
+if not 0 <= SAM3_WAIT_SECONDS <= 86400:
+    raise SystemExit("VR_SAM3_WAIT_SECONDS must be 0..86400")
+if SAM3_WAIT_SECONDS and TIMEOUT < SAM3_WAIT_SECONDS + 300:
+    raise SystemExit("TIMEOUT must exceed VR_SAM3_WAIT_SECONDS by at least 300 seconds; "
+                     "use run_deepseek_motion.sh to budget time for all requests")
 
 AGENT = os.environ.get("AGENT")
 if AGENT not in config["agents"]:
@@ -535,8 +545,9 @@ def add_video_tools_prompt(prompt):
         "chosen text prompts, or a point_xy and prompt_frame selected from original frames "
         "or a candidate you selected with video_motion_candidates and reviewed with "
         "mcp__video__video_motion_inspect (submit motion_report_id and candidate_id). "
-        "Submission starts or reuses a Slurm GPU job. Continue visual analysis while it queues; "
-        "use mcp__video__sam3_status (wait_seconds up to 30), then "
+        "Submission starts or reuses a Slurm GPU job. Await the tool response; blocking mode "
+        "can hold it through a long queue. If it returns pending, use mcp__video__sam3_status "
+        "and wait for completion. Do not finalize while a requested job is unresolved. Then use "
         "mcp__video__sam3_tracks with the completed results_path. Never treat a pending "
         "request as tracking evidence. Tracks may drift; verify against original frames.\n\n"
         + TRACKING_GUIDANCE
@@ -570,30 +581,51 @@ def find_dsh_session(workdir):
     if not DSH_HOME:
         return None
     mangled = "--" + workdir.strip("/").replace("/", "-") + "--"
-    hits = glob.glob(os.path.join(DSH_HOME, "sessions", mangled, "*",
-                                  "session.v3.jsonl.zstd"))
+    # v4 is used by current published builds; prefer it over an older file for
+    # the same session after migration. Never select a delegated child.
+    by_directory = {}
+    for version in (3, 4):
+        for path in glob.glob(os.path.join(DSH_HOME, "sessions", mangled, "*",
+                                          f"session.v{version}.jsonl.zstd")):
+            by_directory[os.path.dirname(path)] = path
+    hits = list(by_directory.values())
     roots = []
     for path in hits:
         raw = subprocess.run(["zstd", "-dc", path], capture_output=True,
                              check=True, timeout=30).stdout
         header = json.loads(raw.splitlines()[0])
-        if header.get("type") == "session" and not header.get("parentSession"):
+        if (header.get("type") == "session" and not header.get("parentSession")
+                and not header.get("delegationDepth", 0)):
             roots.append(path)
     if len(roots) > 1 or (hits and not roots):
         raise RuntimeError("Cannot uniquely identify the parent DeepSeek session")
     return roots[0] if roots else None
 
 
-def run_deepseek(prompt, workdir, trace_path):
+def unresolved_sam3_requests(meta):
+    """Audit whether the model received terminal results for all requested jobs."""
+    terminal = {"complete", "failed", "submission_failed"}
+    return [r.get("request_id", "unknown") for r in meta.get("sam3_requests", [])
+            if r.get("status") not in terminal]
+
+
+def stop_deepseek_process(proc):
+    """Stop the isolated local harness group; submitted Slurm jobs live separately."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_deepseek(prompt, workdir, trace_path, video_name=None):
     """DeepSeek Harness headless. stdout is the final message and stderr is
     diagnostics, but neither is the real record: the authoritative transcript is
     a zstd-compressed JSONL session log under DSH_HOME, carrying every reasoning
     block, tool call, tool result, per-step usage, and -- unlike Codex -- the
     provider/model that actually served each message.
 
-    The published CLI has no --json flag (that exists only in the alpha), so the
-    session log is the only structured source. It is decompressed next to the
-    trace and rendered from there.
+    The full durable session log is decompressed next to the trace. Unlike
+    bounded --json projections, it preserves complete tool payloads and reasoning.
     """
     env = dict(os.environ)
     if DSH_HOME:
@@ -621,54 +653,58 @@ def run_deepseek(prompt, workdir, trace_path):
             raise RuntimeError("Video MCP environment is missing; see tools/video_mcp/README.md")
         env["VR_VIDEO_TOOL_DIR"] = DSH_VIDEO_TOOL_DIR
         cmd += ["--patch", os.path.join(DSH_VIDEO_TOOL_DIR, "deepseek.patch.yml")]
-    cmd.append(prompt)
-
-    # stdout is the final message and only appears at the end, but stderr
-    # carries progress. It is pointed straight at a file so the OS writes it
-    # live: a long run stays observable, and a killed one still leaves partial
-    # evidence on disk. Buffering both in memory would make a slow run
-    # indistinguishable from a hang, which is the mistake this replaces.
     trace_dir = os.path.dirname(trace_path)
     stdout_path = os.path.join(trace_dir, "stdout.txt")
     stderr_path = os.path.join(trace_dir, "stderr.txt")
-    meta = {}
-    with open(stderr_path, "w") as errfile:
-        proc = subprocess.Popen(
-            cmd, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=errfile, text=True,
-        )
-        # Watchdog rather than a deadline checked on output: a silently hung
-        # run produces nothing to check against.
-        timer = threading.Timer(TIMEOUT, proc.kill)
-        timer.start()
-        try:
-            stdout, _ = proc.communicate()
-        finally:
-            timer.cancel()
+    if VIDEO_TOOLS:
+        from evidence_repair import run_repair_loop
+        if video_name is None:
+            raise ValueError("Evidence repair requires the copied source video name")
+        raw, meta = run_repair_loop(cmd, prompt, workdir, trace_dir, env, TIMEOUT, video_name,
+                                    find_dsh_session, stop_deepseek_process, EVIDENCE_MAX_REPAIRS)
+    else:
+        cmd.append(prompt)
 
-    with open(stdout_path, "w") as f:
-        f.write(stdout or "")
+        # stdout is the final message and only appears at the end, but stderr
+        # carries progress. It is pointed straight at a file so the OS writes it
+        # live: a long run stays observable, and a killed one still leaves partial
+        # evidence on disk. Buffering both in memory would make a slow run
+        # indistinguishable from a hang, which is the mistake this replaces.
+        meta = {}
+        with open(stderr_path, "w") as errfile:
+            proc = subprocess.Popen(
+                cmd, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=errfile, text=True, start_new_session=True,
+            )
+            # Watchdog rather than a deadline checked on output: a silently hung
+            # run produces nothing to check against.
+            timer = threading.Timer(TIMEOUT, stop_deepseek_process, args=(proc,))
+            timer.start()
+            try:
+                stdout, _ = proc.communicate()
+            finally:
+                timer.cancel()
 
-    # A timeout kills the npx wrapper, but the node grandchild survives and
-    # often finishes anyway; communicate() keeps draining the inherited pipe
-    # until it exits, so stdout can hold a complete answer even though the
-    # wrapper's return code says killed. Treat the answer as authoritative when
-    # one is present -- discarding it threw away 6 of 8 real answers -- and
-    # record that the ceiling was hit rather than pretending the run was clean.
-    killed = proc.returncode is not None and proc.returncode < 0
-    if killed and not ANSWER_LINE.search(stdout or ""):
-        raise TimeoutError(f"killed after {TIMEOUT}s, no answer on stdout")
-    if killed:
-        meta["timed_out"] = True
-    # A killed process exits non-zero (-9), so the generic failure check below
-    # must not also fire on it -- otherwise the answer just rescued above is
-    # discarded a second time, which is exactly what happened on the first
-    # clean run: 5 of 6 "failures" had a complete answer sitting in stdout.
-    elif proc.returncode != 0:
-        with open(stderr_path) as f:
-            tail = f.read()[-400:]
-        raise RuntimeError(f"exit {proc.returncode}: {tail.strip()}")
-    raw = (stdout or "").strip()
+        with open(stdout_path, "w") as f:
+            f.write(stdout or "")
+
+        # Timeout stops npx, Node, and the local MCP server together so inherited
+        # stdout pipes cannot keep communicate() blocked. Preserve any final answer
+        # already emitted, mark the timeout, and apply the unresolved-SAM3 guard below.
+        killed = proc.returncode is not None and proc.returncode < 0
+        if killed and not ANSWER_LINE.search(stdout or ""):
+            raise TimeoutError(f"killed after {TIMEOUT}s, no answer on stdout")
+        if killed:
+            meta["timed_out"] = True
+        # A killed process exits non-zero (-9), so the generic failure check below
+        # must not also fire on it -- otherwise the answer just rescued above is
+        # discarded a second time, which is exactly what happened on the first
+        # clean run: 5 of 6 "failures" had a complete answer sitting in stdout.
+        elif proc.returncode != 0:
+            with open(stderr_path) as f:
+                tail = f.read()[-400:]
+            raise RuntimeError(f"exit {proc.returncode}: {tail.strip()}")
+        raw = (stdout or "").strip()
 
     session = find_dsh_session(workdir)
     events = []
@@ -750,7 +786,10 @@ def evaluate(q):
         prompt = add_staged_results_prompt(build_prompt(q, video_name), staged)
         if VIDEO_TOOLS:
             prompt = add_video_tools_prompt(prompt)
-        events, raw, meta = RUNNERS[AGENT](prompt, workdir, trace_jsonl)
+        if VIDEO_TOOLS:
+            events, raw, meta = run_deepseek(prompt, workdir, trace_jsonl, video_name)
+        else:
+            events, raw, meta = RUNNERS[AGENT](prompt, workdir, trace_jsonl)
         if staged:
             meta["sam3_results"] = staged
     except Exception as e:
@@ -775,7 +814,29 @@ def evaluate(q):
                 shutil.copy2(motion_log, Path(trace_dir) / "motion_requests.json")
             except (OSError, ValueError, KeyError) as exc:
                 meta["motion_request_log_error"] = str(exc)
+        if VIDEO_TOOLS:
+            try:
+                from video_evidence import preserve_evidence
+                evidence_summary = preserve_evidence(workdir, trace_dir)
+                if evidence_summary is not None:
+                    meta["video_evidence"] = evidence_summary
+            except (OSError, ValueError, KeyError) as exc:
+                meta["video_evidence_log_error"] = str(exc)
         shutil.rmtree(workdir, ignore_errors=True)
+
+    if SAM3_WAIT_SECONDS:
+        unresolved = unresolved_sam3_requests(meta)
+        if unresolved or meta.get("sam3_request_log_error"):
+            meta["sam3_wait_incomplete"] = True
+            meta["unresolved_sam3_requests"] = unresolved
+            error = error or ("SAM3PendingError: no terminal result received for requested SAM3 jobs: "
+                              + ", ".join(unresolved) if unresolved else
+                              "SAM3AuditError: unable to verify the SAM3 request audit")
+
+    if VIDEO_TOOLS and (meta.get("evidence_gate", {}).get("status") != "accepted"
+                        or meta.get("video_evidence_log_error")):
+        meta["evidence_unresolved"] = True
+        error = error or ("EvidenceUnresolved: " + json.dumps(meta.get("evidence_gate", {})))
 
     header = (f"{AGENT} / {MODEL} | {video_name} | {q['source_task']}\n"
               f"Q: {q['question']}\n"
@@ -788,6 +849,8 @@ def evaluate(q):
     # Keep the full reply as the prediction when the contract was ignored, so
     # the graders' own extractors still have something to work with.
     prediction = matches[-1].strip() if matches else raw
+    if meta.get("sam3_wait_incomplete") or meta.get("evidence_unresolved"):
+        prediction = ""  # Keep raw_response for diagnosis, but do not score a premature guess.
 
     record = {
         # Dataset-order position, mirrored in the trace directory name. Rows are

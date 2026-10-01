@@ -133,6 +133,14 @@ def ask_judge(record):
 
 
 def normalise(record):
+    # Raw replies retain rejected guesses for diagnosis, not for extraction.
+    if record.get("evidence_unresolved") or record.get("sam3_wait_incomplete"):
+        record.update(prediction_original=record.get("prediction"), prediction="",
+                      judge_raw="", judge_confidence=None, judge_error=None,
+                      judge_extracted=False, judge_skipped="unresolved_tool_evidence")
+        with lock:
+            counter["n"] += 1
+        return record
     try:
         text, usage = ask_judge(record)
         error = None

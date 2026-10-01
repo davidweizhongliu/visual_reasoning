@@ -2,11 +2,13 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP, Image
 
 from video import VideoInspector
+from video_evidence import EvidenceLedger
 from sam3_results import track_frames
 from sam3_inspect import inspect_track
 from tracking_workflow import TRACKING_GUIDANCE
@@ -20,6 +22,18 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
     inspector = VideoInspector(workspace, timeout, max_duration)
     jobs = Sam3Jobs(workspace, inspector)
     motion_reports = MotionReports(inspector)
+    evidence = EvidenceLedger(inspector)
+    blocking_seconds = int(os.environ.get("VR_SAM3_WAIT_SECONDS", "0"))
+    if not 0 <= blocking_seconds <= 86400:
+        raise ValueError("VR_SAM3_WAIT_SECONDS must be 0..86400")
+    wait_guidance = (
+        f"SAM3 blocking mode is enabled: submit/status hold their tool response for up to {blocking_seconds} "
+        "seconds until the job completes or fails. Wait for that response; do not detach the call or "
+        "finalize with a requested job unresolved. If the wait expires, report it explicitly or wait again. "
+        if blocking_seconds else
+        "SAM3 uses asynchronous mode: poll sam3_status (wait_seconds up to 30). "
+        "Do not abandon a requested job and guess solely because the queue is slow. "
+    )
     server = FastMCP("video", instructions=(
         "Use video_info and video_frames to inspect the provided local video. "
         "Frame indices are zero-based and timestamps are seconds since its first frame. "
@@ -28,9 +42,9 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         "Decide which objects need tracking from the question and original frames. "
         "Use sam3_submit with your chosen text prompts, or point_xy and prompt_frame from a "
         "visually checked motion candidate's seed. This submits a Slurm GPU job. "
-        "Continue inspecting video while it queues; poll sam3_status (wait_seconds up to 30). "
+        + wait_guidance +
         "When complete, use the returned results_path with sam3_tracks. "
-        "Identical requests reuse cached jobs/results. The default budget is 4 distinct requests. "
+        "Identical requests reuse cached jobs/results. There is no per-session SAM3 call limit; use additional seeds or retries when useful. "
         "Do not claim to have inspected results while a job is queued, failed, or unfinished. "
         "SAM3 IDs are fallible track hypotheses, scoped to each run. Sparse frames and masks "
         "do not establish contacts or events; distinguish observations from guesses.\n"
@@ -55,20 +69,23 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         """
         metadata, jpeg = inspector.frames(video_path, start_seconds, end_seconds, count,
                                            frame_indices, roi, tile_width)
+        metadata = evidence.register(video_path, "video_frames", metadata, jpeg)
         return [json.dumps(metadata), Image(data=jpeg, format="jpeg")]
 
     @server.tool(structured_output=False)
     def video_motion_candidates(video_path: str, start_frame: int = 0, frame_count: int = 24,
                                 roi: list[int] | None = None, max_candidates: int = 8,
                                 min_area: int = 3, max_area: int = 300, max_step: float = 35) -> list:
-        """Propose short moving-region tracks; returns JSON, clean sheet, annotated sheet.
+        """Propose moving-region tracks with overviews AND magnified seed previews.
 
         Uses 5..48 consecutive frames at original resolution, background alignment,
         three-frame differences and trajectory association. ROI is source-pixel
         [left, top, right, bottom]; crop <=1920*1080 pixels. min/max_area are blob
         areas (1..2000 pixels), max_step is association tolerance (1..100 pixels).
         At most 12 candidates. M1 etc. are local hypotheses, NOT verified objects.
-        Inspect clean crops and adjacent source frames before accepting a seed.
+        Every returned candidate has three consecutive CLEAN/marked seed crops,
+        including lower-ranked candidates. Review every page; ranking is not identity.
+        Call video_motion_inspect for a promising candidate before accepting its seed.
         Candidate seed.frame_index and seed.point_xy are original source coordinates,
         usable as sam3_submit(prompt_frame=seed.frame_index, point_xy=seed.point_xy).
         Inspect the clean images and choose the candidate yourself; this tool does not run SAM3.
@@ -77,9 +94,12 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
                                               roi, max_candidates, min_area, max_area, max_step)
         metadata["motion_report_id"] = motion_reports.register(metadata)
         metadata["next_action"] = (
-            "Choose candidates from the clean and trajectory sheets, then call video_motion_inspect "
-            "with this motion_report_id and your candidate_id. M1 is a motion rank, not a target verdict. "
-            "After checking the exact seed, submit the selected report/candidate to sam3_submit.")
+            "Review ALL seed-preview pages, CLEAN before marked. Select a promising candidate and "
+            "call video_motion_inspect with this motion_report_id and its candidate_id now. "
+            "M1 is a motion rank, not a target verdict; lower-ranked candidates may fit your target. "
+            "If no candidate fits, narrow the ROI to exclude observed distractors or change the window "
+            "and generate another report. After inspection, submit credible geometry to sam3_submit "
+            "as a hypothesis to verify, not as an already-proven identity.")
         return [json.dumps(metadata), *(Image(data=data, format="jpeg") for data in images)]
 
     @server.tool(structured_output=False)
@@ -95,6 +115,8 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         the server requires inspection first and resolves the original point/frame.
         """
         metadata, jpeg = motion_reports.inspect(motion_report_id, candidate_id, zoom)
+        video_path = metadata["submit_arguments"]["video_path"]
+        metadata = evidence.register(video_path, "video_motion_inspect", metadata, jpeg)
         return [json.dumps(metadata), Image(data=jpeg, format="jpeg")]
 
 
@@ -109,6 +131,7 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         if request and result["request_id"] not in previewed:
             try:
                 metadata, jpeg = inspect_track(inspector, **request)
+                metadata = evidence.register(request["video_path"], "sam3_seed_inspection", metadata, jpeg)
                 result["seed_inspection"] = metadata
                 previewed.add(result["request_id"])
             except (OSError, ValueError) as exc:
@@ -135,8 +158,10 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         Optional negative_points_xy (up to 8) are on the same frame. threshold is 0..1.
         Full source video is tracked at original frame rate, without resampling.
         Returns request_id and state; poll sam3_status, then read sam3_tracks using
-        its results_path. Identical requests reuse cache; default 4 distinct requests.
-        No object targets are chosen automatically. Queue time can exceed the task budget.
+        its results_path. Identical requests reuse cache. There is no per-session call-count limit.
+        When VR_SAM3_WAIT_SECONDS is enabled, this call blocks until completion/failure
+        or its wait budget expires. Await the response; do not detach it or finalize
+        while it runs. No object targets are chosen automatically.
         """
         if motion_report_id is not None or candidate_id is not None:
             if motion_report_id is None or candidate_id is None:
@@ -152,6 +177,11 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
             result = dict(result, seed_origin=dict(kind="agent_selected_motion_candidate",
                           motion_report_id=motion_report_id, candidate_id=candidate_id,
                           frame_index=prompt_frame, point_xy=point_xy))
+        if blocking_seconds and result["status"] in {"queued", "running", "unknown"}:
+            origin = result.get("seed_origin")
+            result = jobs.wait_for_result(result["request_id"], blocking_seconds)
+            if origin is not None:
+                result["seed_origin"] = origin
         return job_response(result)
 
     @server.tool(structured_output=False)
@@ -161,10 +191,14 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         On completion, stages isolated result copies into this workspace and returns
         results_path for sam3_tracks. The first completed point request also returns
         paired source/mask images near its seed. These images do not certify identity.
-        queued/running/unknown are not usable results.
+        In blocking mode it waits for completion/failure up to the configured wait
+        budget regardless of wait_seconds. queued/running/unknown are not usable results.
         No new job is submitted. Persistent jobs survive the evaluation's workdir cleanup.
         """
-        return job_response(jobs.status(request_id, wait_seconds))
+        result = jobs.status(request_id, wait_seconds)
+        if blocking_seconds and result["status"] in {"queued", "running", "unknown"}:
+            result = jobs.wait_for_result(request_id, blocking_seconds)
+        return job_response(result)
 
     @server.tool(structured_output=False)
     def sam3_inspect(video_path: str, results_path: str, track_id: str,
@@ -180,11 +214,12 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         otherwise crops enclose selected masks with context. zoom is 1..6, capped
         at 512 pixels per panel. JSON maps panels back to source coordinates.
         Missing masks are marked, never interpolated. No automatic class verdict.
-        Reject wrong-object tracks; when a credible seed and budget remain,
+        Reject wrong-object tracks; when a credible seed is visible,
         submit a geometric retry rather than treating text labels as identities.
         """
         metadata, jpeg = inspect_track(inspector, video_path, results_path, track_id,
                                         frame_indices, roi, zoom)
+        metadata = evidence.register(video_path, "sam3_inspect", metadata, jpeg)
         return [json.dumps(metadata), Image(data=jpeg, format="jpeg")]
 
     @server.tool(structured_output=False)
@@ -206,6 +241,47 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         """
         metadata, jpeg = track_frames(workspace, results_path, frame_indices, count, sampling)
         return [json.dumps(metadata), Image(data=jpeg, format="jpeg")]
+
+    @server.tool()
+    def video_evidence_record(video_path: str, action: str = "list", entry_id: str | None = None,
+                              start_frame: int | None = None, end_frame: int | None = None,
+                              observation: str | None = None, interpretation: str = "",
+                              actors: list[str] | None = None, inspection_ids: list[str] | None = None,
+                              assessment: str = "uncertain", uncertainty: str = "",
+                              conclusion: str | None = None, evidence_ids: list[str] | None = None,
+                              affects_answer: bool = True, relevance_explanation: str = "",
+                              next_check: str = "", resolution_note: str = "",
+                              answer: str | None = None, outcome: str = "answered") -> dict:
+        """Maintain and review an inspection-linked evidence timeline for this video.
+
+        action="record": supply an inclusive start_frame/end_frame, a literal observation,
+        separate interpretation, actors/object IDs (your labels; qualify SAM3 IDs with their
+        results_path), inspection_ids, and assessment: supported, uncertain, or rejected.
+        Cite inspection_id returned by video_frames, video_motion_inspect, sam3_inspect,
+        or the seed_inspection in a completed SAM3 response. Supported entries require
+        returned images for EVERY frame in their interval; this does not verify meaning
+        or establish complete spatial coverage. For sparse views use uncertain and explain
+        uncertainty. Inspect before/during/after a proposed change with enough actor context.
+        To revise an entry, pass entry_id and its complete replacement fields. Exact retries
+        reuse an entry; other overlaps are flagged for comparison, never automatically merged.
+        action="list": return the chronological table, uncertain entries, and overlaps.
+        action="review": before finalizing, supply a proposed conclusion, answer, and
+        evidence_ids of supported entries that justify it. References are checked, but
+        conclusion correctness is NOT certified. Review all gaps and overlaps yourself.
+        For uncertainty, name the missing fact and next_check. affects_answer defaults
+        to true; setting it false requires relevance_explanation. Promoting an uncertain
+        entry to supported requires new inspection content and resolution_note.
+        For the final review, supply answer EXACTLY as it will follow ANSWER:, along with
+        conclusion and evidence_ids. The evaluator resumes incomplete reviews and unresolved
+        answer-relevant uncertainties. If targeted inspections cannot resolve the question,
+        use outcome="insufficient_evidence", explain why in conclusion, and finish with
+        ANSWER: INSUFFICIENT_EVIDENCE. No guessed numeric answer is accepted in that case.
+        The ledger, revisions, review, and inspection images are preserved with the trace.
+        """
+        return evidence.record(video_path, action, entry_id, start_frame, end_frame, observation,
+                               interpretation, actors, inspection_ids, assessment, uncertainty,
+                               conclusion, evidence_ids, affects_answer, relevance_explanation,
+                               next_check, resolution_note, answer, outcome)
 
     return server
 

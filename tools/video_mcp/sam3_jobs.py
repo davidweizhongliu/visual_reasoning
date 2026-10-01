@@ -9,16 +9,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
 
 from sam3_stage import copy_result, file_sha256
 from sam3_results import seed_neighbors
+from sam3_queue import QueueRace, TERMINAL
 
-
-TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY",
-            "NODE_FAIL", "BOOT_FAIL", "DEADLINE", "PREEMPTED", "REVOKED"}
 
 
 def write_json(path, data):
@@ -28,19 +27,24 @@ def write_json(path, data):
 
 
 class Sam3Jobs:
-    """Only requests issued by this MCP process can be polled or staged."""
+    """Only requests recorded in this evaluation workspace can be polled or staged."""
 
-    def __init__(self, workspace, inspector, cache_root=None, max_requests=None):
+    def __init__(self, workspace, inspector, cache_root=None):
         self.workspace = workspace.resolve(strict=True)
         self.inspector = inspector
         self.tool_dir = Path(__file__).resolve().parent
         self.root = Path(cache_root or os.environ.get(
             "VR_SAM3_JOB_ROOT", str(self.tool_dir / "sam3_jobs"))).expanduser().resolve()
-        self.max_requests = int(max_requests if max_requests is not None else
-                                os.environ.get("VR_SAM3_MAX_REQUESTS", "4"))
-        if self.max_requests < 1:
-            raise ValueError("VR_SAM3_MAX_REQUESTS must be positive")
+        self.queue_mode = os.environ.get("VR_SAM3_QUEUE_MODE", "pli")
+        if self.queue_mode not in {"pli", "dual"}:
+            raise ValueError("VR_SAM3_QUEUE_MODE must be pli or dual")
         self.requests = {}
+        audit = self.workspace / "sam3_requests.json"
+        if audit.is_symlink():
+            raise ValueError("Request audit path cannot be a symlink")
+        if audit.exists():
+            restored = json.loads(audit.read_text())["requests"]
+            self.requests = {r["request_id"]: r for r in restored}
         self.lock = threading.RLock()
 
     def _command(self, args, **kwargs):
@@ -112,8 +116,6 @@ class Sam3Jobs:
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         with self.lock:
             if key not in self.requests:
-                if len(self.requests) >= self.max_requests:
-                    raise ValueError(f"SAM3 request budget exhausted ({self.max_requests} distinct requests)")
                 self.requests[key] = dict(request_id=key, video_path=source.relative_to(self.workspace).as_posix(),
                                           parameters=request, status="preparing")
             entry = self.root / key
@@ -144,25 +146,31 @@ class Sam3Jobs:
                             args += ["--negative-point", *map(str, xy)]
                     env = dict(os.environ, SAM3_TOOL_DIR=str(self.tool_dir), SAM3_PYTHON=str(python))
                     # Slurm exports SAM3_TOOL_DIR, so spooled jobs do not depend on the workdir.
-                    try:
-                        submitted = self._command(args, env=env)
-                        (entry / "submission.out").write_text(submitted.stdout)
-                        (entry / "submission.err").write_text(submitted.stderr)
-                        if submitted.returncode:
-                            record.update(status="submission_failed", error="sbatch rejected the job; inspect operator slurm logs/configuration")
-                        elif not re.fullmatch(r"[0-9]+(?:;[A-Za-z0-9_-]+)?", submitted.stdout.strip()):
-                            record.update(status="submission_unknown", error="Unrecognized sbatch response; do not resubmit until checked")
-                        else:
-                            record.update(status="submitted", job_id=submitted.stdout.strip().split(";")[0])
-                    except FileNotFoundError:
-                        record.update(status="submission_failed", error="sbatch is not on the MCP server PATH")
-                    except subprocess.TimeoutExpired:
-                        record.update(status="submission_unknown", error="sbatch timed out; submission may have succeeded")
+                    if self.queue_mode == "dual":
+                        QueueRace(self, write_json).submit(entry, record, args, env)
+                    else:
+                        self._submit_one(entry, record, args, env)
                     write_json(record_path, record)
                 else:
                     self.requests[key]["reused_request"] = True
             self._audit()
         return self.status(key)
+
+    def _submit_one(self, directory, record, args, env):
+        try:
+            submitted = self._command(args, env=env)
+            (directory / "submission.out").write_text(submitted.stdout)
+            (directory / "submission.err").write_text(submitted.stderr)
+            if submitted.returncode:
+                record.update(status="submission_failed", error="sbatch rejected the job; inspect operator slurm logs/configuration")
+            elif not re.fullmatch(r"[0-9]+(?:;[A-Za-z0-9_-]+)?", submitted.stdout.strip()):
+                record.update(status="submission_unknown", error="Unrecognized sbatch response; do not resubmit until checked")
+            else:
+                record.update(status="submitted", job_id=submitted.stdout.strip().split(";")[0])
+        except FileNotFoundError:
+            record.update(status="submission_failed", error="sbatch is not on the MCP server PATH")
+        except subprocess.TimeoutExpired:
+            record.update(status="submission_unknown", error="sbatch timed out; submission may have succeeded")
 
     def _slurm_state(self, job_id):
         try:
@@ -184,9 +192,18 @@ class Sam3Jobs:
         request = self.requests[request_id]
         entry = self.root / request_id
         record = json.loads((entry / "job.json").read_text())
+        if "candidates" in record:
+            with (entry / "submit.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                record = json.loads((entry / "job.json").read_text())
+                QueueRace(self, write_json).select(entry, record)
         response = {"request_id": request_id, "job_id": record.get("job_id"),
                     "reused_request": request.get("reused_request", False)}
-        manifest_path = entry / "results/manifest.json"
+        result_dir = entry / record.get("results_relative", "results")
+        if "candidates" in record:
+            response.update(queue_mode="dual", selected_profile=record.get("selected_profile"),
+                            selection_reason=record.get("selection_reason"), queue_candidates=record["candidates"])
+        manifest_path = result_dir / "manifest.json"
         try:
             manifest = json.loads(manifest_path.read_text())
         except (FileNotFoundError, json.JSONDecodeError):
@@ -199,12 +216,12 @@ class Sam3Jobs:
             if not destination.resolve().is_relative_to(self.workspace):
                 raise ValueError("Result destination escapes workspace")
             if not request.get("results_path"):
-                copy_result(entry / "results", destination, Path(request["video_path"]).name)
+                copy_result(result_dir, destination, Path(request["video_path"]).name)
             response.update(status="complete", results_path=relative, verification_status="unverified",
                             next_action="Completion means files are ready, not that identity is correct. "
                                         "Use sam3_tracks to select an ID, then sam3_inspect on consecutive "
                                         "frames (near the seed first for point prompts). If wrong, reject it; "
-                                        "if a credible seed and budget remain, submit a geometric retry.")
+                                        "if a credible seed is visible, submit a geometric retry.")
             if request["parameters"]["point_xy"] is not None:
                 tracks = manifest.get("tracks", [])
                 if len(tracks) == 1 and manifest.get("frame_count", 0) > 0:
@@ -217,7 +234,11 @@ class Sam3Jobs:
         elif manifest.get("status") == "failed":
             response.update(status="failed", error="SAM3 inference failed; operator logs contain details")
         elif not record.get("job_id"):
-            response.update(status=record["status"], error=record.get("error", "Submission interrupted; operator must check before retrying"))
+            response.update(status=record["status"])
+            if record["status"] == "queued":
+                response["next_action"] = "Waiting for comparable start estimates; both jobs are pending. Poll sam3_status."
+            else:
+                response["error"] = record.get("error", "Submission interrupted; operator must check before retrying")
         else:
             state, exit_code = self._slurm_state(record["job_id"])
             response.update(slurm_state=state, exit_code=exit_code)
@@ -227,7 +248,6 @@ class Sam3Jobs:
                 response.update(status="running" if state in {"RUNNING", "COMPLETING"} else
                                 "queued" if state in {"PENDING", "CONFIGURING"} else "unknown",
                                 next_action="Continue inspecting frames, then poll sam3_status with wait_seconds=30. Queue time is part of the evaluation timeout.")
-        response["requests_remaining"] = self.max_requests - len(self.requests)
         request.pop("slurm_state", None)
         request.pop("exit_code", None)
         request.update(response)
@@ -246,3 +266,40 @@ class Sam3Jobs:
             if response["status"] not in {"queued", "running", "unknown"} or time.monotonic() >= deadline:
                 return response
             time.sleep(min(2, max(0, deadline - time.monotonic())))
+
+
+    def wait_for_result(self, request_id, timeout_seconds):
+        """Block a tool call until completion/failure or a bounded queue+inference deadline."""
+        if not isinstance(timeout_seconds, (int, float)) or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 86400:
+            raise ValueError("SAM3 blocking wait must be between 0 (exclusive) and 86400 seconds")
+        started = time.monotonic()
+        deadline = started + timeout_seconds
+        last_log = float('-inf')
+        while True:
+            result = self.status(request_id)
+            now = time.monotonic()
+            pending = result['status'] in {'queued', 'running', 'unknown'}
+            if not pending or now >= deadline:
+                result = dict(result, wait_seconds_elapsed=round(now-started, 2),
+                              wait_timed_out=pending)
+                if pending:
+                    result['next_action'] = (
+                        'The SAM3 wait budget expired with no completed result. The GPU job remains active. '
+                        'Do not finalize as though tracking was completed. Call sam3_status to wait again, '
+                        'or report the unresolved request explicitly; strict evaluation rejects an answer '
+                        'while a requested job is unresolved.')
+                with self.lock:
+                    self.requests[request_id].update(result)
+                    self._audit()
+                print(f"SAM3 job {result.get('job_id')}: {result['status']}; "
+                      f"waited {result['wait_seconds_elapsed']}s; wait_timed_out={pending}",
+                      file=sys.stderr, flush=True)
+                return result
+            if now-last_log >= 60:
+                job_ids = result.get('job_id') or ','.join(
+                    c['job_id'] for c in result.get('queue_candidates', []) if c.get('job_id')) or 'unknown'
+                print(f"Waiting for SAM3 job(s) {job_ids}: {result['status']} "
+                      f"({result.get('slurm_state', 'unknown')}); elapsed {now-started:.0f}s",
+                      file=sys.stderr, flush=True)
+                last_log = now
+            time.sleep(min(10, max(0, deadline-now)))

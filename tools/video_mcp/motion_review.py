@@ -20,6 +20,14 @@ class MotionReports:
         self.inspected = set()
         self.events = []
         self.lock = threading.RLock()
+        audit = self.inspector.workspace / 'motion_requests.json'
+        if audit.is_symlink():
+            raise ValueError('Motion audit path cannot be a symlink')
+        if audit.exists():
+            restored = json.loads(audit.read_text())
+            self.reports, self.events = restored['reports'], restored['events']
+            self.inspected = {(e['motion_report_id'], e['candidate_id']) for e in self.events
+                              if e['action'] == 'inspection_returned'}
 
     def _audit(self):
         path = self.inspector.workspace / 'motion_requests.json'
@@ -27,7 +35,9 @@ class MotionReports:
             raise ValueError('Motion audit path cannot be a symlink')
         reports = deepcopy(self.reports)
         for report in reports.values():
-            report['source_video'] = Path(report['source_video']).name
+            source_path = Path(report['source_video'])
+            report['source_video'] = (source_path.relative_to(self.inspector.workspace).as_posix()
+                                      if source_path.is_absolute() else source_path.as_posix())
         temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
         temporary.write_text(json.dumps(dict(schema_version=1, reports=reports,
                                              events=self.events), indent=2) + '\n')

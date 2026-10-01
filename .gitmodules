@@ -16,3 +16,6 @@
 [submodule "models/deepseek-harness"]
 	path = models/deepseek-harness
 	url = https://github.com/deepseek-ai/deepseek-harness.git
+[submodule "models/Open-d4rt"]
+	path = models/Open-d4rt
+	url = https://github.com/Lijiaxin0111/Open-d4rt.git

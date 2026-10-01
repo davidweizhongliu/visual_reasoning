@@ -10,4 +10,4 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["server", "video", "sam3_results", "sam3_stage", "sam3_jobs", "sam3_inspect", "tracking_workflow", "motion", "motion_review"]
+py-modules = ["server", "video", "sam3_results", "sam3_stage", "sam3_jobs", "sam3_queue", "sam3_inspect", "tracking_workflow", "motion", "motion_review", "video_evidence", "evidence_repair"]

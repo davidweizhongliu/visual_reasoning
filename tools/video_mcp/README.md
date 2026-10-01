@@ -95,7 +95,8 @@ contains `inspection_error` and the explicit `inspection_request` to retry.
 Queued, running, unknown, and failed requests are not tracking evidence. The
 model must inspect the masks and original video to detect identity drift.
 
-Jobs use `run_sam3.sbatch` (currently `pli` / `pli-low`, account `pli_x`, one GPU).
+Jobs use `run_sam3.sbatch` (PLI by default for direct submissions). The evaluation
+launcher enables dual-queue submission as described below.
 The launching host needs `sbatch`, `squeue`, and `sacct`. GPU Python/checkpoint
 settings follow `SAM3_PYTHON`, `SAM3_CHECKPOINT`, and `HF_HOME`. Both the submission
 host and compute nodes must see the repository, checkpoint, and cache on shared
@@ -110,9 +111,11 @@ the agent asks for that exact request. Existing manually prepared `sam3_outputs`
 are not searched by this cache. Invalidate the cache after changing model-library
 or environment contents in place; those versions are not fully fingerprinted.
 
-`VR_SAM3_MAX_REQUESTS` sets a per-MCP-process distinct-request limit (default 4,
-including cache hits). The backend does not silently retry failed or uncertain
-submissions. Operator diagnostics are in `<cache>/<request-id>/job.json`,
+SAM3 requests have no per-session call-count limit. The old
+`VR_SAM3_MAX_REQUESTS` setting is no longer used; responses do not expose a
+remaining-call countdown. The agent can try additional visible seeds as needed.
+Identical requests still reuse their cached job/results. The backend does not
+silently retry failed or uncertain submissions. Operator diagnostics are in `<cache>/<request-id>/job.json`,
 `submission.out`, `submission.err`, `slurm.out`, and `slurm.err`. If sbatch's response is uncertain, check the scheduler
 before retrying. After resolving a failed job, move its terminal cache entry aside
 to allow a fresh submission. Do not move active entries. Jobs may outlive an
@@ -130,7 +133,7 @@ boundary against the harness's unrestricted shell or filesystem tools.
 The evaluator and MCP server share the instructions in `tracking_workflow.py`.
 They tell the model to choose targets from original frames, verify detections,
 and actually submit a point-seeded retry after rejecting a text detection when a
-credible seed and request/time budget remain. Similar text prompts are not
+credible seed is visible. Similar text prompts are not
 independent evidence of identity. No target coordinates or expected answer are
 supplied by these instructions.
 
@@ -442,6 +445,84 @@ report/video mismatch rejection and both-direction propagation requests using
 a fake predictor. They do not establish GPU tracking accuracy.
 
 
+## Persistent video evidence
+
+`video_frames`, `video_motion_inspect`, and `sam3_inspect` now return an
+`inspection_id`. Automatic source/mask seed previews also return one inside
+`seed_inspection`. The exact returned JPEG, source hash, frame timestamps, crop
+mappings, and run-scoped track references are saved in the session workspace.
+Motion overviews and mask-only track overviews do not establish reviewed identity;
+use the source inspection tools for citable evidence.
+
+`video_evidence_record` maintains one chronological table per source video:
+
+- `action="record"`: give `start_frame`, `end_frame` (inclusive), literal
+  `observation`, separate `interpretation`, `actors`, `inspection_ids`,
+  `assessment` (`supported`, `uncertain`, `rejected`), and `uncertainty`.
+- To revise an observation, supply its `entry_id` and complete replacement
+  fields. Exact retries are idempotent. Revisions are retained in history.
+- `action="list"`: inspect the table, unresolved entries, and temporal overlaps.
+  Overlaps are review suggestions, never automatic merges or event decisions.
+- `action="review"`: before finalizing, supply `conclusion`, the exact `answer`,
+  and `evidence_ids` of supported entries that justify it. Entry changes make the
+  previous review stale. A conclusion with unknown/uncertain/rejected references
+  is rejected. Uncertain entries remain visible for the model to resolve.
+
+References must belong to actual inspections of this source video and intersect
+an entry's interval. A supported entry requires returned images for every frame
+in its interval; missing frames can instead be recorded as uncertain. This is
+mechanical provenance validation, **not** verification that an image contains
+an actor, an interaction occurred, or a conclusion is correct. A crop may omit
+relevant context. Actor names and assessments remain model judgments. The tool
+cannot prevent hallucinated interpretations of real frames. The evaluator enforces workflow completion through the repair loop below;
+this is not a semantic correctness gate on final answers.
+
+The ledger survives MCP restarts within the workspace. Evaluation preserves
+`video_evidence.json` and `video_evidence_images/` beside the agent trace before
+workspace cleanup, including on errors. Model-visible records contain no answer
+key, predefined targets, or known seed coordinates. No GPU work is added.
+
+## Enforced uncertainty repair
+
+DeepSeek video-tool evaluations now audit each attempted final answer before
+workspace cleanup. Acceptance requires a current review for the source video,
+nonempty supported references with intact inspection images, an exact match
+between the review's `answer` and the final `ANSWER:` value, and no unresolved
+answer-relevant uncertain entries. Pending SAM3 jobs must reach terminal status.
+The audit never receives the dataset answer or known successful seeds.
+
+Uncertain entries can specify `next_check`. Their `affects_answer` defaults to
+true; setting it false requires a `relevance_explanation`. Promoting an existing
+uncertain entry to supported requires an inspection generated since that entry's
+last revision, different image content, and a `resolution_note`. Returning the
+same image under a new inspection ID does not count as fresh evidence. These
+checks cannot establish whether new pixels resolve the visual ambiguity.
+
+When the audit fails, the evaluator resumes the exact parent conversation with
+`--session-id`, using the same workspace, restored motion/SAM3 state, and cached
+results. Feedback lists missing review steps, recorded uncertain intervals,
+missing frames, and the actual number of text/point tracking attempts. The model
+chooses the next targeted inspection; the harness supplies no preferred object
+or answer. Both v3 and current v4 session logs are exported.
+
+`VR_EVIDENCE_MAX_REPAIRS` defaults to 3 follow-up turns (0..20). This limits
+supervisor follow-ups, **not SAM3 calls**. The initial and repair turns share
+one `TIMEOUT` deadline; resuming never resets it. A review may explicitly use
+`outcome="insufficient_evidence"`, explain the limitation in `conclusion`, and
+finish with `ANSWER: INSUFFICIENT_EVIDENCE`. Exhausted repairs, timeouts, unavailable
+session resumption, and explicit insufficient-evidence outcomes remain unresolved:
+the prediction is empty, the error is recorded, and raw answers are preserved.
+The grading extractor preserves these unresolved flags and cannot recover a rejected
+guess from raw text. No fallback starts an unrelated fresh conversation or accepts
+an unchecked guess. The old instruction to give a best visual estimate was removed
+from the DeepSeek prompt suffix to avoid contradicting the evidence workflow.
+
+The trace contains `evidence_repairs.json`, `attempt_00.stdout.txt` and subsequent
+attempt outputs, generated `repair_01.prompt.txt` follow-ups, combined live
+`stderr.txt`, and the final `stdout.txt`, alongside the ledger and its images.
+The repair mechanism is tested without API/GPU requests; a fresh model evaluation
+is needed to measure whether the visual reasoning improves.
+
 ## Autonomous motion seed selection
 
 The shared evaluation prompt and MCP instructions require source-frame inspection
@@ -452,6 +533,12 @@ class from the assisted experiment is injected into this procedure.
 
 1. `video_motion_candidates(video_path, start_frame=..., frame_count=..., roi=...)`
    returns a session-local `motion_report_id`, candidates, clean frames, and trajectories.
+   It also includes magnified three-frame seed previews for **every returned candidate**,
+   in clean/marked pages of up to four candidates. These reuse decoded source pixels;
+   no extra GPU work or object selection is performed. Each row uses a fixed crop
+   across time and includes its exact seed, source coordinates, and missing observations.
+   Review all pages: a lower-ranked candidate may be the useful one. Preview generation
+   does not count as the agent selecting or explicitly inspecting a candidate.
 2. The agent calls `video_motion_inspect(motion_report_id, candidate_id, zoom=4)`
    for a candidate it wants to evaluate. This shows five consecutive source frames
    around the seed, paired clean/marked crops, with exact coordinate mappings.
@@ -478,3 +565,84 @@ tool changes, with fresh run tags preserving before/after results. Accuracy on
 this tuned set does not measure generalization; evaluate the eventual method on
 separate held-out examples. Correctness is measured after inference, not supplied
 to the agent as an answer or a preferred candidate.
+
+
+## Waiting for queued SAM3 jobs
+
+`./scripts/evaluation/run_deepseek_motion.sh` now enables blocking waits with
+`VR_SAM3_WAIT_SECONDS=21600` (six hours per tool call). `sam3_submit` holds its
+response until a result is complete, the job fails, or that wait budget expires.
+`sam3_status` uses the same blocking policy when a request is still pending.
+Completed point requests still return their seed-inspection images. Progress
+is printed to the trace's `stderr.txt` about once per minute.
+
+The MCP request timeout is the configured wait plus five minutes. The script's
+default evaluation `TIMEOUT` remains 25 hours (90,000 seconds), independent of
+the number of SAM3 calls. This is an elapsed-time ceiling, not a call-count limit
+or a required runtime. An explicit `TIMEOUT` must leave at least
+five minutes beyond one wait; budget for additional retries as needed.
+
+For example, to allow up to twelve hours for each queued job:
+
+```bash
+VR_SAM3_WAIT_SECONDS=43200 ./scripts/evaluation/run_deepseek_motion.sh
+```
+
+Use `VR_SAM3_WAIT_SECONDS=0` to restore asynchronous polling. Direct evaluator
+invocations keep asynchronous behavior unless this variable is enabled; increase
+`TIMEOUT` correspondingly. The wait setting accepts 0..86400 seconds.
+
+A wait expiry does not cancel a shared GPU job or pretend it failed: the response
+retains its queued/running/unknown status and sets `wait_timed_out=true`. The agent
+can wait again. In blocking evaluation mode, a final answer with unresolved SAM3
+requests is recorded as an error with an empty prediction; its raw response and
+request audit remain available. Completion is still not proof of mask identity.
+The deadline includes both queueing and inference. No scheduler start-time
+promise is made, and submission/inference failures are reported immediately.
+
+
+## Select between PLI and GPU-test
+
+`run_deepseek_motion.sh` defaults to `VR_SAM3_QUEUE_MODE=dual`. Each **new** SAM3
+request submits two jobs using the same video, prompts, checkpoint, eight CPUs,
+64 GB host RAM, and one-hour runtime limit:
+
+| Profile | Account | QoS | GPU | Partition |
+| --- | --- | --- | --- | --- |
+| `pli` | `pli_x` | `pli-low` | One H100 | Explicit `pli` |
+| `gpu_test` | `karthikn` | `gpu-test` | One full A100 | Selected by Della; no explicit partition |
+
+The backend queries the two actual submitted job IDs for expected start times
+and keeps the earlier candidate, cancelling the slower pending duplicate with
+`scancel --state=PENDING <job_id>`. Equal estimates prefer PLI. Missing estimates
+are not treated as an infinite wait: both jobs remain queued until estimates
+are comparable or one starts. A running or completed job takes precedence over
+a prediction. Once selected, the backend does not move back and forth merely
+because estimates change. It can use the other candidate if it has already
+started/completed, or the selected job fails while the other remains viable.
+
+Each candidate writes separate `<request>/pli/results` or
+`<request>/gpu_test/results` and logs. If both start before cancellation, they
+can finish safely; the first completed result observed is selected. The backend
+does not deliberately cancel a running job. Scheduler state can change during a
+cancellation, so the state filter reduces this race but is not a transactional
+reservation. Cancellation requests and confirmed cancellations are distinguished.
+Failures to cancel are recorded and retried on subsequent status checks, at most
+once per 30 seconds. Only job IDs recorded for that request are ever cancelled.
+
+The request's `job.json` and per-evaluation `sam3_requests.json` include both job
+IDs, latest UTC start estimates, selected profile/reason, and cancellation status.
+Blocking mode continues through queue selection and then waits for the selected
+result. Comparison/retries are driven by status polling; they stop when the MCP
+process stops. Ambiguous submissions are recorded and never blindly resubmitted.
+One rejected queue does not prevent using the other accepted job.
+
+One pair counts as **one** distinct tracking request. Completed cached results
+are still reused without GPU submissions, including old PLI results. An already
+cached pending single-queue request remains attached to that existing job; it is
+not automatically duplicated or cancelled when the setting changes.
+
+Use `VR_SAM3_QUEUE_MODE=pli ./scripts/evaluation/run_deepseek_motion.sh` for the
+previous single-queue behavior. Direct MCP/evaluator launches keep `pli` as their
+default unless `VR_SAM3_QUEUE_MODE=dual` is exported. Direct `sbatch run_sam3.sbatch`
+still submits one PLI job; queue comparison lives in the MCP submission backend.

@@ -138,5 +138,5 @@ def inspect_track(inspector, video_path, results_path, track_id, frame_indices,
                     "Missing masks are not interpolated. A mask follows a region, not a verified class.",
             "next_action": "Judge whether the clean panels show the intended object and the mask stays on it. "
                            "If wrong, discard this track. Inspect clean consecutive frames/motion candidates; "
-                           "if a credible seed and budget remain, submit a point_xy/prompt_frame retry. "
+                           "if a credible seed is visible, submit a point_xy/prompt_frame retry. "
                            "Verify near a geometric seed before relying on more distant frames."}, buffer.getvalue()

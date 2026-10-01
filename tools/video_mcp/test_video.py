@@ -145,7 +145,7 @@ print('98765')
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = await session.list_tools()
-                    self.assertEqual({t.name for t in tools.tools}, {"video_info", "video_frames", "sam3_tracks", "video_motion_candidates", "sam3_submit", "sam3_status", "sam3_inspect", "video_motion_inspect"})
+                    self.assertEqual({t.name for t in tools.tools}, {"video_info", "video_frames", "sam3_tracks", "video_motion_candidates", "sam3_submit", "sam3_status", "sam3_inspect", "video_motion_inspect", "video_evidence_record"})
                     info = await session.call_tool("video_info", {"video_path": "clip.mkv"})
                     self.assertFalse(info.isError)
                     result = await session.call_tool("video_frames", {
@@ -154,6 +154,23 @@ print('98765')
                     self.assertEqual([c.type for c in result.content], ["text", "image"])
                     metadata = json.loads(result.content[0].text)
                     self.assertEqual([f["seconds"] for f in metadata["frames"]], [0.2, 0.6])
+                    self.assertIn('inspection_id', metadata)
+                    recorded = await session.call_tool('video_evidence_record', dict(
+                        video_path='clip.mkv', action='record', start_frame=1, end_frame=2,
+                        observation='The image changes between these frames.',
+                        inspection_ids=[metadata['inspection_id']], assessment='supported'))
+                    self.assertFalse(recorded.isError, recorded)
+                    entry = json.loads(recorded.content[0].text)
+                    self.assertEqual(entry['entries'][0]['start_seconds'], .2)
+                    reviewed = await session.call_tool('video_evidence_record', dict(
+                        video_path='clip.mkv', action='review', conclusion='A visible change occurs.',
+                        evidence_ids=[entry['entry_id']]))
+                    self.assertFalse(reviewed.isError, reviewed)
+                    self.assertTrue(json.loads(reviewed.content[0].text)['review_matches_current_entries'])
+                    invalid = await session.call_tool('video_evidence_record', dict(
+                        video_path='clip.mkv', action='record', start_frame=1, end_frame=2,
+                        observation='Uninspected assertion.', inspection_ids=['invented'], assessment='supported'))
+                    self.assertTrue(invalid.isError)
                     with Image.open(io.BytesIO(base64.b64decode(result.content[1].data))) as image:
                         self.assertEqual(image.size, (320, 124))
                     tracks = self.workspace / "tracks"

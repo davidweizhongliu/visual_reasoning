@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -144,6 +145,26 @@ class TrackInspectionTest(unittest.TestCase):
                 self.assertEqual([b.type for b in content], ['text','image'])
         asyncio.run(check())
 
+    def test_blocking_submit_and_status_return_completed_seed_images(self):
+        pending=dict(request_id='waiting-request',status='queued')
+        complete=dict(request_id='waiting-request',status='complete',results_path='tracks',
+                      inspection_request=dict(video_path='clip.mkv',results_path='tracks',
+                                              track_id='target:3',frame_indices=[0,1,2]))
+        async def check():
+            with patch.dict(os.environ,VR_SAM3_WAIT_SECONDS='60'):
+                server=create_server(self.root)
+            with patch.object(Sam3Jobs,'submit',return_value=pending), patch.object(Sam3Jobs,'wait_for_result',return_value=complete) as wait:
+                content=await server.call_tool('sam3_submit',dict(video_path='clip.mkv',point_xy=[22,41]))
+                wait.assert_called_once_with('waiting-request',60)
+                self.assertEqual([b.type for b in content],['text','image'])
+                self.assertEqual(json.loads(content[0].text)['status'],'complete')
+                self.assertIn('inspection_id', json.loads(content[0].text)['seed_inspection'])
+            with patch.object(Sam3Jobs,'status',return_value=pending), patch.object(Sam3Jobs,'wait_for_result',return_value=complete) as wait:
+                content=await server.call_tool('sam3_status',dict(request_id='waiting-request'))
+                wait.assert_called_once_with('waiting-request',60)
+                self.assertEqual(json.loads(content[0].text)['status'],'complete')
+        asyncio.run(check())
+
     def test_full_coverage_is_independent_of_sampling_and_seed_is_default(self):
         (self.results/'overlays').mkdir()
         for index in range(4):
@@ -184,6 +205,7 @@ class TrackInspectionTest(unittest.TestCase):
                     self.assertEqual([b.type for b in result.content],['text','image'])
                     metadata=json.loads(result.content[0].text)
                     self.assertEqual(metadata['verification_status'],'unverified')
+                    self.assertIn('inspection_id', metadata)
                     self.assertEqual(len(metadata['frames']),3)
         asyncio.run(check())
 

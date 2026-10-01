@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -17,7 +18,7 @@ from PIL import Image
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from motion import analyze_frames, motion_candidates, associate
+from motion import analyze_frames, motion_candidates, associate, seed_sheets
 from video import VideoInspector
 from motion_review import MotionReports
 from server import create_server
@@ -125,6 +126,8 @@ class MotionTest(unittest.TestCase):
             y = round(box[1]+(90-seeded['roi'][1])*scale[1])
             self.assertGreater(min(image.getpixel((x,y))),180)
         self.assertEqual(reports.resolve_seed('clip.mkv',report_id,cid),candidate['seed'])
+        restored = MotionReports(inspector)
+        self.assertEqual(restored.resolve_seed('clip.mkv',report_id,cid),candidate['seed'])
         reports.submitted(report_id,cid,'job-request')
         audit = json.loads((self.root/'motion_requests.json').read_text())
         self.assertEqual(audit['reports'][report_id]['source_video'],'clip.mkv')
@@ -134,6 +137,39 @@ class MotionTest(unittest.TestCase):
         reports.reports[report_id]['source_sha256']='0'*64
         with self.assertRaisesRegex(ValueError,'match'):
             reports.resolve_seed('clip.mkv',report_id,cid)
+
+    def test_seed_previews_cover_lower_ranks_exact_pixels_and_missing_observations(self):
+        # Deliberately put a useful seed on a later page. No rank is an identity.
+        candidates = []
+        for cid in range(1, 11):
+            observations = [dict(frame_index=i, point_xy=[100+10*i, 90],
+                                 box_xyxy=[96+10*i, 86, 105+10*i, 95]) for i in (7, 8)]
+            candidates.append(dict(candidate_id=cid, seed=dict(frame_index=8, point_xy=[180, 90]),
+                                   observations=observations))
+        roi = [21, 11, 461, 221]
+        frames = [frame[11:221, 21:461] for frame in self.frames]
+        original = deepcopy(candidates)
+        previews, images = seed_sheets(frames, list(range(16)), [i/25 for i in range(16)], candidates, roi)
+        self.assertEqual(candidates, original)
+        self.assertEqual([p['candidate_id'] for p in previews], list(range(1, 11)))
+        self.assertEqual(len(images), 6)  # three pages, each clean + marked
+        for preview in previews:
+            mapping = preview['frames']
+            self.assertEqual([f['frame_index'] for f in mapping], [7, 8, 9])
+            self.assertEqual(len({tuple(f['roi']) for f in mapping}), 1)
+            self.assertIsNone(mapping[2]['point_xy'])  # no interpolated observation
+            seed = next(f for f in mapping if f['is_seed'])
+            self.assertEqual(seed['point_xy'], [180, 90])
+            self.assertEqual(preview['verification_status'], 'unverified')
+            # Image references include the two overview images prepended by the caller.
+            with Image.open(io.BytesIO(images[preview['clean_image_index']-2])) as image:
+                box, crop = seed['sheet_image_box'], seed['roi']
+                sx, sy = seed['rendered_scale_xy']
+                x, y = int(box[0]+(180-crop[0])*sx), int(box[1]+(90-crop[1])*sy)
+                self.assertGreater(min(image.getpixel((x, y))), 180)
+                self.assertLessEqual(image.height, 828)
+                self.assertEqual(image.width, 576)
+        self.assertEqual(seed_sheets(frames, list(range(16)), list(range(16)), [], roi), ([], []))
 
     def test_mcp_candidate_submit_requires_review_and_resolves_source_coordinates(self):
         async def check():
@@ -168,8 +204,12 @@ class MotionTest(unittest.TestCase):
                     result = await session.call_tool("video_motion_candidates", {
                         "video_path": "clip.mkv", "frame_count": 16})
                     self.assertFalse(result.isError)
-                    self.assertEqual([c.type for c in result.content], ["text", "image", "image"])
                     metadata = json.loads(result.content[0].text)
+                    count = len(metadata["candidates"])
+                    self.assertEqual([c.type for c in result.content],
+                                     ["text"] + ["image"] * (2 + 2*((count+3)//4)))
+                    self.assertEqual([p["candidate_id"] for p in metadata["seed_previews"]],
+                                     [c["candidate_id"] for c in metadata["candidates"]])
                     self.assertTrue(metadata["candidates"])
                     self.assertIn("seed", metadata["candidates"][0])
                     reviewed = await session.call_tool("video_motion_inspect", {
@@ -178,6 +218,7 @@ class MotionTest(unittest.TestCase):
                     self.assertFalse(reviewed.isError,reviewed)
                     self.assertEqual([c.type for c in reviewed.content],["text","image"])
                     self.assertEqual(json.loads(reviewed.content[0].text)["seed"], metadata["candidates"][0]["seed"])
+                    self.assertIn('inspection_id', json.loads(reviewed.content[0].text))
                     for content in result.content[1:]:
                         with Image.open(io.BytesIO(base64.b64decode(content.data))) as image:
                             self.assertGreater(image.width, 480)

@@ -119,6 +119,6 @@ def track_frames(workspace: Path, results_path: str, frame_indices=None, count=6
         "score_note": manifest.get("score_note", "Stored initial detection scores, not per-frame identity confidence."),
         "verification_status": "unverified",
         "next_action": "Select a track_id and inspect clean/mask crops with sam3_inspect on consecutive frames. "
-                       "Reject wrong-object tracks. If a credible seed and budget remain, request a geometric retry.",
+                       "Reject wrong-object tracks. If a credible seed is visible, request a geometric retry.",
         "frames": records,
     }, buffer.getvalue()

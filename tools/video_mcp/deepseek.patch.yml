@@ -8,5 +8,5 @@
         command: !!js process.env.VR_VIDEO_TOOL_DIR + '/.venv/bin/python'
         args: !!js "[process.env.VR_VIDEO_TOOL_DIR + '/server.py', '--workspace', process.cwd()]"
         cwd: !!js process.cwd()
-        toolCallTimeoutMs: 120000
+        toolCallTimeoutMs: !!js "Math.max(120000, (Number(process.env.VR_SAM3_WAIT_SECONDS || 0) + 300) * 1000)"
         failOnStartupError: true

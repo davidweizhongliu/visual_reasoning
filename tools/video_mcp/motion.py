@@ -196,6 +196,77 @@ def sheets(frames, indices, timestamps, candidates, roi):
     return mapping, result
 
 
+def seed_sheets(frames, indices, timestamps, candidates, roi):
+    """Show every returned candidate at its seed, without selecting an identity.
+
+    Reuse decoded pixels. Each row has three consecutive frames in one fixed
+    crop; separate clean/marked pages keep tiny targets visible beneath markers.
+    Image indices refer to the motion response's image list (overview = 0, 1).
+    """
+    previews, images = [], []
+    tw, th, header, page_header = 192, 160, 40, 28
+    height, width = frames[0].shape[:2]
+    for offset in range(0, len(candidates), 4):
+        group = candidates[offset:offset+4]
+        clean = Image.new('RGB', (3*tw, page_header+len(group)*(th+header)), '#161616')
+        marked = clean.copy()
+        ImageDraw.Draw(clean).text((4, 6), 'SEED CANDIDATES - CLEAN source pixels', fill='white')
+        ImageDraw.Draw(marked).text((4, 6), 'SEED CANDIDATES - motion hypotheses, NOT identities', fill='white')
+        for row, candidate in enumerate(group):
+            seed = candidate['seed']
+            center = indices.index(seed['frame_index'])
+            start = max(0, min(center-1, len(frames)-3))
+            selected = list(range(start, start+3))
+            observations = {o['frame_index']: o for o in candidate['observations']}
+            boxes = [observations[indices[i]]['box_xyxy'] for i in selected if indices[i] in observations]
+            crop = [max(roi[0], min(b[0] for b in boxes)-16),
+                    max(roi[1], min(b[1] for b in boxes)-16),
+                    min(roi[0]+width, max(b[2] for b in boxes)+16),
+                    min(roi[1]+height, max(b[3] for b in boxes)+16)]
+            cw, ch = crop[2]-crop[0], crop[3]-crop[1]
+            scale = min(6, tw/cw, th/ch)
+            rw, rh = max(1, round(cw*scale)), max(1, round(ch*scale))
+            mapping = []
+            for col, i in enumerate(selected):
+                index = indices[i]
+                obs = observations.get(index)
+                tile = Image.fromarray(frames[i]).crop((crop[0]-roi[0], crop[1]-roi[1],
+                                                        crop[2]-roi[0], crop[3]-roi[1]))
+                tile = tile.resize((rw, rh), Image.Resampling.NEAREST)
+                left, top = col*tw, page_header+row*(th+header)
+                x, y = left+(tw-rw)//2, top+header+(th-rh)//2
+                title = f'M{candidate["candidate_id"]} f{index} {timestamps[i]:.3f}s'
+                if index == seed['frame_index']:
+                    title += ' SEED'
+                for sheet in (clean, marked):
+                    sheet.paste(tile, (x, y))
+                    draw = ImageDraw.Draw(sheet)
+                    draw.text((left+4, top+3), title, fill='white')
+                    if obs:
+                        px, py = obs['point_xy']
+                        detail = f'source point ({px:g}, {py:g})'
+                    else:
+                        detail = 'NO OBSERVATION'
+                    draw.text((left+4, top+20), detail, fill='white')
+                if obs:
+                    px = x+(obs['point_xy'][0]-crop[0])*rw/cw
+                    py = y+(obs['point_xy'][1]-crop[1])*rh/ch
+                    ImageDraw.Draw(marked).ellipse((px-6, py-6, px+6, py+6), outline='red', width=2)
+                mapping.append(dict(frame_index=index, seconds=timestamps[i], roi=crop,
+                                    point_xy=obs['point_xy'] if obs else None,
+                                    is_seed=index == seed['frame_index'],
+                                    sheet_image_box=[x, y, x+rw, y+rh],
+                                    rendered_scale_xy=[rw/cw, rh/ch]))
+            previews.append(dict(candidate_id=candidate['candidate_id'], seed=seed,
+                                 clean_image_index=2+len(images), marked_image_index=3+len(images),
+                                 frames=mapping, verification_status='unverified'))
+        for sheet in (clean, marked):
+            buffer = io.BytesIO()
+            sheet.save(buffer, 'JPEG', quality=95)
+            images.append(buffer.getvalue())
+    return previews, images
+
+
 def motion_candidates(inspector, video_path, start_frame=0, frame_count=24, roi=None,
                       max_candidates=8, min_area=3, max_area=300, max_step=35):
     if not 5 <= frame_count <= 48 or not 1 <= max_candidates <= 12:
@@ -237,16 +308,21 @@ def motion_candidates(inspector, video_path, start_frame=0, frame_count=24, roi=
         candidates.append({"candidate_id": number, "ranking_score": rank, "observations": observations,
                            "seed": {"frame_index": seed["frame_index"], "point_xy": seed["point_xy"]}})
     mapping, images = sheets(frames, indices, timestamps, candidates, crop)
+    previews, closeups = seed_sheets(frames, indices, timestamps, candidates, crop)
+    images.extend(closeups)
     with Path(video["path"]).open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {"schema_version": 1, "kind": "motion_candidates", "source_video": video["path"],
             "source_sha256": digest, "width": video["width"], "height": video["height"],
             "roi": crop, "frame_indices": indices, "candidates": candidates, "sheet_frames": mapping,
+            "seed_previews": previews,
+            "image_order": "Clean overview, trajectories, then clean/marked seed pages (up to four candidates per page).",
             "unaligned_frame_pairs": [[indices[i], indices[i+1]] for i, ok in enumerate(aligned) if not ok],
             "skipped_frames": [indices[i] for i in skipped],
             "note": "Motion hypotheses, not ball detections or verified identities. Scores only rank motion. "
                     "Inspect the clean sheet first, then the annotated sheet. Seed coordinates are source pixels. "
-                    "Inspect the exact seed frame with video_frames before use; it may not appear in the overview. "
+                    "Every returned candidate has a magnified three-frame seed preview, even if absent from the overview. "
+                    "Review all preview pages; ranking is not identity. Call video_motion_inspect for a promising candidate before submitting. "
                     "Unaligned pairs use an identity transform; cuts/flashes may suppress frames. "
                     "Endpoints have no three-frame detections; missing observations are not interpolated."}, images
 

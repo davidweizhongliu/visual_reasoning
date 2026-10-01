@@ -63,8 +63,9 @@ agents:
       Answer only from the video file provided. Do not search the web, fetch
       any URL, or consult any external dataset, annotation file, or answer key,
       even if this question appears to come from a public benchmark. If the
-      visual analysis is difficult, say so and give your best visual estimate
-      rather than looking the answer up.
+      visual analysis is difficult, inspect the relevant frames more closely
+      and state any unresolved limitations. Do not substitute a typical
+      scenario for what is visible.
     # `deepseek-flash` IS V4.1 Flash (552B, native vision, released 2026-09-10)
     # and is the headless profile's own default. The earlier
     # `deepseek-v4-flash-vision-exp` is retired and only answers because it is
