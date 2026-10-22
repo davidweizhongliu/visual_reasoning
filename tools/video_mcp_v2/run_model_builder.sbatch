@@ -51,12 +51,19 @@ mapfile -d '' -t cache_mounts < "$candidate/cache_mounts"
 
 base_root="$(cd -- "$(dirname -- "$VR_BUILDER_BASE_PYTHON")/.." && pwd)"
 runner_root="$(cd -- "$(dirname -- "$VR_BUILDER_RUNNER_PYTHON")/.." && pwd)"
-# The venv's Python is an absolute symlink into the licensed installation.
-# On compute nodes that installation may be a separate automount under /usr;
-# binding /usr alone does not guarantee the interpreter is visible in bwrap.
-# Materialize and bind the exact base installation, without mounting home/project.
-runner_base_root="$("$VR_BUILDER_RUNNER_PYTHON" -c 'import sys; print(sys.base_prefix)')"
+# Relocate the runner runtime to a sandbox-owned path. Compute nodes can have
+# /usr/licensed symlinked to an automount outside /usr: reproducing that absolute
+# path inside the sandbox fails even when the host interpreter works.
+runner_base_root="$("$VR_BUILDER_RUNNER_PYTHON" -c 'import pathlib,sys; print(pathlib.Path(sys.base_prefix).resolve())')"
+runner_binary="$("$VR_BUILDER_RUNNER_PYTHON" -c 'import pathlib,sys; print(pathlib.Path(sys._base_executable).resolve().relative_to(pathlib.Path(sys.base_prefix).resolve()))')"
+runner_site="$("$VR_BUILDER_RUNNER_PYTHON" -c 'import pathlib,sys,sysconfig; print(pathlib.Path(sysconfig.get_path("purelib")).relative_to(pathlib.Path(sys.prefix)))')"
 [[ -d "$runner_base_root" ]] || { echo 'Missing runner base Python installation' >&2; exit 1; }
+# Use the real executable, bypassing the venv's absolute Python symlink. Load
+# only its installed packages; -I -S excludes ambient Python paths/site hooks.
+# No PYTHONHOME/PYTHONPATH override leaks into the separate model environment.
+runner_command=("/runner_python/$runner_binary" -I -S -c
+  'import runpy,site,sys; site.addsitedir(sys.argv[1]); del sys.argv[:2]; runpy.run_path(sys.argv[0], run_name="__main__")'
+  "/runner_venv/$runner_site" /runner/model_builder_worker.py)
 
 # Online stage: only the immutable plan and an empty build directory are visible.
 # The evaluation video, dataset tree, DSH sessions, and credentials are not mounted.
@@ -64,13 +71,13 @@ env -i PATH=/usr/bin:/bin \
   bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
   --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp \
-  --ro-bind "$runner_base_root" "$runner_base_root" \
+  --ro-bind "$runner_base_root" /runner_python \
   --dir /uv --dir /request \
   --ro-bind "$base_root" /base --ro-bind "$runner_root" /runner_venv \
   --ro-bind "$VR_BUILDER_TOOL_DIR" /runner --ro-bind "$VR_BUILDER_UV" /uv/uv \
   --ro-bind "$plan" /request/plan.json --bind "$build" /build \
   --setenv HOME /tmp --setenv PYTHONNOUSERSITE 1 --chdir /build \
-  /runner_venv/bin/python /runner/model_builder_worker.py build \
+  "${runner_command[@]}" build \
   --plan /request/plan.json --output /build
 
 # Offline stage: the built model and copied video are visible, but the network,
@@ -79,11 +86,11 @@ env -i SLURM_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-8}" \
   bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts --unshare-net \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
   --ro-bind /etc /etc --proc /proc --dev-bind /dev /dev --ro-bind /sys /sys --tmpfs /tmp \
-  --ro-bind "$runner_base_root" "$runner_base_root" \
+  --ro-bind "$runner_base_root" /runner_python \
   --dir /request --dir /input --dir /output --dir /cached "${cache_mounts[@]}" \
   --ro-bind "$base_root" /base --ro-bind "$runner_root" /runner_venv \
   --ro-bind "$VR_BUILDER_TOOL_DIR" /runner --ro-bind "$build" /build \
   --ro-bind "$plan" /request/plan.json --ro-bind "$video" /input/video.mp4 \
   --bind "$results" /output --setenv HOME /tmp --setenv PYTHONNOUSERSITE 1 --chdir /build \
-  /runner_venv/bin/python /runner/model_builder_worker.py infer \
+  "${runner_command[@]}" infer \
   --plan /request/plan.json --build /build --video /input/video.mp4 --output /output

@@ -69,8 +69,11 @@ bounded turn allowance prevents endless continuation. `workspace/runner_state.js
 records whether the runner is waiting, invoking the agent, or has a validated report.
 The wall-time limit still applies, and host reboots still require a same-tag restart.
 
-The sandbox explicitly mounts the runner's base Python installation as well as its
-venv, so an interpreter on a separate filesystem is visible inside the sandbox.
+The sandbox mounts the runner's resolved base Python installation at `/runner_python`
+and its venv at `/runner_venv`. It invokes the base executable directly and loads
+the venv's packages with an isolated bootstrap. Neither the venv's absolute Python
+symlink nor the host's `/usr/licensed`/automount layout needs to resolve inside the
+sandbox. Python path overrides are not passed to the model build/inference process.
 `inference_catalog.executor_versions` compares submitted and current worker/wrapper
 hashes. Updating the wrapper does not update scripts already copied into Slurm;
 failed requests can be replaced with the new executor after their jobs are terminal.
