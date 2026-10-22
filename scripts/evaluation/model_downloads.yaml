@@ -1,0 +1,13 @@
+# Paths are relative to THIS config file, never the shell's working directory.
+storage:
+  directory: ../../models/downloaded_models
+  # Decimal GB. Shared total for all files/partials in directory, across workers.
+  max_gb: 500
+network:
+  timeout_seconds: 120
+agent:
+  workers: 3
+  timeout_seconds: 3600
+selection:
+  # Download shortlisted models. Include conditional recommendations explicitly.
+  include_conditional: false

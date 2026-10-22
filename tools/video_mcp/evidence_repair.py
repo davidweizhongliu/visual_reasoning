@@ -7,71 +7,176 @@ import threading
 import time
 
 from sam3_stage import file_sha256
-from video_evidence import artifact_path
+from video_evidence import artifact_path, validate_claim_reviews, claim_basis, review_basis, validate_answer_support
 
 ANSWER_LINE = re.compile(r"^\s*ANSWER:\s*(.+?)\s*$", re.MULTILINE)
 TERMINAL_JOBS = {'complete', 'failed', 'submission_failed'}
 
 
-def check_evidence(workspace, source_sha256, raw):
-    """Check provenance and workflow completion, not the truth of visual judgments."""
+def assess_conclusion_consistency(data, review, entries, previous_context=None):
+    """Detect changed dependencies, not semantic contradictions or correct answers."""
+    current = review_basis(data, review)
+    current['evidence_snapshot'] = {key: claim_basis(entries[key])
+                                    for key in review.get('evidence_ids', []) if key in entries}
+    # Repeated review writes must not erase an unaddressed dependency change.
+    previous = None
+    source_reviews = [r for r in data['reviews'] if r['source_sha256'] == review['source_sha256']]
+    for earlier in source_reviews[:-1]:
+        basis = review_basis(data, earlier)
+        if previous:
+            changed = (previous['answer'] != basis['answer'] or any(
+                basis['evidence_snapshot'].get(key) != value
+                for key, value in previous['evidence_snapshot'].items()))
+            if changed and not earlier.get('conclusion_update', '').strip():
+                continue
+        previous = basis
+    if previous is None:
+        context = previous_context or {}
+        previous = context.get('pending_basis') or context.get('review_basis')
+    if previous is None and review_basis(data, review)['evidence_snapshot'] != current['evidence_snapshot']:
+        previous = review_basis(data, review)
+    result = dict(status='unchanged', dependency_changes=[], answer_changed=False,
+                  new_evidence_ids=[], explanation=review.get('conclusion_update', ''))
+    pending = None
+    if previous:
+        before = previous['evidence_snapshot']
+        after = current['evidence_snapshot']
+        result['previous_answer'] = previous['answer']
+        result['previous_conclusion'] = previous['conclusion']
+        result['answer_changed'] = previous['answer'] != review.get('answer')
+        result['new_evidence_ids'] = sorted(set(after) - set(before))
+        for key, old in before.items():
+            if key not in after or after[key] != old:
+                result['dependency_changes'].append(dict(entry_id=key,
+                    change='removed' if key not in after else 'revised', before=old, after=after.get(key)))
+        if result['dependency_changes'] or result['answer_changed']:
+            explanation = review.get('conclusion_update', '')
+            addressed = (isinstance(explanation, str) and bool(explanation.strip())
+                         and review.get('review_id') != previous.get('review_id')
+                         and review['revision'] == data['revision'])
+            result['status'] = 'explained' if addressed else 'needs_reconsideration'
+            if not addressed:
+                pending = previous
+    return result, dict(review_basis=current, pending_basis=pending)
+
+
+def check_evidence(workspace, source_sha256, raw, claim_review_context=None):
+    """Separate scoreable answers and evidence quality from technical/provenance errors."""
     workspace = Path(workspace)
-    issues, targets = [], []
+    issues, hard_errors, support_errors, targets = [], [], [], []
     matches = ANSWER_LINE.findall(raw)
     answer = matches[-1].strip() if matches else None
-    result = dict(status='needs_repair', issues=issues, targets=targets, answer=answer,
-                  semantic_correctness='not checked')
+    result = dict(status='needs_repair', issues=issues, hard_errors=hard_errors,
+                  targets=targets, support_errors=support_errors, answer=answer, semantic_correctness='not checked',
+                  evidence_rating='unreviewed')
+    if not answer:
+        hard_errors.append('No final ANSWER: value was provided.')
+
+    def finish():
+        if hard_errors:
+            result['status'] = 'needs_repair'
+            result['evidence_rating'] = 'invalid'
+        elif answer == 'INSUFFICIENT_EVIDENCE':
+            result['status'] = 'insufficient_evidence'
+            result['evidence_rating'] = 'abstained'
+        elif support_errors:
+            result['status'] = 'needs_repair'
+        else:
+            result['status'] = ('accepted' if result['evidence_rating'] == 'supported'
+                                and not issues else 'accepted_with_uncertainty')
+        result['recovery_requested'] = bool(hard_errors or support_errors or targets or answer == 'INSUFFICIENT_EVIDENCE'
+            or result.get('conclusion_consistency', {}).get('status') == 'needs_reconsideration')
+        return result
+
     try:
-        jobs_path = artifact_path(workspace, 'sam3_requests.json')
-        requests = json.loads(jobs_path.read_text())['requests'] if jobs_path.exists() else []
+        path = artifact_path(workspace, 'sam3_requests.json')
+        requests = json.loads(path.read_text())['requests'] if path.exists() else []
         pending = [r['request_id'] for r in requests if r.get('status') not in TERMINAL_JOBS]
         result['tracking_attempts'] = dict(
             text=sum(r['parameters'].get('prompts') is not None for r in requests),
             point=sum(r['parameters'].get('point_xy') is not None for r in requests),
             pending_request_ids=pending)
         if pending:
-            issues.append('Await terminal results with sam3_status for: ' + ', '.join(pending))
+            hard_errors.append('Await terminal results with sam3_status for: ' + ', '.join(pending))
         path = artifact_path(workspace, 'video_evidence.json')
         if not path.exists():
-            issues.append('No evidence ledger. Inspect source frames and record decisive observations.')
-            return result
+            support_errors.append('No evidence ledger; record inspected observations and review the answer.')
+            return finish()
         data = json.loads(path.read_text())
         entries = {key: e for key, e in data['entries'].items() if e['source_sha256'] == source_sha256}
-        for key, entry in entries.items():
-            if entry['assessment'] == 'uncertain':
-                if entry.get('affects_answer', True):
-                    targets.append(dict(entry_id=key,
-                                        frame_interval=[entry['start_frame'], entry['end_frame']],
-                                        uncertainty=entry['uncertainty'],
-                                        next_check=entry.get('next_check', ''),
-                                        uninspected_frame_ranges=entry['uninspected_frame_ranges']))
-                elif not entry.get('relevance_explanation', '').strip():
-                    issues.append(f'{key}: explain why this uncertainty cannot change the answer.')
         reviews = [r for r in data['reviews'] if r['source_sha256'] == source_sha256]
-        if not reviews:
-            issues.append('No final evidence review. Call video_evidence_record(action="review").')
-            return result
-        review = reviews[-1]
+        review = reviews[-1] if reviews else None
+        uncertain = {key for key, e in entries.items()
+                     if e['assessment'] == 'uncertain' and e.get('affects_answer', True)}
+        focus = review.get('decision_entry_ids') if review else None
+        if focus is None:
+            focus = sorted(uncertain)
+        if not isinstance(focus, list) or any(not isinstance(k, str) or k not in entries for k in focus):
+            raise ValueError('decision_entry_ids must reference entries for this video')
+        result['claims'] = [dict(entry_id=key, assessment=entries[key]['assessment'],
+                                 frame_interval=[entries[key]['start_frame'], entries[key]['end_frame']],
+                                 observation=entries[key]['observation'],
+                                 interpretation=entries[key].get('interpretation', ''),
+                                 uncertainty=entries[key].get('uncertainty', ''),
+                                 next_check=entries[key].get('next_check', '')) for key in focus]
+        result['claim_review_snapshot'] = dict(entry_ids=focus)
+        for key in focus:
+            e = entries[key]
+            targets.append(dict(entry_id=key, frame_interval=[e['start_frame'], e['end_frame']],
+                                uncertainty=e.get('uncertainty', ''), next_check=e.get('next_check', ''),
+                                uninspected_frame_ranges=e['uninspected_frame_ranges']))
+        if not review:
+            support_errors.append('No final evidence review; provide the answer derivation and cited observations.')
+            return finish()
+        consistency, basis_context = assess_conclusion_consistency(data, review, entries, claim_review_context)
+        result['conclusion_consistency'] = consistency
+        result['claim_review_snapshot'].update(basis_context)
+        if consistency['status'] == 'needs_reconsideration':
+            support_errors.append('A cited premise or the answer changed. Re-derive the conclusion from the remaining '
+                          'observations and explain the effect in conclusion_update; do not preserve an old '
+                          'answer by filling the gap with typical timing or activity patterns.')
         if review['revision'] != data['revision']:
-            issues.append('The final review is stale. Re-review the current entries.')
+            support_errors.append('The final review is stale; review the current observations before answering.')
+        validate_claim_reviews(data, source_sha256, review.get('claim_reviews', []), workspace)
+        result['limitation'] = review.get('conclusion', '')
         if review.get('outcome') == 'insufficient_evidence':
-            if not review.get('conclusion', '').strip():
-                issues.append('Explain the unresolved limitation in the review conclusion.')
             if answer != 'INSUFFICIENT_EVIDENCE':
-                issues.append('An insufficient-evidence outcome must end with ANSWER: INSUFFICIENT_EVIDENCE.')
-            if not issues:
-                result['status'] = 'insufficient_evidence'
-            return result
-        if targets:
-            issues.append('Resolve answer-relevant uncertain entries, or explain why they cannot affect the conclusion.')
+                hard_errors.append('Review outcome disagrees with the final answer; update the review or final answer.')
+        elif not answer or review.get('answer') != answer:
+            hard_errors.append('Review answer must match the final ANSWER: value exactly.')
         selected = review.get('evidence_ids', [])
+        support = review.get('answer_support')
+        result['answer_support'] = support
+        validate_answer_support(support, data['entries'], source_sha256)
+        if answer != 'INSUFFICIENT_EVIDENCE':
+            if support is None:
+                support_errors.append('Provide answer_support with kind, derivation and unresolved_entry_ids. '
+                                      'An unreviewed estimate is not an acceptable final answer.')
+            else:
+                if support['kind'] not in {'observation', 'inference'}:
+                    support_errors.append('The declared answer basis is an estimate or insufficient. '
+                                          'Obtain discriminating observations or explicitly abstain.')
+                if support['unresolved_entry_ids']:
+                    support_errors.append('Necessary premises remain unresolved: ' +
+                                          ', '.join(support['unresolved_entry_ids']))
+            reviewed = {c['entry_id'] for c in review.get('claim_reviews', [])}
+            required = {key for key in selected if key in entries and
+                        (entries[key]['assessment'] == 'uncertain' or entries[key].get('uncertainty', '').strip())}
+            missing = sorted(required - reviewed)
+            if missing:
+                support_errors.append('Review uncertain cited premises with claim_reviews: ' + ', '.join(missing))
+        partial = bool(uncertain)
         if not selected:
-            issues.append('The conclusion has no supported evidence references.')
+            support_errors.append('No conclusion evidence references; cite observations supporting the answer.')
         for key in selected:
             entry = entries.get(key)
-            if not entry or entry['assessment'] != 'supported':
-                issues.append(f'{key}: conclusion reference is absent, for another source, or not supported.')
+            if not entry or entry['assessment'] not in {'supported', 'uncertain'}:
+                hard_errors.append(f'{key}: conclusion reference is missing, rejected, or for another source.')
                 continue
+            if file_sha256(artifact_path(workspace, entry['video_path'])) != source_sha256:
+                raise ValueError('Cited source video changed')
+            if not entry['inspection_ids']:
+                raise ValueError('Cited entry has no inspection references')
             seen = set()
             for iid in entry['inspection_ids']:
                 inspection = data['inspections'][iid]
@@ -80,46 +185,76 @@ def check_evidence(workspace, source_sha256, raw):
                 if file_sha256(artifact_path(workspace, inspection['image_path'])) != inspection['image_sha256']:
                     raise ValueError('Cited inspection image changed')
                 seen.update(f['frame_index'] for f in inspection['frames'])
-            if not set(range(entry['start_frame'], entry['end_frame']+1)).issubset(seen):
-                issues.append(f'{key}: supporting inspections do not cover its claimed frame interval.')
+            if (entry['assessment'] == 'uncertain' or entry.get('uncertainty', '').strip() or
+                    not set(range(entry['start_frame'], entry['end_frame']+1)).issubset(seen)):
+                partial = True
         if not review.get('conclusion', '').strip():
-            issues.append('Record the conclusion derived from the cited observations.')
-        if not answer or review.get('answer') != answer:
-            issues.append('Review answer must match the final ANSWER: value exactly.')
-        if not issues:
-            result['status'] = 'accepted'
-        return result
+            support_errors.append('No explanation of the inference in the review conclusion.')
+        if partial:
+            issues.append('Answer relies on partial observations or unresolved uncertainty; retain this evidence rating.')
+        if selected:
+            result['evidence_rating'] = 'partial' if partial or issues else 'supported'
+        return finish()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        issues.append('Evidence audit is missing, malformed, or inconsistent: ' + str(exc))
-        return result
+        hard_errors.append('Evidence provenance is malformed or inconsistent: ' + str(exc))
+        return finish()
 
 
 def repair_prompt(check, remaining_seconds):
-    # This function deliberately accepts no dataset row, expected answer, or exemplar seed.
+    # No reference answer, dataset row, or exemplar seed is available here.
+    visible = {k: v for k, v in check.items() if k != 'claim_review_snapshot'}
     return (
-        'Your attempted final answer was not accepted by the evidence-workflow check. '
-        'This is NOT a judgment of the correct answer. Continue the original task in this '
-        'same workspace and conversation. Do not replace uncertainty with typical patterns '
-        'or guessed quantities.\n'
-        'Mechanical issues and your recorded uncertainties:\n' +
-        json.dumps(check, ensure_ascii=False, indent=2) +
-        '\nFor each answer-relevant gap, identify the missing observable fact and choose a '
-        'targeted check: consecutive source frames with actor context, a different crop, '
-        'nearby frames around an occlusion, or a visually inspected geometric tracking seed. '
-        'The frame intervals identify where you reported uncertainty; they are not known '
-        'event locations. Narrow overly broad intervals to the missing fact. '
-        'Do not force a seed or automatically trust a motion rank. Use SAM3 when useful; '
-        'there is no SAM3 call-count cap. Cached requests and the evidence ledger persist. '
-        'After inspecting, update the existing entry_id with complete fields. Promoting '
-        'uncertain to supported requires new inspection image content and resolution_note '
-        'explaining what it established. Do not merely flip the assessment or replace the '
-        'entry to hide its uncertainty. If a gap truly cannot change the answer, keep it '
-        'uncertain and set affects_answer=false with relevance_explanation. '
-        'Review the chronological table and overlaps. Then call video_evidence_record '
-        'with action=review, conclusion, supported evidence_ids, and answer exactly matching '
-        'your final ANSWER: value. If targeted inspections cannot resolve a decisive gap, '
-        'review with outcome=insufficient_evidence and explain why in conclusion; finish '
-        'with ANSWER: INSUFFICIENT_EVIDENCE instead of a guess. '
+        'Continue the same task and conversation. This is a focused evidence review, '
+        'not a judgment of the correct answer. Your answer and its evidence rating are '
+        'recorded separately; partial observations can justify an inference, but unsupported estimates are not accepted.\n' +
+        json.dumps(visible, ensure_ascii=False, indent=2) +
+        '\nCompare the plausible answers and identify the specific claim that distinguishes '
+        'them. Revisit a supported or rejected premise if it changes that comparison. '
+        'Choose a check that could change your answer; skip background observations and '
+        'paperwork that cannot. Tracker drift or an empty mask does not disprove the seed '
+        'identity. Missing tracking establishes neither an event nor its absence. '
+        'Use partial trajectories, actor actions, temporal continuity and before/after '
+        'observations together when they justify an inference. An uninterrupted track, '
+        'a visible object in every frame, and perfect certainty are not prerequisites. '
+        'Explain what was observed, what was inferred, and why the competing explanation '
+        'fits less well. Typical activity patterns or expected duration alone are weak '
+        'evidence; do not invent observations to support them. '
+        'Conclusion consistency: when a cited premise changes or is withdrawn, re-derive '
+        'the answer from the retained observations before deciding whether to keep it. '
+        'Compare the previous and current bases listed in conclusion_consistency; update '
+        'dependent ledger assertions as well as the prose. If the answer stays the same, '
+        'identify the surviving evidence that independently supports it. An unchanged '
+        'answer is allowed, but the former answer is not itself evidence. Do not fill '
+        'lost support with an assumed typical pace, duration, or activity sequence. '
+        'Changes in projected image speed alone do not establish a different object '
+        "identity: consider camera motion, perspective, and changes in the same object's "
+        'motion. Distinguish candidates using source context. Record the effect of changed '
+        'premises or a changed answer in conclusion_update in action=review. This uses '
+        'existing observations if sufficient; no new image or forced answer change is required. '
+        'Inspect consecutive frames, full-frame context or previously excluded regions '
+        'at useful resolution only if they can distinguish the alternatives. Map a seed '
+        'back to source-frame coordinates when geometric tracking is useful. SAM3 has no '
+        'call-count cap, but a new tracking call or image is not required merely to finish. '
+        'Existing cited images may support a new interpretation. Update the same entry_ids; '
+        'use resolution_note to explain a changed interpretation. Leave genuine uncertainty '
+        'recorded rather than relabeling it to pass a check. '
+        'Required claim_reviews for each cited uncertain premise (including supported entries with '
+        'nonempty uncertainty) contain entry_id, alternative, check, inspection_ids, and '
+        'finding explaining why the limitation does or does not prevent the answer. No background claim review '
+        'or fresh image is required. In action=review, use evidence_ids for supported or '
+        'uncertain observations, explain the inference and limitations in conclusion, and '
+        'set answer exactly to your final ANSWER: value. Set decision_entry_ids to claims '
+        'whose further inspection could discriminate competing answers; use [] when no '
+        'productive discriminating check remains. This does not remove uncertainty from '
+        'the evidence rating or bypass support checks. Required answer_support includes kind '
+        '(observation, inference, estimate, or insufficient), derivation explaining how the '
+        'cited observations yield the exact answer and necessary intermediate inferences, '
+        'and unresolved_entry_ids for premises still needed to determine it. Do not call '
+        'an estimate an inference to pass. An estimate, missing support, unresolved necessary '
+        'premises, missing premise reviews, or unexplained changed support remain unaccepted '
+        'when the retry budget expires. Inspect the discriminating evidence; if still unable '
+        'to justify the answer, use explicit INSUFFICIENT_EVIDENCE. Partial tracking alone '
+        'does not require abstention. '
         f'The shared evaluation deadline has about {max(0, int(remaining_seconds))} seconds remaining.'
     )
 
@@ -132,6 +267,7 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
     source_sha256 = file_sha256(source)
     deadline = time.monotonic() + timeout
     session_id, raw = None, ''
+    claim_review_context = None
     attempts = []
     meta = dict(evidence_gate=dict(status='unresolved', reason='No completed attempt'))
     stderr_path = trace_dir / 'stderr.txt'
@@ -167,7 +303,7 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
             raw = (stdout or '').strip()
             (trace_dir/f'attempt_{attempt:02d}.stdout.txt').write_text(stdout or '')
             (trace_dir/'stdout.txt').write_text(stdout or '')
-            check = check_evidence(workdir, source_sha256, raw)
+            check = check_evidence(workdir, source_sha256, raw, claim_review_context)
             attempts.append(dict(attempt=attempt, elapsed_seconds=round(time.monotonic()-started, 3),
                                  returncode=proc.returncode, session_id=session_id, check=check))
             audit_path.write_text(json.dumps(dict(attempts=attempts, outcome=check), indent=2) + '\n')
@@ -178,13 +314,17 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
                 meta['evidence_gate'] = dict(status='unresolved', reason='harness_process_error',
                                              returncode=proc.returncode, last_check=check)
                 break
-            if check['status'] in {'accepted', 'insufficient_evidence'}:
+            if (check['status'] in {'accepted', 'accepted_with_uncertainty'}
+                    and not check['recovery_requested'] and proc.returncode == 0):
                 break
             if proc.returncode < 0 or time.monotonic() >= deadline:
                 meta['evidence_gate'] = dict(status='unresolved', reason='shared_deadline_exhausted', last_check=check)
                 break
             if attempt == max_repairs:
-                meta['evidence_gate'] = dict(status='unresolved', reason='repair_limit_reached', last_check=check)
+                if check['status'] in {'accepted', 'insufficient_evidence', 'accepted_with_uncertainty'}:
+                    meta['evidence_gate'] = dict(check, reason='repair_limit_reached')
+                else:
+                    meta['evidence_gate'] = dict(status='unresolved', reason='repair_limit_reached', last_check=check)
                 break
             if session_id is None:
                 try:
@@ -195,7 +335,9 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                     meta['evidence_gate'] = dict(status='unresolved', reason='session_resume_unavailable', detail=str(exc))
                     break
-            task = repair_prompt(check, deadline-time.monotonic())
+            claim_review_context = check.get('claim_review_snapshot', dict(entry_ids=[], image_hashes=[]))
+            feedback = dict(check, claim_review_required=False)
+            task = repair_prompt(feedback, deadline-time.monotonic())
             errfile.write('Evidence check requests a repair in session ' + session_id + '\n')
             errfile.flush()
     (trace_dir/'stdout.txt').write_text(raw + ('\n' if raw else ''))

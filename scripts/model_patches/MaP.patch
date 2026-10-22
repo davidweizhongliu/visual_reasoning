@@ -1,0 +1,92 @@
+diff --git a/setup_cotracker.sh b/setup_cotracker.sh
+new file mode 100644
+index 0000000..385ecf6
+--- /dev/null
++++ b/setup_cotracker.sh
+@@ -0,0 +1,27 @@
++#!/usr/bin/env bash
++# Installs CoTracker3 and downloads the checkpoints MaP needs
++# (map_kit/data/cotracker_runner.py imports cotracker.predictor and expects
++# a scaled_offline.pth / scaled_online.pth pair).
++set -euo pipefail
++
++MODELS_DIR="/scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models"
++COTRACKER_DIR="$MODELS_DIR/co-tracker"
++
++if [ -d "$COTRACKER_DIR" ]; then
++    echo "Found existing checkout at $COTRACKER_DIR, skipping clone."
++else
++    git clone https://github.com/facebookresearch/co-tracker "$COTRACKER_DIR"
++fi
++
++cd "$COTRACKER_DIR"
++pip install -e .
++pip install matplotlib flow_vis tqdm tensorboard
++
++mkdir -p checkpoints
++cd checkpoints
++wget -nc https://huggingface.co/facebook/cotracker3/resolve/main/scaled_online.pth
++wget -nc https://huggingface.co/facebook/cotracker3/resolve/main/scaled_offline.pth
++
++echo ""
++echo "Done. Checkpoint path to use in MotionAdaptiveSampler:"
++echo "  $COTRACKER_DIR/checkpoints/scaled_offline.pth"
+diff --git a/test_inference.py b/test_inference.py
+new file mode 100644
+index 0000000..a8ce9d9
+--- /dev/null
++++ b/test_inference.py
+@@ -0,0 +1,22 @@
++import imageio.v3 as iio
++
++from map_kit import MotionAdaptiveSampler
++from map_kit.core.track_marker import select_object_tracks, draw_marks_on_frames, legend_text
++
++sampler = MotionAdaptiveSampler(
++    cotracker_ckpt="/scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/co-tracker/checkpoints/scaled_offline.pth", 
++    segment_track=True
++)
++res = sampler.sample("/scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/datasets/vstat/videos/youtube/latte_art/0001_pt1.mp4", budget=16)
++groups = select_object_tracks(res.tracks, res.visibility, res.obj_vel, hw=res.frames.shape[1:3])
++marked = draw_marks_on_frames(res.frames, res.indices, groups, res.timestamps, span="frame")
++legend = legend_text(len(groups))
++
++# Selected frames are non-uniformly spaced in time (res.timestamps holds the
++# true seconds), so there's no single "correct" playback fps here; average
++# spacing across the selection gives a reasonable approximation for viewing.
++duration = float(res.timestamps[-1] - res.timestamps[0]) or 1.0
++out_fps = max(1.0, (len(res.timestamps) - 1) / duration)
++out_path = "/scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/MaP/apple_marked.mp4"
++iio.imwrite(out_path, marked, fps=out_fps, plugin="pyav", codec="h264")
++print(f"Saved marked video to {out_path} ({len(marked)} frames @ {out_fps:.2f} fps)")
+diff --git a/test_inference.slurm b/test_inference.slurm
+new file mode 100644
+index 0000000..acab69a
+--- /dev/null
++++ b/test_inference.slurm
+@@ -0,0 +1,25 @@
++#!/bin/bash
++#SBATCH --job-name=map-inference
++#SBATCH --account=pli_x
++#SBATCH --partition=pli
++#SBATCH --qos=pli-low
++#SBATCH --nodes=1
++#SBATCH --ntasks=1
++#SBATCH --cpus-per-task=4
++#SBATCH --gres=gpu:1
++#SBATCH --mem=16G
++#SBATCH --time=00:15:00
++#SBATCH --output=map-inference-%j.out
++#SBATCH --error=map-inference-%j.err
++
++echo "host:       $(hostname)"
++echo "job id:     $SLURM_JOB_ID"
++echo "gpus:       $CUDA_VISIBLE_DEVICES"
++echo
++
++module purge
++module load anaconda3/2024.10
++conda activate MaP
++
++cd /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/models/MaP
++python3 test_inference.py

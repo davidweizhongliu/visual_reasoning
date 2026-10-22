@@ -1,0 +1,225 @@
+"""Offline integration tests: no paid API, network downloads, or Slurm submissions."""
+import asyncio
+import base64
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+import bootstrap
+from handoff import select, stage, verify_files
+from inference_stage import InferenceStage
+from model_builder_worker import build, cached_mounts, validate_predictions
+from research import ProbeResearch
+from server import create_server
+from settings import config
+from storage import atomic_json, digest
+
+
+ADAPTER = '''import argparse,json
+from pathlib import Path
+p=argparse.ArgumentParser()
+for name in ('video','output','start-frame','end-frame','frame-step','model-root'):
+    p.add_argument('--'+name)
+a=p.parse_args()
+Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'test data',
+ 'records':[{'frame_index':i,'status':'ok','data':{'value':i}}
+ for i in range(int(a.start_frame),int(a.end_frame)+1,int(a.frame_step))]}))
+# Output contract: predictions.json
+'''
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.root = Path(self.tmp.name)
+        self.settings = config()
+        self.settings.update(job_root=str(self.root/'jobs'), dataset=str(self.root/'dataset'),
+                             queue_mode='pli', start_frame=0, end_frame=4, frame_step=1)
+        self.settings['download']['directory'] = str(self.root/'store')
+        (self.root/'store').mkdir(); (self.root/'dataset').mkdir()
+        video = self.root/'dataset/clip.mp4'
+        subprocess.run(['ffmpeg','-v','error','-nostdin','-f','lavfi','-i','testsrc=size=64x48:rate=10:duration=2',
+            '-c:v','libx264','-pix_fmt','yuv420p','-threads','1',str(video)],check=True,capture_output=True)
+        self.source = self.root/'acquisition/workspace'; self.source.mkdir(parents=True)
+        browser = ProbeResearch(self.source); data = browser._read()
+        self.repo = browser._register(data,kind='github',repo_id='example/generic-model',revision='a'*40,
+            capability='ball_tracking',url='https://github.com/example/generic-model')
+        browser._save(data)
+        with patch.object(browser,'_request_json',return_value={'encoding':'base64',
+             'content':base64.b64encode(b'# Inference\nUse three RGB frames and source pixel output.').decode()}):
+            self.doc = browser.read(self.repo['repository_id'],'README.md')
+        checkpoint = self.root/'store/model.bin'; checkpoint.write_bytes(b'fixture checkpoint bytes')
+        self.file = dict(filename='model.bin',local_path=str(checkpoint),bytes=checkpoint.stat().st_size,
+                         sha256=digest(checkpoint),role='weights',source={'kind':'https','url':'https://example.org/model.bin'})
+        self.model = dict(model=self.repo['repo_id'],repository_id=self.repo['repository_id'],repository=self.repo,
+                          checkpoint='Generic checkpoint',status='complete',files=[self.file])
+        atomic_json(self.source/'download_selection.json',dict(candidates=[dict(repository_id=self.repo['repository_id'],
+            requirements=[dict(id='R1',description='track a target')])]))
+        self.probe = self.root/'reports.json'
+        atomic_json(self.probe,[dict(index=7,key='key7',status='complete',question='Inspect the motion',
+            video_path='clip.mp4',source_sha256=digest(video),answer='GOLD_MUST_NOT_BE_COPIED')])
+        self.downloads = self.root/'downloads.json'
+        atomic_json(self.downloads,[dict(schema_version=1,index=7,key='key7',status='complete',
+            models=[self.model],trace_dir=str(self.source.parent),probe_report=str(self.probe),probe_sha256=digest(self.probe))])
+        self.row = select(self.downloads,self.settings)[0]
+        self.workspace = self.root/'run/workspace'; stage(self.row,self.workspace)
+        self.engine = InferenceStage(self.workspace)
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def submit(self):
+        self.engine.frames([0,2,4])
+        def fake(directory, record, args, env):
+            record.update(job_id='123',status='submitted')
+        with patch.object(self.engine.jobs,'_submit_one',side_effect=fake), \
+             patch.object(self.engine.jobs,'_slurm_state',return_value=('PENDING',None)):
+            return self.engine.submit(self.repo['repository_id'],ADAPTER,'Load documented checkpoint and keep frame indices',
+                [dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')])
+
+    def complete(self):
+        request = self.submit(); key = request['request_id']; self.key = key
+        entry = self.engine.jobs.root/key; plan = json.loads((entry/'plan.json').read_text())
+        output = entry/'results'; output.mkdir()
+        value = dict(schema_version=1,output_description='fixture values in source frames',records=[
+            dict(frame_index=i,status='ok',data={'value':i}) for i in range(5)])
+        atomic_json(output/'predictions.json',value)
+        atomic_json(output/'manifest.json',dict(status='complete',source_sha256=self.row['source_sha256'],
+            plan_sha256=plan['plan_sha256'],predictions_sha256=digest(output/'predictions.json'),repositories=[self.repo],note='fixture'))
+        return key
+
+
+class HandoffTests(Fixture):
+    def test_defaults_and_no_gold_handoff(self):
+        self.assertEqual(config()['workers'],3)
+        self.assertEqual(config()['download']['max_bytes'],500_000_000_000)
+        self.assertNotIn('GOLD_MUST_NOT_BE_COPIED',(self.workspace/'inference_selection.json').read_text())
+        self.assertEqual(select(self.downloads,self.settings,index=7)[0]['models'][0]['model'],self.repo['repo_id'])
+        with self.assertRaises(ValueError): select(self.downloads,self.settings,models=['other/model'])
+
+    def test_changed_checkpoint_and_symlink_rejected(self):
+        p=Path(self.file['local_path']); original=p.read_bytes(); p.write_bytes(b'changed')
+        with self.assertRaises(ValueError): verify_files(self.model,self.settings)
+        p.write_bytes(original); other=self.root/'outside.bin'; p.rename(other); p.symlink_to(other)
+        with self.assertRaises(ValueError): verify_files(self.model,self.settings)
+
+    def test_changed_video_and_report_rejected(self):
+        video=Path(self.row['source_video']); original=video.read_bytes(); video.write_bytes(b'changed')
+        with self.assertRaises(ValueError): select(self.downloads,self.settings)
+        video.write_bytes(original); self.probe.write_text('[]')
+        with self.assertRaises(ValueError): select(self.downloads,self.settings)
+
+    def test_resume_preserves_workspace_and_rejects_changed_inputs(self):
+        marker=self.workspace/'retained.txt'; marker.write_text('keep')
+        stage(self.row,self.workspace); self.assertEqual(marker.read_text(),'keep')
+        changed=deepcopy(self.row); changed['question']='changed'
+        with self.assertRaises(ValueError): stage(changed,self.workspace)
+        settings=deepcopy(self.settings); settings.update(workers=6,timeout=100000)
+        stage(select(self.downloads,settings)[0],self.workspace)
+
+
+class LifecycleTests(Fixture):
+    def test_catalog_identifies_old_executor_for_failed_job_retry(self):
+        request = self.submit()
+        self.assertFalse(self.engine.catalog()['executor_versions']['requests'][0]['changed_since_submission'])
+        path = self.engine.jobs.root / request['request_id'] / 'job.json'
+        record = json.loads(path.read_text())
+        record['identity']['sandbox_script_sha256'] = 'old-wrapper'
+        atomic_json(path, record)
+        versions = self.engine.catalog()['executor_versions']
+        self.assertTrue(versions['requests'][0]['changed_since_submission'])
+        self.assertNotEqual(versions['current']['sandbox_script_sha256'], 'old-wrapper')
+
+    def test_submit_cache_plan_and_pending_resume_no_duplicate(self):
+        result=self.submit(); key=result['request_id']
+        plan=json.loads((self.engine.jobs.root/key/'plan.json').read_text())
+        self.assertEqual(plan['cached_artifacts'][0]['sha256'],self.file['sha256'])
+        self.assertEqual(plan['artifact_urls'],[]); self.assertTrue(plan['cached_only'])
+        self.assertEqual(cached_mounts(plan),['--ro-bind',self.file['local_path'],'/cached/00000'])
+        self.engine=InferenceStage(self.workspace)
+        with patch.object(self.engine.jobs,'_slurm_state',return_value=('PENDING',None)), \
+             patch.object(self.engine.jobs,'_submit_one') as submit:
+            with self.assertRaisesRegex(ValueError,'still pending'):
+                self.engine.submit(self.repo['repository_id'],ADAPTER,'Notes',[
+                    dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')])
+            submit.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'pending'): self.engine.report()
+
+    def test_unseen_model_and_fabricated_document_rejected(self):
+        with self.assertRaises(ValueError): self.engine.submit('Qunknown',ADAPTER,'Notes',[])
+        with self.assertRaisesRegex(ValueError,'verbatim'):
+            self.engine.submit(self.repo['repository_id'],ADAPTER,'Notes',[
+                dict(document_id=self.doc['document_id'],quote='An invented inference instruction')])
+
+    def test_results_inspection_validation_and_report(self):
+        key=self.complete()
+        result=self.engine.results(key,limit=2)
+        self.assertEqual(result['next_offset'],2)
+        with self.assertRaisesRegex(ValueError,'three'):
+            self.engine.validation(key,'useful','looks correct','only samples',[])
+        inspections=self.engine.inspect(key,[0,2,4]); refs=[m['inspection_id'] for m,_ in inspections]
+        self.engine.validation(key,'uncertain','Synthetic frames agree','Not a real model-quality test',refs)
+        report=self.engine.report()
+        self.assertEqual(report['status'],'complete')
+        self.assertEqual(report['models'][0]['validation']['verdict'],'uncertain')
+        self.assertEqual(report['models'][0]['record_count'],5)
+
+    def test_json_configuration_is_readable_and_retained(self):
+        with patch.object(self.engine.research,'_request_json',return_value={'encoding':'base64',
+                'content':base64.b64encode(b'{"channels":3,"input_size":[288,512]}').decode()}):
+            doc=self.engine.research.read(self.repo['repository_id'],'config.json')
+        saved=self.engine.research._document(doc['document_id'])
+        self.assertIn('channels',saved['content'])
+
+    def test_tampered_output_rejected(self):
+        key=self.complete(); (self.engine.jobs.root/key/'results/predictions.json').write_text('{}')
+        with self.assertRaises(ValueError): self.engine.results(key)
+
+    def test_blocker_is_not_inference_success(self):
+        self.engine.blocked(self.repo['repository_id'],'Unsupported dependency','Document a compatible setup')
+        self.assertEqual(self.engine.report()['status'],'blocked')
+
+    def test_mcp_allowlist_and_schemas(self):
+        async def check():
+            server=create_server(self.workspace)
+            names={t.name for t in await server.list_tools()}
+            self.assertIn('model_inference_submit',names)
+            self.assertIn('model_inference_inspect',names)
+            self.assertFalse({'model_download_start','web_search','bash','submit_answer'} & names)
+        asyncio.run(check())
+
+
+class WorkerTests(unittest.TestCase):
+    def test_frame_coverage_and_finite_values(self):
+        plan=dict(prediction_contract=1,start_frame=2,end_frame=6,frame_step=2)
+        good=dict(schema_version=1,output_description='source pixels',records=[
+            dict(frame_index=i,status='ok',data={}) for i in (2,4,6)])
+        validate_predictions(good,plan)
+        bad=deepcopy(good); bad['records'].pop()
+        with self.assertRaises(ValueError): validate_predictions(bad,plan)
+        bad=deepcopy(good); bad['records'][0]['data']['score']=float('nan')
+        with self.assertRaises(ValueError): validate_predictions(bad,plan)
+        bad=deepcopy(good); bad['records'][1].update(status='unavailable',reason='temporal edge')
+        validate_predictions(bad,plan)
+
+    def test_hf_source_snapshot_excludes_checkpoint_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); plan=root/'plan.json'
+            atomic_json(plan,dict(repositories=[dict(kind='huggingface',repository_id='Q1',repo_id='example/model',revision='a'*40)],
+                limits={'download_bytes':10000},cached_only=True,cached_artifacts=[],artifact_urls=[],
+                requirement_files=[],packages=[],editable_repositories=[],adapter_code=ADAPTER))
+            entries=[MagicMock(rfilename='config.json',size=10),MagicMock(rfilename='model.safetensors',size=99999999)]
+            info=MagicMock(sha='a'*40,siblings=entries)
+            with patch('huggingface_hub.HfApi') as api, patch('huggingface_hub.snapshot_download') as snapshot, \
+                 patch('model_builder_worker.run',return_value=subprocess.CompletedProcess([],0,'','')):
+                api.return_value.model_info.return_value=info
+                build(plan,root/'build')
+            self.assertEqual(snapshot.call_args.kwargs['allow_patterns'],['config.json'])
+
+
+if __name__ == '__main__': unittest.main()

@@ -1,0 +1,8 @@
+mcp==1.30.0
+Pillow==12.3.0
+opencv-python-headless==4.13.0.92
+PyYAML==6.0.3
+av==19.0.0
+huggingface_hub>=0.34,<2
+ddgs==9.16.0
+pypdf==6.21.2

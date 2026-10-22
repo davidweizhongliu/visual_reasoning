@@ -26,7 +26,9 @@ call, and command output kept at full length.
   AGENT=fable python inference/agent_evaluation.py
   AGENT=astra python inference/agent_evaluation.py
 
-Env knobs: AGENT (required), WORKERS, LIMIT, VIDEO, TIMEOUT.
+Env knobs: AGENT (required), WORKERS, LIMIT, VIDEO, TASKS, QGREP, TIMEOUT,
+RESULTS_SUBDIR. Optional-tracking runs can also opt into DEEPSEEK_WASB_SOURCE_VIDEO,
+DEEPSEEK_WASB_CSV, and DEEPSEEK_WASB_VIDEO.
 """
 
 import concurrent.futures
@@ -66,7 +68,7 @@ TMP_DIR = config["agent_tmp_dir"]
 TIMEOUT = int(os.environ.get("TIMEOUT", config["agent_timeout"]))
 WORKERS = int(os.environ.get("WORKERS", config["agent_workers"]))
 SAM3_WAIT_SECONDS = int(os.environ.get("VR_SAM3_WAIT_SECONDS", "0")) if VIDEO_TOOLS else 0
-EVIDENCE_MAX_REPAIRS = int(os.environ.get("VR_EVIDENCE_MAX_REPAIRS", "3")) if VIDEO_TOOLS else 0
+EVIDENCE_MAX_REPAIRS = int(os.environ.get("VR_EVIDENCE_MAX_REPAIRS", "0")) if VIDEO_TOOLS else 0
 if not 0 <= EVIDENCE_MAX_REPAIRS <= 20:
     raise SystemExit("VR_EVIDENCE_MAX_REPAIRS must be 0..20")
 if not 0 <= SAM3_WAIT_SECONDS <= 86400:
@@ -84,13 +86,28 @@ MODEL = config["agents"][AGENT]["model"]
 # One output file and one trace directory per agent (and per TAG), so the
 # graders and the transcripts can be pointed at either.
 SLUG = f"{AGENT}_{TAG}" if TAG else AGENT
-OUT = config["agent_out"].replace(".jsonl", f"_{SLUG}.jsonl")
-TRACE_DIR = os.path.join(config["agent_trace_dir"], SLUG)
+RESULTS_SUBDIR = os.environ.get("RESULTS_SUBDIR", "").strip()
+if RESULTS_SUBDIR:
+    subdir = Path(RESULTS_SUBDIR)
+    if subdir.is_absolute() or any(part in {"", ".", ".."} for part in subdir.parts):
+        raise SystemExit("RESULTS_SUBDIR must be a safe relative path")
+flat_out = config["agent_out"].replace(".jsonl", f"_{SLUG}.jsonl")
+trace_root = config["agent_trace_dir"]
+if RESULTS_SUBDIR:
+    OUT = os.path.join(os.path.dirname(flat_out), RESULTS_SUBDIR, os.path.basename(flat_out))
+    trace_root = os.path.join(os.path.dirname(trace_root), RESULTS_SUBDIR,
+                              os.path.basename(trace_root))
+else:
+    OUT = flat_out
+TRACE_DIR = os.path.join(trace_root, SLUG)
 
-# Optional: restrict to one video (VIDEO=carousel-0003-pt2.mp4), to questions
-# containing a substring (QGREP="complete rounds"), or to the first N, for smoke
-# tests before committing to a full paid run.
+# Optional: restrict to one video (VIDEO=carousel-0003-pt2.mp4), a comma-separated
+# set of source tasks (TASKS="book,lego"), questions containing a substring
+# (QGREP="complete rounds"), or the first N, for smoke tests before committing to
+# a full paid run.
 VIDEO = os.environ.get("VIDEO")
+TASKS_RAW = os.environ.get("TASKS", "")
+TASKS = {name.strip() for name in TASKS_RAW.split(",") if name.strip()}
 QGREP = os.environ.get("QGREP")
 LIMIT = int(os.environ.get("LIMIT", 0))
 
@@ -118,6 +135,12 @@ def key(q):
 INDEX = {key(q): i for i, q in enumerate(questions, 1)}
 
 questions = [q for q in questions if os.path.exists(os.path.join(DATASET, q["video_path"]))]
+if TASKS:
+    known_tasks = {q["source_task"] for q in questions}
+    unknown_tasks = sorted(TASKS - known_tasks)
+    if unknown_tasks:
+        raise SystemExit("TASKS contains unknown or unavailable source tasks: " + ", ".join(unknown_tasks))
+    questions = [q for q in questions if q["source_task"] in TASKS]
 if VIDEO:
     questions = [q for q in questions if q["video_path"] == VIDEO]
 if QGREP:
@@ -152,6 +175,7 @@ print(f"{AGENT} ({CLI}, {MODEL}): {len(pending)} of {len(questions)} questions t
 print(f"traces -> {TRACE_DIR}")
 
 os.makedirs(TMP_DIR, exist_ok=True)
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 os.makedirs(TRACE_DIR, exist_ok=True)
 
 # Trailing "ANSWER: x" line. Agents narrate their reasoning, and that prose
@@ -513,7 +537,8 @@ def run_codex(prompt, workdir, trace_path):
 DSH_PACKAGE = os.environ.get("DSH_PACKAGE", config.get("deepseek_package", "@deepseek-ai/dsh"))
 DSH_PATCH = config.get("deepseek_patch")
 DSH_HOME = config.get("deepseek_dsh_home")
-DSH_VIDEO_TOOL_DIR = os.path.abspath(os.path.join(EVAL_DIR, "../../tools/video_mcp"))
+DSH_VIDEO_TOOL_DIR = os.path.abspath(os.environ.get(
+    "DEEPSEEK_VIDEO_TOOL_DIR", os.path.join(EVAL_DIR, "../../tools/video_mcp")))
 if VIDEO_TOOLS:
     sys.path.insert(0, DSH_VIDEO_TOOL_DIR)
 STAGE_SAM3 = VIDEO_TOOLS and os.environ.get("DEEPSEEK_STAGE_SAM3", "0") == "1"
@@ -536,8 +561,22 @@ if STAGE_SAM3:
         print(f"skipping unsafe/invalid SAM3 result: {warning}")
 
 
+# Explicit opt-in supplemental inputs; the optional-tracking variant owns validation.
+WASB_INPUTS = None
+if any(os.environ.get(name) for name in
+       ("DEEPSEEK_WASB_SOURCE_VIDEO", "DEEPSEEK_WASB_CSV", "DEEPSEEK_WASB_VIDEO")):
+    if not VIDEO_TOOLS or Path(DSH_VIDEO_TOOL_DIR).name != "video_mcp_optional_tracking":
+        raise SystemExit("WASB inputs require the video_mcp_optional_tracking launcher")
+    from wasb_stage import WasbInputs, add_wasb_prompt
+    WASB_INPUTS = WasbInputs.from_environment(os.environ)
+    # Fail before model calls if a selected question belongs to a different video.
+    for selected_video in {q["video_path"] for q in questions}:
+        if hashlib.sha256(Path(DATASET, selected_video).read_bytes()).hexdigest() != WASB_INPUTS.source_sha256:
+            raise SystemExit("WASB inputs must match every selected evaluation video; set VIDEO")
+
+
 def add_video_tools_prompt(prompt):
-    from tracking_workflow import TRACKING_GUIDANCE
+    import tracking_workflow
 
     evidence = (
         "Video inspection and on-demand tracking tools are available. Decide which objects "
@@ -550,8 +589,9 @@ def add_video_tools_prompt(prompt):
         "and wait for completion. Do not finalize while a requested job is unresolved. Then use "
         "mcp__video__sam3_tracks with the completed results_path. Never treat a pending "
         "request as tracking evidence. Tracks may drift; verify against original frames.\n\n"
-        + TRACKING_GUIDANCE
     )
+    # A replica may supply its own introduction; existing harnesses retain theirs.
+    evidence = getattr(tracking_workflow, "VIDEO_TOOLS_INTRO", evidence) + tracking_workflow.TRACKING_GUIDANCE
     marker = "End your reply with a final line in exactly this form, nothing after it:"
     if marker not in prompt:
         raise ValueError("answer contract marker missing from prompt")
@@ -648,10 +688,11 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
     if DSH_PATCH:
         cmd += ["--patch", DSH_PATCH]
     if VIDEO_TOOLS:
-        python = os.path.join(DSH_VIDEO_TOOL_DIR, ".venv/bin/python")
+        python = os.environ.get("VR_VIDEO_PYTHON", os.path.join(DSH_VIDEO_TOOL_DIR, ".venv/bin/python"))
         if not os.path.isfile(python):
             raise RuntimeError("Video MCP environment is missing; see tools/video_mcp/README.md")
         env["VR_VIDEO_TOOL_DIR"] = DSH_VIDEO_TOOL_DIR
+        env["VR_VIDEO_PYTHON"] = python
         cmd += ["--patch", os.path.join(DSH_VIDEO_TOOL_DIR, "deepseek.patch.yml")]
     trace_dir = os.path.dirname(trace_path)
     stdout_path = os.path.join(trace_dir, "stdout.txt")
@@ -786,8 +827,15 @@ def evaluate(q):
         prompt = add_staged_results_prompt(build_prompt(q, video_name), staged)
         if VIDEO_TOOLS:
             prompt = add_video_tools_prompt(prompt)
+        wasb_manifest = None
+        if WASB_INPUTS is not None:
+            wasb_manifest = WASB_INPUTS.stage(Path(workdir) / video_name, Path(workdir), Path(trace_dir))
+            prompt = add_wasb_prompt(prompt, wasb_manifest)
+            meta["wasb_inputs"] = wasb_manifest
+            (Path(trace_dir) / "initial_prompt.txt").write_text(prompt + "\n")
         if VIDEO_TOOLS:
-            events, raw, meta = run_deepseek(prompt, workdir, trace_jsonl, video_name)
+            events, raw, run_meta = run_deepseek(prompt, workdir, trace_jsonl, video_name)
+            meta.update(run_meta)
         else:
             events, raw, meta = RUNNERS[AGENT](prompt, workdir, trace_jsonl)
         if staged:
@@ -806,6 +854,26 @@ def evaluate(q):
                 shutil.copy2(request_log, Path(trace_dir) / "sam3_requests.json")
             except (OSError, ValueError, KeyError) as exc:
                 meta["sam3_request_log_error"] = str(exc)
+        d4rt_log = Path(workdir) / "d4rt_requests.json"
+        if d4rt_log.is_file() and not d4rt_log.is_symlink():
+            try:
+                meta["d4rt_requests"] = json.loads(d4rt_log.read_text())["requests"]
+                shutil.copy2(d4rt_log, Path(trace_dir) / "d4rt_requests.json")
+                # D4RT arrays are compact; retain their exact staged copies in the trace.
+                from video_evidence import artifact_path
+                for request in meta["d4rt_requests"]:
+                    relative = request.get("results_path")
+                    if relative and request.get("status") == "complete":
+                        if not re.fullmatch(r"[0-9a-f]{64}", request["request_id"]):
+                            raise ValueError("Invalid D4RT request ID")
+                        root = artifact_path(Path(workdir), relative)
+                        for name in ("manifest.json", "tracks.npz"):
+                            source = artifact_path(Path(workdir), root / name)
+                            destination = Path(trace_dir) / "d4rt_results" / request["request_id"] / name
+                            destination.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(source, destination)
+            except (OSError, ValueError, KeyError) as exc:
+                meta["video_evidence_log_error"] = "D4RT preservation failed: " + str(exc)
         motion_log = Path(workdir) / "motion_requests.json"
         if motion_log.is_file() and not motion_log.is_symlink():
             try:
@@ -833,10 +901,14 @@ def evaluate(q):
                               + ", ".join(unresolved) if unresolved else
                               "SAM3AuditError: unable to verify the SAM3 request audit")
 
-    if VIDEO_TOOLS and (meta.get("evidence_gate", {}).get("status") != "accepted"
+    if VIDEO_TOOLS and (meta.get("evidence_gate", {}).get("status") not in {"accepted", "accepted_with_uncertainty"}
                         or meta.get("video_evidence_log_error")):
         meta["evidence_unresolved"] = True
         error = error or ("EvidenceUnresolved: " + json.dumps(meta.get("evidence_gate", {})))
+
+    if VIDEO_TOOLS:
+        meta["evidence_rating"] = meta.get("evidence_gate", {}).get("evidence_rating", "invalid")
+        meta["answer_uncertain"] = meta.get("evidence_gate", {}).get("status") == "accepted_with_uncertainty"
 
     header = (f"{AGENT} / {MODEL} | {video_name} | {q['source_task']}\n"
               f"Q: {q['question']}\n"

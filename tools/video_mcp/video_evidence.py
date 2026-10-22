@@ -30,6 +30,76 @@ def artifact_path(workspace, relative):
     return path
 
 
+def validate_claim_reviews(data, digest, claims, workspace):
+    """Validate references and image integrity, never the meaning of claim findings."""
+    if not isinstance(claims, list):
+        raise ValueError('claim_reviews must be a list')
+    reviewed, hashes = set(), set()
+    for claim in claims:
+        if not isinstance(claim, dict):
+            raise ValueError('Each claim review must be an object')
+        for field in ('entry_id', 'alternative', 'check', 'finding'):
+            if not isinstance(claim.get(field), str) or not claim[field].strip():
+                raise ValueError('Each claim review requires nonempty ' + field)
+        key = claim['entry_id']
+        entry = data['entries'].get(key)
+        if not entry or entry['source_sha256'] != digest or key in reviewed:
+            raise ValueError('Claim review entry_id must be unique and belong to this video')
+        refs = claim.get('inspection_ids')
+        if not isinstance(refs, list) or not refs or any(not isinstance(i, str) for i in refs):
+            raise ValueError('Claim review requires inspection_ids')
+        for iid in refs:
+            inspection = data['inspections'].get(iid)
+            if not inspection or inspection['source_sha256'] != digest:
+                raise ValueError('Claim review inspection belongs to another source or is unknown')
+            if not any(entry['start_frame'] <= f['frame_index'] <= entry['end_frame']
+                       for f in inspection['frames']):
+                raise ValueError('Claim review inspection must intersect the entry interval')
+            if file_sha256(artifact_path(workspace, inspection['image_path'])) != inspection['image_sha256']:
+                raise ValueError('Claim review inspection image changed')
+            hashes.add(inspection['image_sha256'])
+        reviewed.add(key)
+    return reviewed, hashes
+
+
+def validate_answer_support(support, entries, source_sha256):
+    """Validate the declared answer basis, not the truth of its derivation."""
+    if support is None:
+        return
+    if not isinstance(support, dict) or support.get('kind') not in {
+            'observation', 'inference', 'estimate', 'insufficient'}:
+        raise ValueError('answer_support.kind must be observation, inference, estimate, or insufficient')
+    if not isinstance(support.get('derivation'), str) or not support['derivation'].strip():
+        raise ValueError('answer_support.derivation must explain how cited observations yield the answer')
+    unresolved = support.get('unresolved_entry_ids')
+    if not isinstance(unresolved, list) or any(
+            not isinstance(key, str) or key not in entries or
+            entries[key]['source_sha256'] != source_sha256 for key in unresolved):
+        raise ValueError('answer_support.unresolved_entry_ids must reference claims for this video')
+
+
+def claim_basis(entry):
+    """Snapshot claim meaning fields; formatting/inspection metadata is not a new premise."""
+    return {key: deepcopy(entry.get(key)) for key in
+            ('assessment', 'observation', 'interpretation', 'uncertainty', 'start_frame', 'end_frame')}
+
+
+def review_basis(data, review):
+    """Read an immutable review basis; reconstruct older ledgers from revision history."""
+    if 'evidence_snapshot' in review:
+        snapshot = deepcopy(review['evidence_snapshot'])
+    else:
+        historical = {}
+        for event in data.get('history', []):
+            entry = event['entry']
+            if event['revision'] <= review['revision'] and entry['source_sha256'] == review['source_sha256']:
+                historical[entry['entry_id']] = entry
+        snapshot = {key: claim_basis(historical[key]) for key in review.get('evidence_ids', [])
+                    if key in historical}
+    return dict(review_id=review.get('review_id'), answer=review.get('answer'),
+                conclusion=review.get('conclusion'), evidence_snapshot=snapshot)
+
+
 class EvidenceLedger:
     def __init__(self, inspector):
         self.inspector = inspector
@@ -115,7 +185,7 @@ class EvidenceLedger:
                observation=None, interpretation='', actors=None, inspection_ids=None,
                assessment='uncertain', uncertainty='', conclusion=None, evidence_ids=None,
                affects_answer=True, relevance_explanation='', next_check='', resolution_note='',
-               answer=None, outcome='answered'):
+               answer=None, outcome='answered', claim_reviews=None, decision_entry_ids=None, conclusion_update='', answer_support=None):
         video, digest = self.source(video_path)
         if action not in {'record', 'list', 'review'}:
             raise ValueError('action must be record, list, or review')
@@ -165,15 +235,8 @@ class EvidenceLedger:
                     if not previous or previous['source_sha256'] != digest:
                         raise ValueError('Unknown entry_id for this video')
                     if previous['assessment'] == 'uncertain' and assessment == 'supported':
-                        cutoff = previous.get('inspection_sequence_at_update', 0)
-                        old_hashes = {i['image_sha256'] for i in data['inspections'].values()
-                                      if i.get('sequence', 0) <= cutoff}
-                        fresh = [data['inspections'][i] for i in inspection_ids
-                                 if data['inspections'][i].get('sequence', 0) > cutoff
-                                 and data['inspections'][i]['image_sha256'] not in old_hashes]
-                        if not fresh or not resolution_note.strip():
-                            raise ValueError('To resolve uncertainty, cite a new inspection with new image content '
-                                             'and provide resolution_note explaining what it established')
+                        if not resolution_note.strip():
+                            raise ValueError('Provide resolution_note explaining the revised interpretation')
                 else:
                     # Exact retries are idempotent; semantic duplicates are only flagged.
                     entry_id = next((key for key, old in data['entries'].items()
@@ -197,9 +260,23 @@ class EvidenceLedger:
                     raise ValueError('A proposed conclusion must cite evidence_ids')
                 for key in selected:
                     entry = data['entries'].get(key)
-                    if not entry or entry['source_sha256'] != digest or entry['assessment'] != 'supported':
-                        raise ValueError('Conclusion evidence_ids must refer to supported entries for this video')
-                data['reviews'].append(dict(revision=data['revision'], source_sha256=digest,
+                    if not entry or entry['source_sha256'] != digest or entry['assessment'] not in {'supported', 'uncertain'}:
+                        raise ValueError('Conclusion evidence_ids must refer to supported or uncertain entries for this video')
+                if decision_entry_ids is not None:
+                    if not isinstance(decision_entry_ids, list) or any(
+                            not isinstance(key, str) or key not in data['entries'] or
+                            data['entries'][key]['source_sha256'] != digest for key in decision_entry_ids):
+                        raise ValueError('decision_entry_ids must reference entries for this video')
+                claims = [] if claim_reviews is None else claim_reviews
+                validate_claim_reviews(data, digest, claims, self.workspace)
+                if not isinstance(conclusion_update, str):
+                    raise ValueError('conclusion_update must be an explanation string')
+                validate_answer_support(answer_support, data['entries'], digest)
+                data['reviews'].append(dict(answer_support=deepcopy(answer_support), revision=data['revision'], source_sha256=digest,
+                                            review_id='R' + uuid.uuid4().hex[:12],
+                                            evidence_snapshot={key: claim_basis(data['entries'][key]) for key in selected},
+                                            conclusion_update=conclusion_update.strip(),
+                                            claim_reviews=deepcopy(claims), decision_entry_ids=deepcopy(decision_entry_ids),
                                             conclusion=conclusion, evidence_ids=selected, answer=answer, outcome=outcome,
                                             check='References checked; conclusion meaning is not verified'))
             result = self._summary(data, digest)

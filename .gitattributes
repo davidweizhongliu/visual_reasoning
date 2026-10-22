@@ -1,0 +1,2 @@
+# Preserve whitespace in exported upstream diffs, including blank context lines.
+scripts/model_patches/*.patch -whitespace

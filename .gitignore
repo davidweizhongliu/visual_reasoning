@@ -3,9 +3,11 @@
 datasets/
 scripts/evaluation/results/
 scripts/evaluation/docs
-models/sam3
+models/downloaded_models/
 tools/video_mcp/sam3_outputs
 tools/video_mcp/sam3_jobs
+# Preserved evaluation bundles: traces, images, masks, videos, and job caches
+/tools/run_archives/
 # Media and model weights
 *.mp4
 *.avi
@@ -18,11 +20,33 @@ tools/video_mcp/sam3_jobs
 *.bin
 *.pt
 *.pth
+*.pth.tar
+*.ckpt
+*.onnx
+*.pkl
+*.pickle
+*.csv
+*.tsv
+*.parquet
+*.arrow
+*.h5
+*.hdf5
+*.wav
+*.mp3
+*.webm
+*.pdf
+*.zip
+*.tar
+*.tar.gz
+*.tgz
 
 # Generated frame arrays and raw grayscale dumps
 *.npy
 *.npz
 *.gray
+
+# Codec-vector reports generated in inspection workspaces
+codec_motion_reports/
 
 # Evaluation outputs and disposable agent workspaces
 /scripts/evaluation/dsh_ws/
@@ -35,6 +59,25 @@ slurm-*.out
 *.txt
 *.pid
 *.log
+
+# Runtime state, credentials, and generated tool artifacts
+.env
+.env.*
+!.env.example
+.dsh/
+dsh_home/
+node_modules/
+/tools/video_mcp*/jobs/
+/tools/video_mcp*/*_jobs/
+/tools/video_mcp*/*_outputs/
+/tools/video_mcp*/model_cache/
+/tools/video_mcp*/model_builder_results/
+/tools/video_mcp*/external_model_results/
+
+# Dependency specifications are source files, including reproducible lockfiles.
+!requirements*.txt
+!constraints*.txt
+!CMakeLists.txt
 
 # Python
 __pycache__/

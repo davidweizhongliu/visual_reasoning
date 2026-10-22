@@ -34,7 +34,7 @@ agent_trace_dir: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluati
 # considerably longer, and a killed run is recorded as a failure, not a wrong
 # answer.
 agent_timeout: 1200
-agent_workers: 4
+agent_workers: 3
 
 # grading/judge.py: cheap model used to pull the final answer out of a verbose
 # agent reply before the real scorer runs. It never sees the gold answer -- it

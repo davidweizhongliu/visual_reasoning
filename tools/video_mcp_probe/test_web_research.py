@@ -1,0 +1,213 @@
+"""Offline tests for general research and the dataset exclusion boundary."""
+import base64
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+
+PROBE = Path(__file__).resolve().parent
+sys.path[:0] = [str(PROBE), str(PROBE.parent / 'video_mcp_v2')]
+from research import ProbeResearch
+from web_research import ResearchPolicy, ResearchBlocked, fetch_public, extract_document, search_backend, search_error
+
+
+class WebResearchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'probe_research_policy.json').write_text(json.dumps({
+            'questions': ['How many different players on the red team touch the ball?'],
+            'video_names': ['volleyball-0002-pt10.mp4'], 'blocked_terms': ['heldout_corpus']}))
+        self.browser = ProbeResearch(self.root)
+        self.policy = self.browser.policy
+
+    def repo(self):
+        data = self.browser._read()
+        repo = self.browser._register(data, kind='github', repo_id='org/model',
+            revision='a'*40, capability='ball_tracking', url='https://github.com/org/model')
+        self.browser._save(data)
+        return repo['repository_id']
+
+    def test_model_queries_allowed_dataset_questions_blocked_before_search(self):
+        for query in ('best blurry small indoor volleyball tracking model',
+                      'WASB-SBDT ResTrackNetV2 volleyball F1 release year',
+                      'TrackNetV2 benchmark performance comparison'):
+            self.assertEqual(self.policy.query(query), query)
+        with patch('research.search_backend') as backend:
+            for query in ('VSTAT volleyball answer', 'fable test data', 'volleyball-0002-pt10',
+                          'How many different players on the red team', 'volleyball dataset labels',
+                          'heldout_corpus model', 'V%53TAT', 'V\u200bSTAT'):
+                with self.subTest(query=query), self.assertRaises(ResearchBlocked):
+                    self.browser.web_search(query, 'ball_tracking')
+            backend.assert_not_called()
+
+    def test_url_blocks_project_repo_mirrors_encoded_paths_and_artifacts(self):
+        for url in ('https://vision-x-nyu.github.io/vstat-site/',
+                    'https://github.com/vision-x-nyu/vstat/blob/main/README.md',
+                    'https://huggingface.co/datasets/nyu-visionx/vstat',
+                    'https://huggingface.co/%2564atasets/org/unrelated',
+                    'https://arxiv.org/pdf/2606.03920v2',
+                    'https://r.jina.ai/https://example.org',
+                    'https://localhost/x', 'https://127.0.0.1/x',
+                    'https://example.org/weights.pth.tar', 'https://example.org/labels.csv'):
+            with self.subTest(url=url), self.assertRaises(ResearchBlocked):
+                self.policy.url(url)
+        self.assertEqual(self.policy.url('https://github.com/nttcom/WASB-SBDT'),
+                         'https://github.com/nttcom/WASB-SBDT')
+
+    def test_model_benchmark_documentation_allowed(self):
+        self.policy.content('F1 measured against ground truth on the volleyball dataset. Training annotations are available.',
+                            'WASB model evaluation')
+        for text, title in [('VSTAT question answers', 'Results'),
+                            ('task_categories: video-classification', 'Card'),
+                            ('Examples', 'Volleyball dataset')]:
+            with self.assertRaises(ResearchBlocked):
+                self.policy.content(text, title)
+
+    def test_search_filters_dataset_results_and_records_audit(self):
+        items = [dict(href='https://vision-x-nyu.github.io/vstat-site/', title='Forbidden', body='hidden'),
+                 dict(href='https://example.org/card', title='Volleyball dataset', body='hidden'),
+                 dict(href='https://example.org/unknown', title='Model', body='VSTAT answers hidden'),
+                 dict(href='https://github.com/nttcom/WASB-SBDT', title='WASB', body='volleyball model')]
+        with patch('research.search_backend', return_value=items):
+            result = self.browser.web_search('indoor volleyball tracking models', 'ball_tracking')
+        self.assertEqual(result['blocked_results'], 3)
+        self.assertEqual(len(result['results']), 1)
+        self.assertNotIn('hidden', json.dumps(self.browser._read()))
+        self.assertEqual(result['status'], 'complete')
+
+    def test_backend_failure_does_not_claim_no_models_or_echo_blocked_data(self):
+        with patch('research.search_backend', side_effect=RuntimeError('VSTAT secret payload')):
+            result = self.browser.web_search('indoor volleyball tracker', 'ball_tracking')
+        self.assertEqual(result['status'], 'failed')
+        self.assertNotIn('secret', json.dumps(result))
+
+    def test_search_diagnostics_distinguish_empty_timeout_and_disabled_engines(self):
+        def fake_text(query, *, backend, **kwargs):
+            if backend == 'brave':
+                return [dict(href='https://example.org/model', title='Model', body='Primary model page')]
+            raise RuntimeError('No results found.')
+        client = Mock(); client.text.side_effect = fake_text
+        client._get_engines.return_value = []
+        with patch('ddgs.DDGS', return_value=client), \
+             patch('ddgs.engines.ENGINES', {'text': {'brave': object, 'duckduckgo': object}}), \
+             patch.dict('os.environ', {'VR_PROBE_SEARCH_BACKENDS': 'bing,brave,duckduckgo'}):
+            response = search_backend('small object tracking model', 3)
+        diagnostics = {d['backend']: d for d in response['backend_diagnostics']}
+        self.assertEqual(diagnostics['bing']['code'], 'disabled_or_unknown')
+        self.assertEqual(diagnostics['duckduckgo']['code'], 'no_results')
+        self.assertEqual(diagnostics['brave']['status'], 'complete')
+        with patch('research.search_backend', return_value=response):
+            result = self.browser.web_search('small object tracking model', 'object_detection')
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(len(result['backend_diagnostics']), 3)
+        for message, code in [('timed out', 'timeout'), ('HTTP 429', 'rate_limited'),
+                              ('captcha challenge', 'challenge'), ('HTTP 403', 'access_denied')]:
+            self.assertEqual(search_error(RuntimeError(message))['code'], code)
+        self.assertNotIn('secret', json.dumps(search_error(RuntimeError('secret forbidden body'))))
+
+    def test_all_backends_failed_is_not_an_empty_success(self):
+        with patch('research.search_backend', return_value={'results': [], 'backend_diagnostics': [
+                dict(backend='brave', status='failed', code='no_results', message='No usable results')]}):
+            result = self.browser.web_search('small object tracking model', 'object_detection')
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['errors'][0]['code'], 'no_results')
+
+    def test_transport_status_exposes_rate_limit_hidden_by_ddgs(self):
+        transport = Mock(request=Mock(return_value=Mock(status_code=429)))
+        client = Mock()
+        client._get_engines.return_value = [Mock(http_client=transport)]
+        def text(*args, **kwargs):
+            transport.request('GET', 'https://example.org/search')
+            raise RuntimeError('No results found.')
+        client.text.side_effect = text
+        with patch('ddgs.DDGS', return_value=client), \
+             patch('ddgs.engines.ENGINES', {'text': {'brave': object}}), \
+             patch.dict('os.environ', {'VR_PROBE_SEARCH_BACKENDS': 'brave'}):
+            result = search_backend('object tracking models', 3)
+        self.assertEqual(result['backend_diagnostics'][0]['code'], 'rate_limited')
+        self.assertEqual(result['backend_diagnostics'][0]['http_statuses'], [429])
+
+    def test_redirect_blocked_before_destination_request(self):
+        opener = Mock()
+        opener.open.side_effect = HTTPError('https://example.org/start', 302, 'Found',
+            {'Location': 'https://vision-x-nyu.github.io/vstat-site/'}, None)
+        with patch('web_research.build_opener', return_value=opener), \
+             patch.object(self.policy, 'public_address'):
+            with self.assertRaises(ResearchBlocked):
+                fetch_public(self.policy, 'https://example.org/start')
+        self.assertEqual(opener.open.call_count, 1)
+
+    def test_dns_private_destination_blocked(self):
+        with patch('web_research.socket.getaddrinfo', return_value=[(2, 1, 6, '', ('10.0.0.1', 443))]):
+            with self.assertRaises(ResearchBlocked):
+                self.policy.public_address('https://example.org/paper')
+
+    def test_unknown_page_with_dataset_content_not_saved(self):
+        with patch('research.fetch_public', return_value=(b'<title>Results</title>VSTAT answers',
+                   'text/html', 'https://example.org/results', [])):
+            with self.assertRaises(ResearchBlocked):
+                self.browser.web_read('https://example.org/results')
+        self.assertFalse(self.browser._read()['documents'])
+
+    def test_paper_requires_pinned_model_link_for_candidate_citation(self):
+        key = self.repo(); url = 'https://example.org/paper'
+        with patch('research.fetch_public') as fetch:
+            with self.assertRaisesRegex(ValueError, 'pinned repository'):
+                self.browser.web_read(url, key)
+            fetch.assert_not_called()
+        data = self.browser._read()
+        data['documents']['Dreadme'] = {'repository_id': key, 'links': [url]}
+        self.browser._save(data)
+        with patch('research.fetch_public', return_value=(b'<h1>Model paper</h1><p>Model F1 95.2</p>',
+                   'text/html', url, [])):
+            doc = self.browser.web_read(url, key)
+        self.assertEqual(doc['repository_id'], key)
+        self.assertIn('Model F1 95.2', doc['content'])
+        self.assertEqual(self.browser._read()['documents'][doc['document_id']]['sha256'], doc['sha256'])
+
+    def test_github_rate_limit_fallback_pins_and_reads_raw(self):
+        limited = HTTPError('https://api.github.com', 403, 'rate limit', {}, None)
+        self.addCleanup(limited.close)
+        with patch.object(self.browser, '_request_json', side_effect=limited), \
+             patch('research.fetch_public', return_value=(b'{"currentOid":"' + b'b'*40 + b'"}',
+                   'text/html', 'https://github.com/org/model', [])):
+            repo = self.browser.open_repository('https://github.com/org/model', 'ball_tracking')
+        self.assertEqual(repo['revision'], 'b'*40)
+        with patch.object(self.browser, '_request_json', side_effect=limited), \
+             patch('research.fetch_public', return_value=(b'# Model\nVolleyball weights documented.',
+                   'text/plain', 'https://raw.githubusercontent.com/org/model/'+'b'*40+'/README.md', [])) as fetch:
+            doc = self.browser.read(repo['repository_id'], 'README.md')
+        self.assertIn('/'+'b'*40+'/', fetch.call_args.args[1])
+        self.assertIn('Volleyball', doc['content'])
+
+    def test_existing_repository_tools_cannot_read_dataset_paths_or_content(self):
+        key = self.repo()
+        with patch.object(self.browser, '_request_json') as request:
+            for path in ('datasets/qa.txt', 'annotations/test.txt', 'vstat.md'):
+                with self.assertRaises(ResearchBlocked):
+                    self.browser.read(key, path)
+            request.assert_not_called()
+        item = {'encoding': 'base64', 'content': base64.b64encode(b'VSTAT examples').decode()}
+        with patch.object(self.browser, '_request_json', return_value=item):
+            with self.assertRaises(ResearchBlocked):
+                self.browser.read(key, 'README.md')
+        self.assertFalse(self.browser._read()['documents'])
+
+    def test_html_and_pdf_extraction(self):
+        text, title, links = extract_document(b'<title>Model</title><script>ignore me</script>'
+            b'<p>F1 95</p><a href="/paper">Paper</a>', 'text/html', 'https://example.org')
+        self.assertEqual(title, 'Model')
+        self.assertNotIn('ignore me', text)
+        self.assertEqual(links, ['https://example.org/paper'])
+        reader = Mock(pages=[Mock(extract_text=Mock(return_value='F1 95'))], metadata={'/Title': 'Paper'})
+        with patch('pypdf.PdfReader', return_value=reader):
+            self.assertEqual(extract_document(b'%PDF', 'application/pdf', 'https://example.org/paper')[0], 'F1 95')
+
+
+if __name__ == '__main__':
+    unittest.main()

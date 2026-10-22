@@ -19,3 +19,12 @@
 [submodule "models/Open-d4rt"]
 	path = models/Open-d4rt
 	url = https://github.com/Lijiaxin0111/Open-d4rt.git
+[submodule "models/WASB-SBDT"]
+	path = models/WASB-SBDT
+	url = https://github.com/nttcom/WASB-SBDT
+[submodule "models/vball-net"]
+	path = models/vball-net
+	url = https://github.com/asigatchov/vball-net
+[submodule "models/sam3"]
+	path = models/sam3
+	url = https://github.com/facebookresearch/sam3

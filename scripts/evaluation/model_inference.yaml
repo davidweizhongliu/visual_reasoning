@@ -1,0 +1,18 @@
+# All paths are relative to this file.
+download_config: model_downloads.yaml
+dataset: ../../datasets/fable_test_data
+agent:
+  workers: 3
+  # Includes agent work and Slurm queue wait. Resume the same tag after a timeout.
+  timeout_seconds: 14400
+slurm:
+  queue_mode: triple # pli + gpu-test + pli-lc, using the existing queue selection
+  job_directory: ../../tools/video_mcp_inference/jobs
+  max_attempts_per_model: 3
+  # Source-code downloads per build; environments/results are separate from the
+  # 500 GB shared checkpoint quota in model_downloads.yaml.
+  source_download_gb: 20
+inference:
+  start_frame: 0
+  end_frame: null # Last source frame. Set explicitly for a smaller integration test.
+  frame_step: 1

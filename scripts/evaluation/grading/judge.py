@@ -133,11 +133,21 @@ def ask_judge(record):
 
 
 def normalise(record):
-    # Raw replies retain rejected guesses for diagnosis, not for extraction.
+    # Technical failures and explicit abstentions are not rescued from raw text.
     if record.get("evidence_unresolved") or record.get("sam3_wait_incomplete"):
         record.update(prediction_original=record.get("prediction"), prediction="",
                       judge_raw="", judge_confidence=None, judge_error=None,
                       judge_extracted=False, judge_skipped="unresolved_tool_evidence")
+        with lock:
+            counter["n"] += 1
+        return record
+    gate = record.get("evidence_gate", {})
+    if (gate.get("status") == "accepted_with_uncertainty" and record.get("prediction")
+            and record["prediction"] == gate.get("answer")
+            and record["prediction"] != "INSUFFICIENT_EVIDENCE"):
+        record.update(prediction_original=record["prediction"], judge_raw="",
+                      judge_confidence=None, judge_error=None, judge_extracted=False,
+                      judge_skipped="explicit_answer_with_uncertainty")
         with lock:
             counter["n"] += 1
         return record

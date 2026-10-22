@@ -1,0 +1,153 @@
+# Final answering adapter and expanded evaluation pipeline
+
+This server adds completed external-model measurements to the existing source-video,
+SAM3, D4RT, motion/audio, arithmetic and event/evidence tools. Model discovery,
+checkpoint selection and inference remain separate stages. No model is hardcoded.
+
+## Answer using the current inference run
+
+Once the inference stage has produced a completed `inference.json`:
+
+```bash
+cd /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning
+bash scripts/evaluation/run_deepseek_expanded.sh \
+  --inference scripts/evaluation/results/model_inference/volleyball74_inference_01 \
+  --index 74 --tag volleyball74_answer_01
+```
+
+This runs final answering only. `--dry-run` verifies the complete handoff and source
+video without API requests or Slurm submissions. A missing/pending inference report
+is an error; it does not silently answer without the requested measurements.
+
+Answers use the existing grading-compatible record format:
+
+```text
+scripts/evaluation/results/expanded/agent_predictions_deepseek_<tag>.jsonl
+scripts/evaluation/results/expanded/agent_predictions_deepseek_<tag>.json
+scripts/evaluation/results/expanded/agent_traces/deepseek_<tag>/
+```
+
+The indented JSON is for browsing. The JSONL feeds the existing strict and MRA
+graders. Default concurrency is three question workers. `--workers`, `--timeout`,
+`--dataset` and repeated `--index` are supported. A tag is bound to its report and
+question selection. Resume the same tag after interruption: completed answers are
+reused, and failed answer records/traces are archived under `results/expanded/retries`
+before being retried. This retries final answering; any SAM3/D4RT jobs created by a
+failed answer still follow their existing request-cache behavior.
+
+## Full sequence, including grading
+
+For a fresh evaluation of every available question in `fable_test_data`:
+
+```bash
+bash scripts/evaluation/run_deepseek_expanded_pipeline.sh --tag expanded_full_01
+```
+
+Use `--index 74` for one question, or repeat `--index` for a subset. Preview with
+`--dry-run`. The pipeline uses three workers in each stage and executes:
+
+```text
+ranked requirements/model research -> checkpoint acquisition -> Slurm inference
+-> final answering with model measurements -> strict grading + MRA grading
+```
+
+To reuse the current volleyball work after inference finishes:
+
+```bash
+bash scripts/evaluation/run_deepseek_expanded_pipeline.sh \
+  --probe scripts/evaluation/results/requirements_probe/needs_probe_staged_volleyball74_01 \
+  --downloads scripts/evaluation/results/model_downloads/volleyball74_downloads_01 \
+  --inference scripts/evaluation/results/model_inference/volleyball74_inference_01 \
+  --index 74 --tag volleyball74_expanded_01
+```
+
+To queue that continuation yourself **while inference is still running**, open a
+new tmux window, export `DEEPSEEK_API_KEY` there, and run from the repository root:
+
+```bash
+bash scripts/evaluation/run_deepseek_volleyball_continuation.sh
+```
+
+This convenience script waits for `volleyball74_inference_01` to release its run
+lock, then verifies/reuses its completed outputs or resumes that same inference
+tag with a 90,000-second timeout. Existing inference requests and Slurm jobs are
+retained. Only successful inference proceeds to answering and both graders; a
+failure stops the continuation. It does not launch a fresh probe or acquisition.
+Progress is appended to
+`scripts/evaluation/results/expanded_pipeline/volleyball74_expanded_01/continuation.log`.
+Duplicate continuation launches are rejected. Detach with **Ctrl-b, d** to leave
+it waiting/running in tmux. The wait is a local process, not a Slurm dependency job.
+
+With `--probe` and no explicit indices, the selected dataset questions are those
+covered by that report. Reusing later stages requires the earlier report paths so
+the pipeline can verify model selection and retain all question-level requirements.
+
+[`expanded_pipeline.yaml`](../../scripts/evaluation/expanded_pipeline.yaml) configures
+dataset paths, workers, stage timeouts, acquisition/inference configs and graders.
+The default inference timeout is 90,000 seconds to allow long queue waits; it does
+not change Slurm's per-job resource/time limits. Acquisition's existing 500 GB
+checkpoint-store quota still applies; build environments and result artifacts remain
+outside that store quota.
+
+Progress, commands and per-stage logs live in:
+
+```text
+scripts/evaluation/results/expanded_pipeline/<tag>/pipeline.json
+scripts/evaluation/results/expanded_pipeline/<tag>/{probe,download,inference,answer,grade_strict,grade_mra}.log
+```
+
+Resume with the same pipeline command and tag. Existing stages reuse their completed
+records. Unfinished/failed technical stages stop the pipeline before answering.
+Explicitly documented download/integration blockers are carried into the answering
+catalog; other available tools may still answer the question. Questions with no
+shortlisted external model also continue with the standard tools and recorded probe
+gaps. A pipeline handoff status of `not_needed` means no external model was selected;
+it does not certify that all requirements are solved.
+
+## Measurement tools and evidence
+
+- `external_model_catalog(video_path)`: model names, pinned revisions, checkpoint
+  variants, frame coverage, output fields, sampled validation and explicit blockers.
+- `external_model_query(...)`: paginated, frame-filtered predictions. Querying numbers
+  creates no source observation and does not interpolate missing frames.
+- `external_model_inspect(...)`: predictions paired with clean source images, including
+  optional source-pixel crops. Returns inspection IDs that work with the existing
+  `record_observation`, event ledger and `submit_evidence_answer` tools.
+
+The final adapter verifies the question key, source-video hash, prediction hash,
+build manifest, submitted adapter/checkpoint plan, repository identity and frame
+contract. Copies of predictions/manifests are staged into the answering workspace
+and preserved in its trace. Inspection entries record the model, plan and prediction
+hash, so provenance remains connected to the events and final answer after workspace
+cleanup. Changed output files fail the evidence integrity check.
+
+`useful` and `uncertain` model outputs are available for inspection. `unusable` outputs
+remain visible in the catalog with their limitations but are disabled as evidence.
+These ratings are sampled agent assessments, not measured accuracy. The answerer
+still reasons from the source video and records ambiguities and uncertainty; it is
+not required to lower a count, exclude an event or abstain because a model is unsure.
+
+The final answering server excludes the older ad hoc specialist discovery/download
+tools because acquisition has already been handled by the documented staged process.
+Dataset/VSTAT web restrictions remain in the earlier research/acquisition stages.
+Gold labels are used by the evaluator and graders outside the agent workspace.
+
+## Files and tests
+
+- `external_results.py`: source/plan validation, staging, query/inspection, evidence
+  provenance and trace preservation.
+- `server.py`: final MCP server; reuses v2 source/SAM3/D4RT/evidence implementations.
+- `evidence_repair.py`, `v2_preserve.py`, `tracking_workflow.py`: isolated extensions
+  for artifact integrity, trace preservation and final-stage instructions.
+- `scripts/evaluation/inference/expanded_evaluation.py`: final-answer launcher.
+- `scripts/evaluation/inference/expanded_pipeline.py`: staged orchestration and grading.
+
+```bash
+tools/video_mcp_v2/.venv/bin/python -m unittest discover \
+  -s tools/video_mcp_expanded -p 'test_*.py' -v
+```
+
+Tests use synthetic video and model outputs, a local fake agent for the real evaluator
+lifecycle, and a real MCP subprocess. They do not call paid APIs, download models or
+submit Slurm jobs. A live model inference/answering run is still needed to assess
+the selected adapter's actual accuracy on the video.

@@ -251,7 +251,11 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
                               conclusion: str | None = None, evidence_ids: list[str] | None = None,
                               affects_answer: bool = True, relevance_explanation: str = "",
                               next_check: str = "", resolution_note: str = "",
-                              answer: str | None = None, outcome: str = "answered") -> dict:
+                              answer: str | None = None, outcome: str = "answered",
+                              claim_reviews: list[dict] | None = None,
+                              decision_entry_ids: list[str] | None = None,
+                              conclusion_update: str = "",
+                              answer_support: dict | None = None) -> dict:
         """Maintain and review an inspection-linked evidence timeline for this video.
 
         action="record": supply an inclusive start_frame/end_frame, a literal observation,
@@ -265,23 +269,41 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         To revise an entry, pass entry_id and its complete replacement fields. Exact retries
         reuse an entry; other overlaps are flagged for comparison, never automatically merged.
         action="list": return the chronological table, uncertain entries, and overlaps.
-        action="review": before finalizing, supply a proposed conclusion, answer, and
-        evidence_ids of supported entries that justify it. References are checked, but
-        conclusion correctness is NOT certified. Review all gaps and overlaps yourself.
-        For uncertainty, name the missing fact and next_check. affects_answer defaults
-        to true; setting it false requires relevance_explanation. Promoting an uncertain
-        entry to supported requires new inspection content and resolution_note.
-        For the final review, supply answer EXACTLY as it will follow ANSWER:, along with
-        conclusion and evidence_ids. The evaluator resumes incomplete reviews and unresolved
-        answer-relevant uncertainties. If targeted inspections cannot resolve the question,
-        use outcome="insufficient_evidence", explain why in conclusion, and finish with
-        ANSWER: INSUFFICIENT_EVIDENCE. No guessed numeric answer is accepted in that case.
+        action="review": supply conclusion (inference and limitations), answer exactly
+        matching ANSWER:, and evidence_ids of supported or uncertain entries. Partial
+        observations may justify an inference; neither continuous tracking nor perfect
+        certainty is required. References are checked, not conclusion correctness.
+        Use decision_entry_ids for the specific claims distinguishing competing answers;
+        [] means no productive discriminating check remains. Otherwise uncertainty entries
+        are the default recovery focus. Background claims need no exhaustive review.
+        For each cited uncertain entry or entry with a nonempty uncertainty, required
+        claim_reviews contain entry_id, alternative, check, inspection_ids,
+        finding. Existing images can support reinterpretation; no fresh image quota applies.
+        When promoting uncertainty, provide resolution_note explaining the reinterpretation.
+        Required answer_support={"kind": "observation"|"inference"|"estimate"|"insufficient",
+        "derivation": "Explain how evidence_ids yield this exact answer, including necessary
+        intermediate inferences and alternatives", "unresolved_entry_ids": [...]}.
+        Mark estimates honestly; do not relabel them inference to pass. List unresolved
+        premises necessary to determine the answer even when no productive check remains.
+        Missing support, estimates, unresolved necessary premises, missing premise reviews,
+        stale reviews and unexplained conclusion changes block acceptance at the retry limit.
+        Partial observations can still support a reviewed, explicit inference.
+        Give the best-supported answer; use outcome="insufficient_evidence" and
+        ANSWER: INSUFFICIENT_EVIDENCE only if there is no meaningful basis to choose.
+        If cited premises or the answer changed since the prior review, provide
+        conclusion_update explaining how you re-derived the answer from the remaining
+        evidence. An unchanged answer needs a surviving basis; it cannot justify itself.
+        Cited claim snapshots allow the supervisor to flag changed dependencies even
+        when decision_entry_ids is empty. Unexplained changes remain unaccepted after
+        bounded recovery. These are mechanical checks, not independent semantic verification.
+        Do not treat incomplete masks as requiring abstention. Failed provenance checks
+        and incomplete jobs still block acceptance. Never invent observations.
         The ledger, revisions, review, and inspection images are preserved with the trace.
         """
         return evidence.record(video_path, action, entry_id, start_frame, end_frame, observation,
                                interpretation, actors, inspection_ids, assessment, uncertainty,
                                conclusion, evidence_ids, affects_answer, relevance_explanation,
-                               next_check, resolution_note, answer, outcome)
+                               next_check, resolution_note, answer, outcome, claim_reviews, decision_entry_ids, conclusion_update, answer_support)
 
     return server
 

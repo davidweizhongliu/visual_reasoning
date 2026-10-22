@@ -464,9 +464,10 @@ use the source inspection tools for citable evidence.
 - `action="list"`: inspect the table, unresolved entries, and temporal overlaps.
   Overlaps are review suggestions, never automatic merges or event decisions.
 - `action="review"`: before finalizing, supply `conclusion`, the exact `answer`,
-  and `evidence_ids` of supported entries that justify it. Entry changes make the
-  previous review stale. A conclusion with unknown/uncertain/rejected references
-  is rejected. Uncertain entries remain visible for the model to resolve.
+  `answer_support`, and `evidence_ids` of supported or uncertain entries that inform it.
+  Uncertain cited premises require `claim_reviews` as described below. Entry changes
+  make the previous review stale. Unknown/rejected references are invalid; uncertainty
+  is retained as evidence metadata and does not automatically reject the answer.
 
 References must belong to actual inspections of this source video and intersect
 an entry's interval. A supported entry requires returned images for every frame
@@ -482,46 +483,11 @@ The ledger survives MCP restarts within the workspace. Evaluation preserves
 workspace cleanup, including on errors. Model-visible records contain no answer
 key, predefined targets, or known seed coordinates. No GPU work is added.
 
-## Enforced uncertainty repair
+## Evidence evaluation policy
 
-DeepSeek video-tool evaluations now audit each attempted final answer before
-workspace cleanup. Acceptance requires a current review for the source video,
-nonempty supported references with intact inspection images, an exact match
-between the review's `answer` and the final `ANSWER:` value, and no unresolved
-answer-relevant uncertain entries. Pending SAM3 jobs must reach terminal status.
-The audit never receives the dataset answer or known successful seeds.
-
-Uncertain entries can specify `next_check`. Their `affects_answer` defaults to
-true; setting it false requires a `relevance_explanation`. Promoting an existing
-uncertain entry to supported requires an inspection generated since that entry's
-last revision, different image content, and a `resolution_note`. Returning the
-same image under a new inspection ID does not count as fresh evidence. These
-checks cannot establish whether new pixels resolve the visual ambiguity.
-
-When the audit fails, the evaluator resumes the exact parent conversation with
-`--session-id`, using the same workspace, restored motion/SAM3 state, and cached
-results. Feedback lists missing review steps, recorded uncertain intervals,
-missing frames, and the actual number of text/point tracking attempts. The model
-chooses the next targeted inspection; the harness supplies no preferred object
-or answer. Both v3 and current v4 session logs are exported.
-
-`VR_EVIDENCE_MAX_REPAIRS` defaults to 3 follow-up turns (0..20). This limits
-supervisor follow-ups, **not SAM3 calls**. The initial and repair turns share
-one `TIMEOUT` deadline; resuming never resets it. A review may explicitly use
-`outcome="insufficient_evidence"`, explain the limitation in `conclusion`, and
-finish with `ANSWER: INSUFFICIENT_EVIDENCE`. Exhausted repairs, timeouts, unavailable
-session resumption, and explicit insufficient-evidence outcomes remain unresolved:
-the prediction is empty, the error is recorded, and raw answers are preserved.
-The grading extractor preserves these unresolved flags and cannot recover a rejected
-guess from raw text. No fallback starts an unrelated fresh conversation or accepts
-an unchecked guess. The old instruction to give a best visual estimate was removed
-from the DeepSeek prompt suffix to avoid contradicting the evidence workflow.
-
-The trace contains `evidence_repairs.json`, `attempt_00.stdout.txt` and subsequent
-attempt outputs, generated `repair_01.prompt.txt` follow-ups, combined live
-`stderr.txt`, and the final `stdout.txt`, alongside the ledger and its images.
-The repair mechanism is tested without API/GPU requests; a fresh model evaluation
-is needed to measure whether the visual reasoning improves.
+See **Answer support and bounded recovery** below for the current acceptance
+policy, API fields, and recovery rules. Partial observations can support a reviewed
+inference; missing support, estimates and unresolved necessary premises block acceptance.
 
 ## Autonomous motion seed selection
 
@@ -646,3 +612,78 @@ Use `VR_SAM3_QUEUE_MODE=pli ./scripts/evaluation/run_deepseek_motion.sh` for the
 previous single-queue behavior. Direct MCP/evaluator launches keep `pli` as their
 default unless `VR_SAM3_QUEUE_MODE=dual` is exported. Direct `sbatch run_sam3.sbatch`
 still submits one PLI job; queue comparison lives in the MCP submission backend.
+
+## Answer support and bounded recovery (October 2)
+
+Acceptance now requires a current evidence review, valid cited observations, and
+an explicit `answer_support` declaration. This supersedes the earlier policy that
+retained unreviewed answers or unexplained premise changes at the repair limit.
+
+```json
+{
+  "action": "review",
+  "video_path": "clip.mp4",
+  "answer": "left",
+  "evidence_ids": ["E..."],
+  "conclusion": "The before/after positions establish leftward displacement despite an occlusion.",
+  "answer_support": {
+    "kind": "inference",
+    "derivation": "The identified object is left of its earlier position in the cited source frames; its intermediate path is not needed to determine net displacement.",
+    "unresolved_entry_ids": []
+  },
+  "decision_entry_ids": [],
+  "claim_reviews": [{
+    "entry_id": "E...",
+    "alternative": "The later object could be a distractor.",
+    "check": "Compare appearance and surrounding actors before and after the gap.",
+    "inspection_ids": ["I..."],
+    "finding": "Explain the observed identity cues and whether uncertainty could change the answer."
+  }]
+}
+```
+
+`answer_support.kind` is `observation`, `inference`, `estimate`, or `insufficient`.
+`derivation` must explain how the cited observations yield the exact answer,
+including necessary intermediate inferences. `unresolved_entry_ids` lists premises
+still needed to determine the answer, even if no productive check remains. An
+estimate cannot be relabeled as an inference to pass. Typical timing, expected
+activity, or a plausible midpoint cannot replace missing observations.
+
+The automatic supervisor checks:
+
+- The final `ANSWER:` agrees with the latest review and abstention outcome.
+- The ledger/review exists, is current, cites evidence, and explains the conclusion.
+- The support declaration is well-formed, classifies the answer as observation or
+  inference, and lists no unresolved necessary premises.
+- Every cited uncertain entry, including an entry marked supported with nonempty
+  uncertainty, has a structured `claim_reviews` record. References must belong to
+  the same source, intersect the claim interval, and identify unchanged images.
+- Cited evidence is not rejected or unknown; source and image hashes still match.
+  Supported entries need inspected frames throughout their recorded interval.
+- Requested tracking jobs are terminal. Pending SAM3/D4RT jobs block completion;
+  a failed tracker does not preclude an answer established by other observations.
+- Changed/removed cited premises or a changed answer require `conclusion_update`
+  explaining the revised derivation. Repeated review writes do not erase an
+  unexplained change. Historical bases can be reconstructed from ledger revisions.
+
+Missing support, declared estimates, unresolved necessary premises, missing premise
+reviews, stale reviews, and unexplained changes appear in `support_errors`. They
+request same-session recovery and remain unaccepted at the retry limit. An empty
+`decision_entry_ids` cannot bypass them. Technical/provenance failures appear in
+`hard_errors` and also block acceptance. Raw answers and audits are preserved;
+the evaluator leaves the scored prediction empty for an unresolved gate.
+
+Partial tracking and residual uncertainty do not automatically invalidate an
+answer: an explicit, reviewed inference can still be `accepted_with_uncertainty`.
+Uncited background observations need no exhaustive review, and existing images may
+suffice. Promoting uncertain entries still requires `resolution_note`. There is no
+SAM3 call-count cap. The existing `VR_EVIDENCE_MAX_REPAIRS` (default 3) and shared
+`TIMEOUT` bound recovery; explicit final abstention is never replaced by an earlier
+numeric guess. Historical run artifacts are unchanged.
+
+These are structural/provenance checks, not an independent visual or logical
+judge. DeepSeek still supplies the observations, classification, derivation and
+review findings. A false observation or an estimate mislabeled as inference can
+still pass. `supported` describes the model's assessment, not certified truth.
+No known answer, sport-specific rule, fixed seed, or successful-run evidence is
+provided. No perfect-track or fresh-image quota is imposed.

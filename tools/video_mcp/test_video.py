@@ -164,9 +164,20 @@ print('98765')
                     self.assertEqual(entry['entries'][0]['start_seconds'], .2)
                     reviewed = await session.call_tool('video_evidence_record', dict(
                         video_path='clip.mkv', action='review', conclusion='A visible change occurs.',
-                        evidence_ids=[entry['entry_id']]))
+                        evidence_ids=[entry['entry_id']], decision_entry_ids=[],
+                        conclusion_update='The same source comparison still supports a visible change.',
+                        answer_support=dict(kind='observation', derivation='The cited frames show the change.', unresolved_entry_ids=[]), claim_reviews=[dict(
+                            entry_id=entry['entry_id'], alternative='An overlay could create an apparent change.',
+                            check='Compare the clean source images.', inspection_ids=[metadata['inspection_id']],
+                            finding='The source images differ without an overlay.')]))
                     self.assertFalse(reviewed.isError, reviewed)
-                    self.assertTrue(json.loads(reviewed.content[0].text)['review_matches_current_entries'])
+                    review_data = json.loads(reviewed.content[0].text)
+                    self.assertTrue(review_data['review_matches_current_entries'])
+                    self.assertEqual(review_data['latest_review']['decision_entry_ids'], [])
+                    self.assertEqual(review_data['latest_review']['answer_support']['kind'], 'observation')
+                    self.assertIn('same source', review_data['latest_review']['conclusion_update'])
+                    self.assertIn(entry['entry_id'], review_data['latest_review']['evidence_snapshot'])
+                    self.assertEqual(review_data['latest_review']['claim_reviews'][0]['entry_id'], entry['entry_id'])
                     invalid = await session.call_tool('video_evidence_record', dict(
                         video_path='clip.mkv', action='record', start_frame=1, end_frame=2,
                         observation='Uninspected assertion.', inspection_ids=['invented'], assessment='supported'))

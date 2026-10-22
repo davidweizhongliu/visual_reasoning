@@ -1,0 +1,7 @@
+.dsh/
+.sam3-env/
+sam3_outputs/
+sam3_jobs/
+d4rt_jobs/
+d4rt_outputs/
+!requirements-sam3.txt
