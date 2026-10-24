@@ -9,7 +9,12 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import subprocess
 import threading
+import time
+import sys
+
+from model_environment import normalize_environment, DEFAULT_PYTHON, PACKAGE, CHANNELS
 
 from repository_browser import RepositoryBrowser, _clean_path
 from sam3_jobs import Sam3Jobs, write_json
@@ -18,7 +23,6 @@ from sam3_stage import file_sha256
 from video_evidence import artifact_path
 
 
-PACKAGE = re.compile(r"[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?(?:(?:==|>=|<=|~=|!=|>|<)[A-Za-z0-9_.+!-]+(?:,[A-Za-z0-9_.+!<>=-]+)*)?")
 BLOCKED_IMPORTS = {"requests", "urllib", "httpx", "aiohttp", "socket", "ftplib", "boto3", "paramiko"}
 
 
@@ -42,7 +46,10 @@ def validate_adapter(code: str):
 
 class ModelBuilderJobs(Sam3Jobs):
     slurm_script = "run_model_builder.sbatch"
+    build_script = "build_model_locally.sh"
     model_name = "Model builder"
+    build_attempts = 3  # Restarts cover a killed host process (e.g. login-node reboot).
+    build_grace_seconds = 60
 
     def __init__(self, workspace, inspector):
         self.workspace = workspace.resolve(); self.inspector = inspector
@@ -52,6 +59,10 @@ class ModelBuilderJobs(Sam3Jobs):
         self.queue_mode = os.environ.get("VR_MODEL_BUILDER_QUEUE_MODE", "triple")
         if self.queue_mode not in {"pli", "dual", "triple"}:
             raise ValueError("VR_MODEL_BUILDER_QUEUE_MODE must be pli, dual, or triple")
+        # Frames run locally before any Slurm submission; 0 disables the smoke test.
+        self.smoke_frames = int(os.environ.get("VR_MODEL_BUILDER_SMOKE_FRAMES", "8"))
+        self.default_python = os.environ.get('VR_MODEL_BUILDER_DEFAULT_PYTHON', DEFAULT_PYTHON)
+        self.conda_python = os.environ.get('VR_BUILDER_CONDA_PYTHON', str(Path(sys.base_prefix) / 'bin/python'))
         self.lock = threading.RLock()
         path = artifact_path(self.workspace, "model_builder_requests.json")
         self.requests = {r["request_id"]: r for r in json.loads(path.read_text())["requests"]} if path.exists() else {}
@@ -64,15 +75,31 @@ class ModelBuilderJobs(Sam3Jobs):
         """Extension point for operator-selected, verified local model artifacts."""
         return plan
 
+    def environment_options(self):
+        return dict(default_manager='uv', default_python=self.default_python,
+                    inherits_base_packages=False, managers=['uv', 'conda'],
+                    conda_installer_python=self.conda_python,
+                    conda_installer_exists=Path(self.conda_python).is_file(),
+                    conda_channels=list(CHANNELS),
+                    torch_build_requirements=dict(cuda_required_if_installed=True,
+                                                  architectures=['sm_80', 'sm_90'], max_cuda='13.0'),
+                    pip_indexes='PyPI by default; additional https://download.pytorch.org/whl/<variant>',
+                    execution='Linux Slurm GPU; install online, inference offline',
+                    environment_directory='<request>/build/venv',
+                    note='Python/runtime downloads and environments are outside the checkpoint-store quota.')
+
     def submit(self, video_path, capability, repository_ids, adapter_code, start_frame, end_frame,
                frame_step=1, packages=None, editable_repositories=None,
-               requirement_files=None, artifact_urls=None):
+               requirement_files=None, artifact_urls=None, requires_cuda=False, environment=None):
         video = self.inspector._load(video_path)
+        if type(requires_cuda) is not bool:
+            raise ValueError("requires_cuda must be true or false")
         if any(type(x) is not int for x in (start_frame, end_frame, frame_step)) or not (
                 0 <= start_frame <= end_frame < video["frame_count"] and frame_step >= 1):
             raise ValueError("Use a valid source interval and positive frame_step")
         browser = RepositoryBrowser(self.workspace)
         repositories, artifact_urls = browser.build_sources(repository_ids, artifact_urls or [])
+        environment = normalize_environment(environment, repository_ids, self.default_python)
         if not repositories or any(repo["capability"] != capability for repo in repositories):
             raise ValueError("All repositories must come from the selected capability research chain")
         adapter_sha = validate_adapter(adapter_code)
@@ -98,16 +125,19 @@ class ModelBuilderJobs(Sam3Jobs):
         plan = {
             "schema_version": 1, "capability": capability, "repositories": repositories,
             "adapter_code": adapter_code, "adapter_sha256": adapter_sha, "packages": packages,
+            "environment": environment,
             "editable_repositories": editable_repositories, "requirement_files": normalized,
             "artifact_urls": artifact_urls, "source_sha256": file_sha256(source),
             "start_frame": start_frame, "end_frame": end_frame, "frame_step": frame_step,
-            "limits": {"download_bytes": int(os.environ.get("VR_MODEL_BUILDER_MAX_BYTES", str(20 * 1024**3)))}}
+            "requires_cuda": requires_cuda, "limits": {"download_bytes": int(os.environ.get("VR_MODEL_BUILDER_MAX_BYTES", str(20 * 1024**3)))}}
         plan = self._prepare_plan(plan)
         plan["plan_sha256"] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
         identity = {"request": {"source_sha256": plan["source_sha256"]},
             "plan_sha256": plan["plan_sha256"], "runner_sha256": file_sha256(
             self.tool_dir / "model_builder_worker.py"), "sandbox_script_sha256": file_sha256(
-            self.tool_dir / self.slurm_script)}
+            self.tool_dir / self.slurm_script), "build_script_sha256": file_sha256(
+            self.tool_dir / self.build_script), "smoke_frames": self.smoke_frames,
+            "environment_runner_sha256": file_sha256(self.tool_dir / 'model_environment.py')}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Preserve the venv path: resolving its Python symlink discards installed
         # runner dependencies when the sbatch wrapper mounts the environment.
@@ -129,33 +159,119 @@ class ModelBuilderJobs(Sam3Jobs):
                     if file_sha256(entry / "input.mp4") != plan["source_sha256"]:
                         raise ValueError("Video changed during builder submission")
                     write_json(entry / "plan.json", plan)
-                    record = {"status": "submitting", "identity": identity, "job_id": None}
+                    # Private copies keep restarted builds and smoke tests on the submitted scripts.
+                    shutil.copy2(self.tool_dir / self.build_script, entry / "build.sh")
+                    shutil.copy2(self.tool_dir / self.slurm_script, entry / "offline.sbatch")
+                    record = {"status": "building", "identity": identity, "job_id": None,
+                              "smoke_frames": self.smoke_frames, "requires_cuda": requires_cuda,
+                              "builder": dict(VR_BUILDER_TOOL_DIR=str(self.tool_dir),
+                                              VR_BUILDER_RUNNER_PYTHON=str(runner_python),
+                                              VR_BUILDER_BASE_PYTHON=str(base_python),
+                                              VR_BUILDER_UV=str(uv))}
+                    if environment['manager'] == 'conda':
+                        record['builder']['VR_BUILDER_CONDA_PYTHON'] = self.conda_python
                     write_json(entry / "job.json", record)
-                    self._audit()  # Persist the request before sbatch, for interruption-safe resume.
-                    args = ["sbatch", "--parsable", "--export=ALL", "--chdir", str(entry),
-                        "--output", str(entry / "slurm.out"), "--error", str(entry / "slurm.err"),
-                        str(self.tool_dir / self.slurm_script), "--plan", str(entry / "plan.json"),
-                        "--video", str(entry / "input.mp4"), "--output", str(entry / "results")]
-                    # GitHub/HF tokens may be used by our download worker. The sbatch
-                    # script removes all provider credentials before untrusted setup.
-                    env = {k: v for k, v in os.environ.items()
-                           if not any(s in k.upper() for s in ("DEEPSEEK", "ANTHROPIC", "OPENAI", "SECRET"))}
-                    env.update(VR_BUILDER_TOOL_DIR=str(self.tool_dir),
-                               VR_BUILDER_RUNNER_PYTHON=str(runner_python),
-                               VR_BUILDER_BASE_PYTHON=str(base_python), VR_BUILDER_UV=str(uv))
-                    if self.queue_mode in {"dual", "triple"}:
-                        QueueRace(self, write_json).submit(entry, record, args, env)
-                    else:
-                        self._submit_one(entry, record, args, env)
+                    self._audit()  # Persist the request before building, for interruption-safe resume.
+                    # Setup can outlast a tool call. Status polls submit Slurm when it finishes.
+                    self._start_build(entry, record)
                     write_json(entry / "job.json", record)
             self._audit()
         return self.status(key)
+
+    @staticmethod
+    def _host_has_gpu():
+        try:
+            listed = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return listed.returncode == 0 and "GPU" in listed.stdout
+
+    def _start_build(self, entry, record):
+        """Download, install and smoke-test on this host: compute nodes have no outbound network."""
+        for stale in (entry / "build", entry / "smoke"):
+            if stale.exists():
+                shutil.rmtree(stale)  # A restarted build needs the empty directory build() expects.
+        record.update(build_attempt=record.get("build_attempt", 0) + 1, build_started=time.time())
+        command = ["flock", "--nonblock", str(entry / "build.lock"), "bash", str(entry / "build.sh"),
+                   "--plan", str(entry / "plan.json"), "--output", str(entry / "build")]
+        env = dict(record["builder"], PATH="/usr/bin:/bin")
+        if record.get("smoke_frames"):
+            frames = record["smoke_frames"]
+            permitted = os.environ.get("CUDA_VISIBLE_DEVICES")
+            if not record.get("requires_cuda"):
+                env["CUDA_VISIBLE_DEVICES"] = ""  # CPU: keep shared login-node GPUs free.
+            elif permitted == "" or not self._host_has_gpu():
+                frames = 0  # Records a skipped smoke test; Slurm still runs the full job.
+            elif permitted is not None:
+                env["CUDA_VISIBLE_DEVICES"] = permitted  # Keep this process's GPU restriction.
+            command += ["--smoke-output", str(entry / "smoke"), "--smoke-frames", str(frames),
+                        "--offline-script", str(entry / "offline.sbatch"), "--video", str(entry / "input.mp4")]
+        with (entry / "build.log").open("ab") as log:
+            # flock marks a live builder; the lock is released if this host process dies.
+            subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def _build_running(self, entry, record):
+        if time.time() - record.get("build_started", 0) < self.build_grace_seconds:
+            return True
+        with (entry / "build.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+
+    def _advance_build(self, entry, record):
+        """Called under submit.lock: submit Slurm only after a complete build and smoke test."""
+        def read(path):
+            try:
+                return json.loads(path.read_text())
+            except (FileNotFoundError, json.JSONDecodeError):
+                return {}
+        manifest = read(entry / "build" / "build_manifest.json")
+        smoke = read(entry / "smoke" / "results" / "manifest.json") if record.get("smoke_frames") else {"status": "disabled"}
+        if manifest.get("status") == "failed":
+            record.update(status="failed", stage="build",
+                          error=manifest.get("error", "Local build failed; inspect model_inference_logs"))
+        elif smoke.get("status") == "failed":
+            record.update(status="failed", stage="smoke",
+                          error=smoke.get("error", "Local smoke test failed; inspect model_inference_logs"))
+        elif manifest.get("status") == "complete" and smoke.get("status") in {"complete", "skipped", "disabled"}:
+            record["smoke_result"] = smoke.get("status")
+            self._submit_slurm(entry, record)
+        elif self._build_running(entry, record):
+            return
+        elif record.get("build_attempt", 0) < self.build_attempts:
+            self._start_build(entry, record)
+        else:
+            record.update(status="failed", stage="build",
+                          error="Local build stopped without a manifest repeatedly; inspect model_inference_logs")
+        write_json(entry / "job.json", record)
+
+    def _submit_slurm(self, entry, record):
+        record["status"] = "submitting"
+        write_json(entry / "job.json", record)  # Before sbatch: never blindly retry.
+        args = ["sbatch", "--parsable", "--export=ALL", "--chdir", str(entry),
+            "--output", str(entry / "slurm.out"), "--error", str(entry / "slurm.err"),
+            str(self.tool_dir / self.slurm_script), "--plan", str(entry / "plan.json"),
+            "--build", str(entry / "build"), "--video", str(entry / "input.mp4"),
+            "--output", str(entry / "results")]
+        # The sbatch script runs its sandbox with env -i; provider credentials never reach it.
+        env = {k: v for k, v in os.environ.items()
+               if not any(s in k.upper() for s in ("DEEPSEEK", "ANTHROPIC", "OPENAI", "SECRET"))}
+        env.update(record["builder"])
+        if self.queue_mode in {"dual", "triple"}:
+            QueueRace(self, write_json).submit(entry, record, args, env)
+        else:
+            self._submit_one(entry, record, args, env)
 
     def _status(self, request_id):
         request = self.requests[request_id]; entry = self.root / request_id
         with (entry / "submit.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             record = json.loads((entry / "job.json").read_text())
+            if record.get("status") == "building":
+                self._advance_build(entry, record)
             if "candidates" in record:
                 QueueRace(self, write_json).select(entry, record)
         result = entry / record.get("results_relative", "results")
@@ -180,8 +296,14 @@ class ModelBuilderJobs(Sam3Jobs):
                 if source.is_symlink():
                     raise ValueError("Custom model result cannot contain symlinks")
                 shutil.copy2(source, artifact_path(self.workspace, destination / name))
-            build_manifest = result.parent / "build" / "build_manifest.json"
-            if build_manifest.is_file() and not build_manifest.is_symlink():
+            # Shared local build; requests submitted before local builds used <profile>/build.
+            locations = [entry / "build" / "build_manifest.json", result.parent / "build" / "build_manifest.json"]
+            locations = [p for p in locations if p.is_file() and not p.is_symlink()]
+            build_manifest = next((p for p in locations
+                                   if file_sha256(p) == manifest.get("build_manifest_sha256")), None)
+            if build_manifest is None and locations:
+                build_manifest = locations[0]
+            if build_manifest:
                 shutil.copy2(build_manifest, artifact_path(self.workspace, destination / "build_manifest.json"))
             response.update(status="complete", results_path=relative,
                             note="Inspect source frames before treating custom predictions as task evidence.")
@@ -190,6 +312,8 @@ class ModelBuilderJobs(Sam3Jobs):
                             error=manifest.get("error", "Custom model job failed")[:1000])
         elif not record.get("job_id"):
             response.update(status=record["status"], error=record.get("error"))
+            if record.get("stage"):
+                response["stage"] = record["stage"]
         else:
             state, code = self._slurm_state(record["job_id"])
             response.update(slurm_state=state, exit_code=code,

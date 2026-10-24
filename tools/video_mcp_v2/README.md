@@ -26,6 +26,13 @@ bash scripts/evaluation/run_deepseek_fable_all_v2.sh
 `scripts/evaluation/results/fable_v2/`. Use a fixed `TAG` to resume a run. No WASB
 CSV, annotated video, or precomputed WASB results are staged.
 
+Malformed tool arguments have a separate syntax-recovery allowance: after DSH's
+five provider retries fail, `VR_JSON_RECOVERY_ATTEMPTS` (default `2`, range `0`–`5`)
+allows same-session continuations with parser feedback and smaller-call guidance.
+These use the original answer timeout and do not change evidence/logic repair
+limits or validation. See the expanded pipeline's
+[recovery details and trace files](../video_mcp_expanded/README.md#malformed-tool-json-recovery).
+
 Environments are installed with:
 
 ```bash
@@ -192,8 +199,13 @@ restricted profile are experimental changes, so compare on the same questions.
 - `model_broker.py`: capability discovery, model cards and pinned downloads.
 - `specialist_jobs.py`, `specialist_inference.py`, `run_specialist.sbatch`: offline GPU jobs.
 - `repository_browser.py`: pinned GitHub/Hugging Face discovery, file reading, and link policy.
-- `model_builder_jobs.py`, `model_builder_worker.py`, `run_model_builder.sbatch`: validated plans,
-  online builds, bubblewrap isolation, offline inference, and provenance.
+- `model_builder_jobs.py`, `model_builder_worker.py`, `build_model_locally.sh`, `run_model_builder.sbatch`:
+  validated plans, online builds on the submitting host, bubblewrap isolation, offline Slurm
+  inference, and provenance.
+- `model_environment.py`: isolated per-request uv/conda environments with selected Python
+  versions, validated repository environment YAML, resolved package inventories and offline
+  runtime support. `model_builder_submit(environment=...)` shares the same implementation
+  as the [inference stage](../video_mcp_inference/README.md#model-environments).
 - `sam3_queue.py`: shared three-profile scheduling; duplicated jobs have private outputs.
 - `v2_preserve.py`: specialist/broker/audio trace preservation.
 - `deepseek.patch.yml`, `verify_profile.py`: tool boundary and runtime preflight.

@@ -73,11 +73,18 @@ class Fixture(unittest.TestCase):
 
     def tearDown(self): self.tmp.cleanup()
 
+    smoke_status = 'complete'
+
     def submit(self):
         self.engine.frames([0,2,4])
         def fake(directory, record, args, env):
             record.update(job_id='123',status='submitted')
-        with patch.object(self.engine.jobs,'_submit_one',side_effect=fake), \
+        def built(entry, record):
+            (entry/'build').mkdir(); atomic_json(entry/'build/build_manifest.json',dict(status='complete'))
+            (entry/'smoke/results').mkdir(parents=True)
+            atomic_json(entry/'smoke/results/manifest.json',dict(status=self.smoke_status,stage='infer',error='smoke error'))
+        with patch.object(self.engine.jobs,'_start_build',side_effect=built), \
+             patch.object(self.engine.jobs,'_submit_one',side_effect=fake), \
              patch.object(self.engine.jobs,'_slurm_state',return_value=('PENDING',None)):
             return self.engine.submit(self.repo['repository_id'],ADAPTER,'Load documented checkpoint and keep frame indices',
                 [dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')])
@@ -150,6 +157,23 @@ class LifecycleTests(Fixture):
             submit.assert_not_called()
             with self.assertRaisesRegex(ValueError,'pending'): self.engine.report()
 
+    def test_smoke_failures_use_local_allowance_not_slurm_attempts(self):
+        self.smoke_status = 'failed'; self.engine.frames([0,2,4])
+        def built(entry, record):
+            (entry/'build').mkdir(); atomic_json(entry/'build/build_manifest.json',dict(status='complete'))
+            (entry/'smoke/results').mkdir(parents=True)
+            atomic_json(entry/'smoke/results/manifest.json',dict(status='failed',stage='infer',error='smoke error'))
+        def attempt(n):
+            return self.engine.submit(self.repo['repository_id'],ADAPTER+f'# revision {n}\n','Notes',
+                [dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')])
+        with patch.object(self.engine.jobs,'_start_build',side_effect=built), \
+             patch.object(self.engine.jobs,'_submit_one') as submit:
+            for n in range(self.settings['max_local_attempts']):  # More than the 3 Slurm attempts.
+                result = attempt(n)
+                self.assertEqual((result['status'],result['stage']),('failed','smoke'))
+            with self.assertRaisesRegex(ValueError,'local build/smoke-test attempt limit'): attempt(99)
+        submit.assert_not_called()
+
     def test_unseen_model_and_fabricated_document_rejected(self):
         with self.assertRaises(ValueError): self.engine.submit('Qunknown',ADAPTER,'Notes',[])
         with self.assertRaisesRegex(ValueError,'verbatim'):
@@ -187,11 +211,30 @@ class LifecycleTests(Fixture):
     def test_mcp_allowlist_and_schemas(self):
         async def check():
             server=create_server(self.workspace)
-            names={t.name for t in await server.list_tools()}
+            tools={t.name:t for t in await server.list_tools()}
+            names=set(tools)
             self.assertIn('model_inference_submit',names)
+            self.assertIn('environment',tools['model_inference_submit'].inputSchema['properties'])
             self.assertIn('model_inference_inspect',names)
             self.assertFalse({'model_download_start','web_search','bash','submit_answer'} & names)
         asyncio.run(check())
+
+    def test_environment_plan_reaches_executor_and_catalog(self):
+        self.engine.frames([0,2,4])
+        spec=dict(manager='conda',python='3.10',conda_packages=['numpy=1.26'],channels=['conda-forge'])
+        def built(entry,record):
+            (entry/'build').mkdir()
+            atomic_json(entry/'build/build_manifest.json',dict(status='failed',error='fixture; no download'))
+        with patch.object(self.engine.jobs,'_start_build',side_effect=built):
+            response=self.engine.submit(self.repo['repository_id'],ADAPTER,'Use the documented Python environment',
+                [dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')],
+                environment=spec)
+        plan=json.loads((self.engine.jobs.root/response['request_id']/'plan.json').read_text())
+        self.assertEqual(plan['environment']['manager'],'conda')
+        self.assertEqual(plan['environment']['python'],'3.10')
+        options=self.engine.catalog()['environment_options']
+        self.assertFalse(options['inherits_base_packages'])
+        self.assertIn('conda',options['managers'])
 
 
 class WorkerTests(unittest.TestCase):
@@ -216,6 +259,7 @@ class WorkerTests(unittest.TestCase):
             entries=[MagicMock(rfilename='config.json',size=10),MagicMock(rfilename='model.safetensors',size=99999999)]
             info=MagicMock(sha='a'*40,siblings=entries)
             with patch('huggingface_hub.HfApi') as api, patch('huggingface_hub.snapshot_download') as snapshot, \
+                 patch('model_builder_worker.validate_torch_build',return_value={'status':'not_installed'}), \
                  patch('model_builder_worker.run',return_value=subprocess.CompletedProcess([],0,'','')):
                 api.return_value.model_info.return_value=info
                 build(plan,root/'build')

@@ -9,6 +9,7 @@ import time
 from counting_policy import validate_count_summary, COUNT_REVIEW_GUIDANCE
 from sam3_stage import file_sha256
 from video_evidence import artifact_path, validate_claim_reviews, claim_basis, review_basis, validate_answer_support
+from json_recovery import run_with_json_recovery
 
 ANSWER_LINE = re.compile(r"^\s*ANSWER:\s*(.+?)\s*$", re.MULTILINE)
 TERMINAL_JOBS = {'complete', 'failed', 'submission_failed'}
@@ -311,16 +312,27 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
             errfile.write(f'\n=== Evidence attempt {attempt}; {int(remaining)}s remaining ===\n')
             errfile.flush()
             started = time.monotonic()
+            proc, stdout = None, ''
             try:
-                proc = subprocess.Popen(command, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=errfile, text=True,
-                                        start_new_session=True)
-                timer = threading.Timer(max(0, deadline-time.monotonic()), stop_process, args=(proc,))
-                timer.start()
-                try:
-                    stdout, _ = proc.communicate()
-                finally:
-                    timer.cancel()
+                def launch_json(argv, remaining):
+                    nonlocal proc, stdout
+                    proc = subprocess.Popen(argv, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE, stderr=errfile, text=True,
+                                            start_new_session=True)
+                    timer = threading.Timer(remaining, stop_process, args=(proc,))
+                    timer.start()
+                    try:
+                        stdout, _ = proc.communicate()
+                        (trace_dir/'stdout.txt').write_text(stdout or '')
+                        return proc.returncode
+                    finally:
+                        timer.cancel()
+                run_with_json_recovery(command, workspace=workdir, trace_dir=trace_dir, env=env,
+                    deadline=deadline, launch=launch_json, stderr=errfile,
+                    audit_name=f'json_recovery_{attempt:02d}')
+            except subprocess.TimeoutExpired:
+                meta.update(timed_out=True, evidence_gate=dict(status='unresolved', reason='shared_deadline_exhausted'))
+                break
             except OSError as exc:
                 meta['evidence_gate'] = dict(status='unresolved', reason='process_start_error', detail=str(exc))
                 break

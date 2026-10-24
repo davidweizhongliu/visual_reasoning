@@ -75,8 +75,11 @@ An empty candidate list is valid if research found no documented suitable candid
 report search failures and unresolved gaps. Do not force an external tool if existing
 tools suffice. No model downloads, installs, GPU submissions or model execution.
 
-Build the report incrementally with probe_report_patch: save one section or array
-item per call, then call submit_probe_report with no report argument. The full
+Build the report incrementally with probe_report_patch. For deeply nested candidates,
+append an empty object, initialize its nested objects/arrays, and fill one field or
+small list item per call (for example, quality.release, then one quality.benchmarks
+item). Avoid sending an entire candidate's nested quality assessment in one call.
+Then call submit_probe_report with no report argument. The full
 report schema is described by submit_probe_report. Validation checks evidence and
 references, not semantic correctness or actual on-video performance. On rejection,
 use probe_report_read and probe_report_patch to correct only affected fields, then

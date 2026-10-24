@@ -75,17 +75,24 @@ def create_server(workspace):
     def model_inference_submit(repository_id: str, adapter_code: str, integration_notes: str,
         citations: list[Citation], dependency_repository_ids: list[str] | None = None,
         packages: list[str] | None = None, editable_repositories: list[str] | None = None,
-        requirement_files: list[dict] | None = None) -> dict:
+        requirement_files: list[dict] | None = None, requires_cuda: bool = False,
+        environment: dict | None = None) -> dict:
         """Submit an adapter for ONE selected model using its verified cached weights.
         See inference_catalog for the CLI, predictions.json contract and frame interval.
         Explain checkpoint compatibility, preprocessing, temporal alignment and output
         transforms, citing read instructions. Dependencies must be documentation-linked
         repositories; packages are PyPI names/version constraints, no URLs. Requirements
         are {repository_id,path}. No direct sbatch/bash commands or new checkpoint URLs.
+        The adapter is smoke-tested locally on the first frames before Slurm; set
+        requires_cuda only when the model cannot run on CPU (e.g. custom CUDA kernels).
+        environment selects manager (uv/conda), python (e.g. "3.10"), optional
+        conda_packages, channels, cuda_version, pip_indexes, and a conda YAML file
+        {repository_id,path}. See inference_catalog for available environment backends.
+        New environments are isolated; explicitly declare torch/numpy and other dependencies.
         """
         return stage.submit(repository_id, adapter_code, integration_notes,
             [c.model_dump() for c in citations], dependency_repository_ids, packages,
-            editable_repositories, requirement_files)
+            editable_repositories, requirement_files, requires_cuda, environment=environment)
 
     @server.tool()
     def model_inference_status(request_id: str, wait_seconds: float = 30) -> dict:

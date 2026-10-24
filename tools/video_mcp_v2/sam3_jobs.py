@@ -263,7 +263,7 @@ class Sam3Jobs:
                 if request_id not in self.requests:
                     raise ValueError("Unknown request_id; submit a request in this session first")
                 response = self._status(request_id)
-            if response["status"] not in {"queued", "running", "unknown"} or time.monotonic() >= deadline:
+            if response["status"] not in {"building", "queued", "running", "unknown"} or time.monotonic() >= deadline:
                 return response
             time.sleep(min(2, max(0, deadline - time.monotonic())))
 

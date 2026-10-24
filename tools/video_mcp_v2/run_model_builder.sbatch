@@ -17,32 +17,38 @@ set -euo pipefail
 : "${VR_BUILDER_UV:?}"
 
 plan=""
+build=""
 video=""
 results=""
+smoke_frames=0  # >0 only for the pre-submission run by build_model_locally.sh.
 while (($#)); do
   case "$1" in
     --plan) plan="$2"; shift 2 ;;
+    --build) build="$2"; shift 2 ;;
     --video) video="$2"; shift 2 ;;
     --output) results="$2"; shift 2 ;;
+    --smoke-frames) smoke_frames="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[[ -f "$plan" && -f "$video" && -n "$results" ]] || { echo 'Missing builder inputs' >&2; exit 2; }
+[[ -f "$plan" && -f "$build/build_manifest.json" && -f "$video" && -n "$results" ]] || {
+  echo 'Missing builder inputs or completed local build' >&2; exit 2; }
 candidate="$(dirname -- "$results")"
-build="$candidate/build"
-mkdir -p "$build" "$results"
+mkdir -p "$results"
 
 # Failures in setup/bubblewrap must be visible to the status tool, too.
 record_failure() {
   failure_code=$?
   trap - EXIT
   if (( failure_code != 0 )) && [[ ! -f "$results/manifest.json" ]]; then
-    "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); b=pathlib.Path(sys.argv[2]); d=json.loads(b.read_text()) if b.is_file() else {}; p.write_text(json.dumps({"status":"failed","stage":d.get("stage","sandbox/build"),"error":d.get("error","Slurm wrapper failed; inspect model_inference_logs")},indent=2))' "$results/manifest.json" "$build/build_manifest.json"
+    "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"status":"failed","stage":"sandbox/inference","error":"Slurm wrapper failed; inspect model_inference_logs"},indent=2))' "$results/manifest.json"
   fi
   exit "$failure_code"
 }
 trap record_failure EXIT
 
+# Compute nodes have no outbound network. Downloads and dependency setup ran
+# on the submitting host (build_model_locally.sh); this job is offline only.
 # Only selected files are mounted, never the whole shared model store. The
 # online setup stage cannot see checkpoint contents; inference gets them read-only.
 "$VR_BUILDER_RUNNER_PYTHON" "$VR_BUILDER_TOOL_DIR/model_builder_worker.py" mounts \
@@ -65,24 +71,10 @@ runner_command=("/runner_python/$runner_binary" -I -S -c
   'import runpy,site,sys; site.addsitedir(sys.argv[1]); del sys.argv[:2]; runpy.run_path(sys.argv[0], run_name="__main__")'
   "/runner_venv/$runner_site" /runner/model_builder_worker.py)
 
-# Online stage: only the immutable plan and an empty build directory are visible.
-# The evaluation video, dataset tree, DSH sessions, and credentials are not mounted.
-env -i PATH=/usr/bin:/bin \
-  bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
-  --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-  --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp \
-  --ro-bind "$runner_base_root" /runner_python \
-  --dir /uv --dir /request \
-  --ro-bind "$base_root" /base --ro-bind "$runner_root" /runner_venv \
-  --ro-bind "$VR_BUILDER_TOOL_DIR" /runner --ro-bind "$VR_BUILDER_UV" /uv/uv \
-  --ro-bind "$plan" /request/plan.json --bind "$build" /build \
-  --setenv HOME /tmp --setenv PYTHONNOUSERSITE 1 --chdir /build \
-  "${runner_command[@]}" build \
-  --plan /request/plan.json --output /build
-
 # Offline stage: the built model and copied video are visible, but the network,
 # home directory, project tree, DSH state, and credentials are absent.
 env -i SLURM_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-8}" \
+  ${CUDA_VISIBLE_DEVICES+CUDA_VISIBLE_DEVICES="$CUDA_VISIBLE_DEVICES"} \
   bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts --unshare-net \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
   --ro-bind /etc /etc --proc /proc --dev-bind /dev /dev --ro-bind /sys /sys --tmpfs /tmp \
@@ -93,4 +85,5 @@ env -i SLURM_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-8}" \
   --ro-bind "$plan" /request/plan.json --ro-bind "$video" /input/video.mp4 \
   --bind "$results" /output --setenv HOME /tmp --setenv PYTHONNOUSERSITE 1 --chdir /build \
   "${runner_command[@]}" infer \
-  --plan /request/plan.json --build /build --video /input/video.mp4 --output /output
+  --plan /request/plan.json --build /build --video /input/video.mp4 --output /output \
+  --smoke-frames "$smoke_frames"

@@ -181,7 +181,8 @@ def register_tools(server, inspector, evidence):
     def model_builder_submit(video_path:str,capability:str,repository_ids:list[str],
         adapter_code:str,start_frame:int,end_frame:int,frame_step:int=1,
         packages:list[str]|None=None,editable_repositories:list[str]|None=None,
-        requirement_files:list[dict]|None=None,artifact_urls:list[str]|None=None)->dict:
+        requirement_files:list[dict]|None=None,artifact_urls:list[str]|None=None,
+        requires_cuda:bool=False,environment:dict|None=None)->dict:
         """Build and run a custom adapter from researched pinned repositories on Slurm.
 
         adapter_code is a Python CLI accepting --video, --output, --start-frame,
@@ -190,14 +191,27 @@ def register_tools(server, inspector, evidence):
         are {repository_id,path} from selected repositories. editable_repositories
         identifies selected repos needing pip -e installation. artifact_urls must occur
         verbatim in documentation already read from a selected repository.
+        environment selects manager=uv (default) or conda and python="3.10".
+        Conda also accepts file={repository_id,path} for environment.yml,
+        conda_packages, channels (conda-forge/pytorch/nvidia), and
+        cuda_version (solver target). pip_indexes supports documented
+        https://download.pytorch.org/whl/<variant> indexes. All new environments
+        are isolated: explicitly install torch/numpy and other runtime dependencies.
+        Installed PyTorch must include CUDA <=13.0 and compiled sm_80/sm_90 support.
+        Conda needs an explicit CUDA build (pytorch-gpu or pytorch=*=cuda*);
+        setting cuda_version alone does not select GPU PyTorch. defaults is not allowed.
 
-        The online build sandbox sees repositories and dependency metadata but no video,
+        The online build sandbox runs on the login host (status "building") and
+        sees repositories and dependency metadata but no video,
         raw evaluation prompt, dataset tree, provider credentials, or DSH state. The inference sandbox
         sees the copied video and pinned build but has no network or project filesystem.
+        Before Slurm, the adapter is smoke-tested on the login host on the first frames,
+        on CPU unless requires_cuda=true (set it only when the model cannot run on CPU).
         Await model_builder_status, then inspect model_builder_results against source frames.
         """
         return builders.submit(video_path,capability,repository_ids,adapter_code,start_frame,
-            end_frame,frame_step,packages,editable_repositories,requirement_files,artifact_urls)
+            end_frame,frame_step,packages,editable_repositories,requirement_files,artifact_urls,
+            requires_cuda,environment=environment)
 
     @server.tool()
     def model_builder_status(request_id:str,wait_seconds:float=0)->dict:

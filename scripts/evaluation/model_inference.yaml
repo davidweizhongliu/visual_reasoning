@@ -12,6 +12,17 @@ slurm:
   # Source-code downloads per build; environments/results are separate from the
   # 500 GB shared checkpoint quota in model_downloads.yaml.
   source_download_gb: 20
+environment:
+  # The agent can select another Python version per model. No base packages are inherited.
+  default_python: "3.11"
+  # Python with conda installed; null uses VR_BUILDER_CONDA_PYTHON or the runner's base Python.
+  conda_python: null
+smoke_test:
+  # Before any Slurm submission, the adapter runs on the login host, offline, on
+  # the first frames of the interval (CPU unless the agent declares CUDA). 0 disables.
+  frames: 8
+  # Local build/smoke failures cost no queue time; they do not use Slurm attempts.
+  max_attempts_per_model: 5
 inference:
   start_frame: 0
   end_frame: null # Last source frame. Set explicitly for a smaller integration test.

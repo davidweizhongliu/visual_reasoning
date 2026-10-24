@@ -32,6 +32,29 @@ def read_rows(path):
     return rows
 
 
+def probe_results(rows, selected):
+    """Match probe resume semantics: a completed attempt supersedes failed attempts."""
+    attempts = {}
+    for row in rows:
+        previous = attempts.get(row['key'])
+        if previous is None or previous.get('status') != 'complete':
+            attempts[row['key']] = row
+    selected_keys = {question['key'] for question in selected}
+    # Preserve report order so existing frozen pipeline projections remain valid.
+    completed = [row for key, row in attempts.items()
+                 if key in selected_keys and row.get('status') == 'complete']
+    problems = []
+    for question in selected:
+        row = attempts.get(question['key'])
+        if row is not None and row.get('status') == 'complete':
+            continue
+        detail = 'missing report' if row is None else row.get('error') or row.get('status', 'unknown status')
+        if row and row.get('trace_dir'):
+            detail += '; trace: ' + row['trace_dir']
+        problems.append(f"[{question['index']}] {detail}")
+    return completed, problems
+
+
 def settings(path):
     path=Path(path).resolve(); raw=yaml.safe_load(path.read_text())
     if not isinstance(raw,dict): raise ValueError('Pipeline configuration must be a mapping')
@@ -141,9 +164,12 @@ def execute(args, cfg, selected, out):
         if command('probe',[PYTHON,EVAL/'inference/expanded_probe.py'],
                    dict(TAG=f'{args.tag}_probe',TIMEOUT=str(cfg['timeouts']['probe']))):
             raise ValueError('Probe failed; see probe.log and resume the same pipeline tag')
-    probe_rows=[r for r in read_rows(probe) if r['key'] in keys]
-    if {r['key'] for r in probe_rows}!=keys or any(r.get('status')!='complete' for r in probe_rows):
-        raise ValueError('Complete the probe for every selected question before continuing')
+    probe_rows, problems = probe_results(read_rows(probe), selected)
+    if problems:
+        state['stages'].setdefault('probe', {}).update(status='needs_attention', errors=problems)
+        write_json(run_path, state)
+        raise ValueError('Probe incomplete. Resume the same command and TAG; completed questions are preserved.\n'
+                         + '\n'.join(problems))
     # Frozen projection makes downstream source-report hashes stable on resume.
     projection=out/'probe_inputs.json'
     if projection.exists() and read_rows(projection)!=probe_rows:raise ValueError('Probe results changed; use a new pipeline tag')

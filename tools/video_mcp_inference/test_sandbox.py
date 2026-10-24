@@ -10,14 +10,24 @@ import unittest
 import bootstrap
 
 
+def offline_available():
+    try:
+        return subprocess.run(['unshare', '--net', '--map-current-user', 'true'],
+                              capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 class SandboxTests(unittest.TestCase):
-    def test_relocated_python_with_broken_host_alias_and_venv_dependencies(self):
+    def test_local_build_then_offline_slurm_job_with_relocated_python(self):
         root = bootstrap.ROOT
         runner = root / 'tools/video_mcp_v2/.venv/bin/python'
         base = root.parent / 'conda/envs/d4rt/bin/python'
         uv = root.parent / '.uv/bin/uv'
         if not shutil.which('bwrap') or not all(p.is_file() for p in (runner, base, uv)):
             self.skipTest('Local bubblewrap and builder Python environments required')
+        if not offline_available():
+            self.skipTest('Unprivileged network namespaces required to emulate compute nodes')
         prefix = subprocess.check_output([str(runner), '-c', 'import sys; print(sys.base_prefix)'], text=True).strip()
         with tempfile.TemporaryDirectory(prefix='inference-sandbox-test-', dir='/tmp') as tmp:
             p = Path(tmp)
@@ -49,9 +59,15 @@ Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'s
                 start_frame=0, end_frame=0, frame_step=1, prediction_contract=1)
             plan['plan_sha256'] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
             (p / 'plan.json').write_text(json.dumps(plan))
+            # The Slurm job sees a plan naming a GitHub repository. Building it there
+            # needs DNS; compute nodes have none, so the job may only use the local build.
+            offline_plan = dict(plan, repositories=[dict(repository_id='Qoffline', kind='github',
+                repo_id='example/unreachable-model', revision='a' * 40, capability='tracking',
+                url='https://github.com/example/unreachable-model', metadata={})])
+            (p / 'offline_plan.json').write_text(json.dumps(offline_plan))
             tool = root / 'tools/video_mcp_v2'
-            script = tool / 'run_model_builder.sbatch'
             fixture_tool = p / 'tool'; fixture_tool.mkdir()
+            shutil.copy2(tool / 'model_environment.py', fixture_tool / 'model_environment.py')
             # Require a package available only in the runner venv in both stages.
             worker = (tool / 'model_builder_worker.py').read_text().replace('import argparse',
                 'import runner_fixture_marker\nassert runner_fixture_marker.VALUE == "venv dependency available"\nimport argparse', 1)
@@ -59,36 +75,69 @@ Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'s
             env = dict(PATH='/usr/bin:/bin', VR_BUILDER_TOOL_DIR=str(fixture_tool),
                 VR_BUILDER_RUNNER_PYTHON=str(p / 'venv/bin/python'),
                 VR_BUILDER_BASE_PYTHON=str(base), VR_BUILDER_UV=str(uv))
-            old = p / 'old.sbatch'
             # Emulate /usr/licensed pointing into a filesystem hidden from bwrap:
             # the host alias works, but its sandbox counterpart is a broken link.
-            broken_alias = script.read_text().replace('--tmpfs /tmp',
-                f'--tmpfs /tmp --symlink /unmounted/licensed {p}')
-            old_source = broken_alias.replace('--ro-bind "$runner_base_root" /runner_python',
-                '--ro-bind "$runner_base_root" "$runner_base_root"')
-            old_source = old_source.replace('# Online stage:',
-                'runner_base_root="$("$VR_BUILDER_RUNNER_PYTHON" -c \'import sys; print(sys.base_prefix)\')"\n# Online stage:')
-            old.write_text(old_source)
-            fixed = p / 'fixed.sbatch'; fixed.write_text(broken_alias)
-            for name, wrapper in [('old', old), ('fixed', fixed), ('real_venv', fixed)]:
+            def broken_alias(name):
+                return (tool / name).read_text().replace('--tmpfs /tmp', f'--tmpfs /tmp --symlink /unmounted/licensed {p}')
+            build_script = p / 'build.sh'; build_script.write_text(broken_alias('build_model_locally.sh'))
+            fixed = p / 'fixed.sbatch'; fixed.write_text(broken_alias('run_model_builder.sbatch'))
+            old_source = broken_alias('run_model_builder.sbatch').replace(
+                '--ro-bind "$runner_base_root" /runner_python', '--ro-bind "$runner_base_root" "$runner_base_root"')
+            old_source = old_source.replace('# Offline stage:',
+                'runner_base_root="$("$VR_BUILDER_RUNNER_PYTHON" -c \'import sys; print(sys.base_prefix)\')"\n# Offline stage:')
+            old = p / 'old.sbatch'; old.write_text(old_source)
+
+            def build(name, run_env, plan_path=p / 'plan.json', smoke='complete'):
+                # Local build, then the smoke test through the Slurm job's own offline script.
+                output = p / name / 'build'
+                result = subprocess.run(['bash', str(build_script), '--plan', str(plan_path),
+                    '--output', str(output), '--smoke-output', str(p / name / 'smoke'), '--smoke-frames', '8',
+                    '--offline-script', str(fixed), '--video', str(video)],
+                    env=dict(run_env, CUDA_VISIBLE_DEVICES=''), capture_output=True, text=True, timeout=300)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads((output / 'build_manifest.json').read_text())['status'], 'complete')
+                manifest = json.loads((p / name / 'smoke/results/manifest.json').read_text())
+                self.assertEqual(manifest['status'], smoke, manifest)
+                return output, manifest
+
+            def job(name, wrapper, build_root, run_env):
                 output = p / name / 'results'
-                run_env = env
-                if name == 'real_venv':
-                    # Exercise the production venv, including its installed .pth
-                    # hooks and the Hub dependency used by the trusted downloader.
-                    (fixture_tool / 'model_builder_worker.py').write_text(
-                        (tool / 'model_builder_worker.py').read_text().replace(
-                            'import argparse', 'import huggingface_hub\nimport argparse', 1))
-                    run_env = dict(env, VR_BUILDER_RUNNER_PYTHON=str(runner))
-                result = subprocess.run(['bash', str(wrapper), '--plan', str(p / 'plan.json'),
-                    '--video', str(video), '--output', str(output)], env=run_env,
-                    capture_output=True, text=True, timeout=90)
-                if name == 'old':
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("Can't mkdir parents", result.stderr)
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads((output / 'manifest.json').read_text())['status'], 'complete')
+                return output, subprocess.run(['unshare', '--net', '--map-current-user', 'bash', str(wrapper),
+                    '--plan', str(p / 'offline_plan.json'), '--build', str(build_root),
+                    '--video', str(video), '--output', str(output)],
+                    env=run_env, capture_output=True, text=True, timeout=90)
+
+            fixture_build, smoke = build('fixed', env)
+            self.assertEqual(smoke['smoke_frames'], 8)
+            # The legacy base has a real CUDA PyTorch installation. Its compiled
+            # metadata must pass even though this sandbox exposes no GPU device.
+            compatibility=json.loads((fixture_build/'torch_compatibility.json').read_text())
+            self.assertEqual(compatibility['status'],'passed')
+            self.assertTrue({'sm_80','sm_90'} <= set(compatibility['architectures']))
+            # A broken adapter fails the smoke test with its traceback, before any queue.
+            broken = adapter.replace('a=p.parse_args()', 'a=p.parse_args()\nimport numpy\nnumpy.Inf')
+            broken_plan = dict(plan, adapter_code=broken, adapter_sha256=hashlib.sha256(broken.encode()).hexdigest())
+            (p / 'broken_plan.json').write_text(json.dumps(broken_plan))
+            _, smoke = build('broken', env, p / 'broken_plan.json', 'failed')
+            self.assertIn('numpy', smoke['error'])
+            output, result = job('fixed', fixed, fixture_build, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads((output / 'manifest.json').read_text())['status'], 'complete')
+            self.assertNotIn('github.com', result.stdout + result.stderr)
+
+            _, result = job('old', old, fixture_build, env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Can't mkdir parents", result.stderr)
+
+            # Exercise the production venv, including its installed .pth hooks and
+            # the Hub dependency used by the trusted downloader.
+            (fixture_tool / 'model_builder_worker.py').write_text(
+                (tool / 'model_builder_worker.py').read_text().replace(
+                    'import argparse', 'import huggingface_hub\nimport argparse', 1))
+            real_env = dict(env, VR_BUILDER_RUNNER_PYTHON=str(runner))
+            output, result = job('real_venv', fixed, build('real_venv', real_env)[0], real_env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads((output / 'manifest.json').read_text())['status'], 'complete')
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@ import yaml
 
 import bootstrap
 from storage import config as download_config
+from model_environment import normalize_environment
 
 
 def config(path=None):
@@ -24,11 +25,23 @@ def config(path=None):
     end = data.get('inference', {}).get('end_frame')
     if end is not None and (type(end) is not int or end < 0):
         raise ValueError('inference.end_frame must be null or a nonnegative integer')
+    environment = data.get('environment', {})
+    if not isinstance(environment, dict):
+        raise ValueError('environment configuration must be a mapping')
+    default_python = environment.get('default_python', '3.11')
+    normalize_environment(default_python=default_python)
+    conda_python = environment.get('conda_python')
+    if conda_python is not None and (not isinstance(conda_python, str) or not conda_python.strip()):
+        raise ValueError('environment.conda_python must be a Python executable path or null')
     return dict(path=str(path), download=download_config(relative(data.get('download_config', 'model_downloads.yaml'))),
         dataset=relative(data.get('dataset', '../../datasets/fable_test_data')),
         workers=integer('agent', 'workers', 3), timeout=integer('agent', 'timeout_seconds', 14400),
         queue_mode=queue, job_root=relative(data.get('slurm', {}).get('job_directory', '../../tools/video_mcp_inference/jobs')),
         max_attempts=integer('slurm', 'max_attempts_per_model', 3),
+        smoke_frames=integer('smoke_test', 'frames', 8, 0),
+        max_local_attempts=integer('smoke_test', 'max_attempts_per_model', 5),
+        environment_default_python=default_python,
+        conda_python=relative(conda_python) if conda_python else None,
         build_download_bytes=integer('slurm', 'source_download_gb', 20) * 1_000_000_000,
         start_frame=integer('inference', 'start_frame', 0, 0), end_frame=end,
         frame_step=integer('inference', 'frame_step', 1))

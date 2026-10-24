@@ -28,6 +28,7 @@ import bootstrap  # noqa: F401,E402
 from acquisition import Downloads, GUIDANCE
 from storage import atomic_json, config, digest, ModelStore
 from verify_profile import verify
+from json_recovery import run_with_json_recovery
 from model_quality import QUALITY_POLICY_VERSION, quality_for
 from research_workflow import WORKFLOW_VERSION
 from web_research import RESEARCH_POLICY_VERSION
@@ -168,20 +169,23 @@ def run(rows, out, settings, workers, timeout):
             prompt = GUIDANCE + '\nAcquire only the selected models in download_catalog; finish with submit_download_report.'
             (trace / 'prompt.txt').write_text(prompt)
             with (trace / 'stdout.txt').open('w') as stdout, (trace / 'stderr.txt').open('w') as stderr:
-                with lock:
-                    if stopping.is_set():
-                        return
-                    proc = subprocess.Popen(command + [prompt], cwd=workspace, env=env, stdin=subprocess.DEVNULL,
-                                            stdout=stdout, stderr=stderr, start_new_session=True)
-                    running.add(proc)
-                try:
-                    code = proc.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    kill(proc); proc.wait()
-                    raise ValueError('Download stage timed out; completed cached files are reusable')
-                finally:
+                def launch(argv, remaining):
                     with lock:
-                        running.discard(proc)
+                        if stopping.is_set():
+                            raise InterruptedError('Download runner stopped')
+                        proc = subprocess.Popen(argv, cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+                                                stdout=stdout, stderr=stderr, start_new_session=True)
+                        running.add(proc)
+                    try:
+                        return proc.wait(timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        kill(proc); proc.wait()
+                        raise ValueError('Download stage timed out; completed cached files are reusable')
+                    finally:
+                        with lock:
+                            running.discard(proc)
+                code = run_with_json_recovery(command + [prompt], workspace=workspace, trace_dir=trace,
+                    env=env, deadline=started+timeout, launch=launch, stdout=stdout, stderr=stderr)
             if code:
                 raise ValueError(f'DSH exited {code}; see stderr.txt')
             if not (workspace / 'download_report.json').is_file():

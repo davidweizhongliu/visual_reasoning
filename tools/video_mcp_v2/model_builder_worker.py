@@ -1,6 +1,7 @@
 """Build researched repositories online, then run their adapter offline.
 
-This worker is always invoked through bubblewrap by run_model_builder.sbatch.
+This worker is always invoked through bubblewrap: build by build_model_locally.sh
+on the submitting host, inference by run_model_builder.sbatch on a compute node.
 The build phase has no source video; the inference phase has no network.
 """
 from __future__ import annotations
@@ -18,6 +19,12 @@ import sys
 import urllib.request
 import urllib.parse
 import zipfile
+
+# The sandbox launches this file through runpy with -I -S, which intentionally
+# omits the script directory. Only add our read-only trusted worker directory.
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model_environment import create_environment, record_environment, validate_torch_build
 
 
 SOURCE_SUFFIXES = {'.py', '.json', '.yaml', '.yml', '.txt', '.md', '.toml', '.cfg',
@@ -104,6 +111,20 @@ def sha256(path: Path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def build_file_hashes(output: Path):
+    """Hash source/provenance files without traversing installed runtimes/packages."""
+    files = {}
+    for directory, children, names in os.walk(output, followlinks=False):
+        root = Path(directory)
+        if root == output:
+            children[:] = [name for name in children if name not in {'venv', 'python'}]
+        for name in names:
+            path = root / name
+            if path.is_file() and not path.is_symlink():
+                files[path.relative_to(output).as_posix()] = sha256(path)
+    return dict(sorted(files.items()))
 
 
 def safe_extract(archive: Path, destination: Path):
@@ -217,41 +238,60 @@ def build(plan_path: Path, output: Path):
     install_env = {k: v for k, v in os.environ.items()
                    if not any(s in k.upper() for s in ("TOKEN", "SECRET", "API_KEY"))}
     install_env.update(HOME="/tmp", PIP_DISABLE_PIP_VERSION_CHECK="1", HF_HUB_OFFLINE="1")
-    run(["/uv/uv", "venv", "--system-site-packages", "--python", "/base/bin/python",
-         str(output / "venv")], env=install_env)
+    environment = plan.get('environment')
+    extra_packages = []
+    if environment:
+        extra_packages = create_environment(environment, repos_root, output, run, install_env)
+    else:
+        # Resume plans produced before explicit model environments were introduced.
+        run(["/uv/uv", "venv", "--system-site-packages", "--python", "/base/bin/python",
+             str(output / "venv")], env=install_env)
     python = str(output / "venv/bin/python")
+    install = ["/uv/uv", "pip", "install", "--python", python]
+    for index in (environment or {}).get('pip_indexes', []):
+        install += ['--index', index]
+    dependencies = []
     for item in plan["requirement_files"]:
         source = repos_root / item["repository_id"] / item["path"]
         if not source.is_file():
             raise ValueError("Documented requirements file is missing: " + item["path"])
         sanitized = output / ("requirements-" + item["repository_id"] + ".txt")
         sanitize_requirements(source, sanitized)
-        run(["/uv/uv", "pip", "install", "--python", python, "-r", str(sanitized)], env=install_env)
-    if plan["packages"]:
-        run(["/uv/uv", "pip", "install", "--python", python, *plan["packages"]], env=install_env)
+        dependencies += ['-r', str(sanitized)]
+    dependencies += plan['packages'] + extra_packages
     for repository_id in plan["editable_repositories"]:
-        run(["/uv/uv", "pip", "install", "--python", python, "-e",
-             str(repos_root / repository_id)], env=install_env)
+        dependencies += ['-e', str(repos_root / repository_id)]
+    if dependencies:
+        run(install + dependencies, env=install_env)
+    if environment:
+        run(['/uv/uv', 'pip', 'check', '--python', python], env=install_env)
+        record_environment(environment, output, run, install_env)
+    torch_compatibility = validate_torch_build(output, run, install_env)
 
     adapter = output / "adapter.py"
     adapter.write_text(plan["adapter_code"])
-    py_compile.compile(str(adapter), doraise=True)
+    if environment:
+        run([python, '-I', '-m', 'py_compile', str(adapter)], env=install_env)
+    else:
+        py_compile.compile(str(adapter), doraise=True)
     freeze = run(["/uv/uv", "pip", "freeze", "--python", python], env=install_env).stdout
     (output / "environment.lock.txt").write_text(freeze)
-    files = {}
-    for path in sorted(output.rglob("*")):
-        if path.is_file() and not path.is_symlink() and "venv" not in path.parts:
-            files[path.relative_to(output).as_posix()] = sha256(path)
+    files = build_file_hashes(output)
     write_json(output / "build_manifest.json", {
         "status": "complete", "schema_version": 1, "repositories": plan["repositories"],
         "downloaded_bytes": downloaded, "adapter_sha256": sha256(adapter),
         "cached_artifacts": plan.get('cached_artifacts', []),
+        "environment": environment,
+        "torch_compatibility": torch_compatibility,
         "environment_lock_sha256": sha256(output / "environment.lock.txt"), "files_sha256": files,
         "note": "Built online without the evaluation video, raw prompt, dataset tree, or API credentials."})
 
 
-def infer(plan_path: Path, build_root: Path, video: Path, output: Path):
+def infer(plan_path: Path, build_root: Path, video: Path, output: Path, smoke_frames: int = 0):
     plan = json.loads(plan_path.read_text())
+    if smoke_frames:
+        # Pre-submission check on the submitting host: the first frames of the interval.
+        plan["end_frame"] = min(plan["end_frame"], plan["start_frame"] + (smoke_frames - 1) * plan["frame_step"])
     manifest = json.loads((build_root / "build_manifest.json").read_text())
     if manifest.get("status") != "complete" or sha256(build_root / "adapter.py") != manifest["adapter_sha256"]:
         raise ValueError("Build manifest or adapter changed")
@@ -269,7 +309,12 @@ def infer(plan_path: Path, build_root: Path, video: Path, output: Path):
     env = {"PATH": str(build_root / "venv/bin") + ":/usr/bin:/bin", "HOME": "/tmp",
            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "NO_PROXY": "*",
            "OMP_NUM_THREADS": os.environ.get("SLURM_CPUS_PER_TASK", "4")}
-    run(command, env=env, timeout=3600)
+    if "CUDA_VISIBLE_DEVICES" in os.environ:  # Empty hides GPUs during CPU smoke tests.
+        env["CUDA_VISIBLE_DEVICES"] = os.environ["CUDA_VISIBLE_DEVICES"]
+    if (manifest.get('environment') or {}).get('manager') == 'conda':
+        command = ['/bin/bash', '-c', 'set -e; source "$1"; shift; exec "$@"', 'model-inference',
+                   str(build_root / 'environment.activate.sh'), *command]
+    run(command, env=env, timeout=900 if smoke_frames else 3600)
     prediction = output / "predictions.json"
     if prediction.is_symlink() or not prediction.is_file() or prediction.stat().st_size > 20_000_000:
         raise ValueError("Adapter must produce predictions.json of at most 20 MB")
@@ -279,7 +324,7 @@ def infer(plan_path: Path, build_root: Path, video: Path, output: Path):
         "source_sha256": plan["source_sha256"], "plan_sha256": plan["plan_sha256"],
         "build_manifest_sha256": sha256(build_root / "build_manifest.json"),
         "predictions_sha256": sha256(prediction), "repositories": plan["repositories"],
-        "cached_artifacts": plan.get('cached_artifacts', []),
+        "cached_artifacts": plan.get('cached_artifacts', []), "smoke_frames": smoke_frames,
         "note": "Custom repository prediction; verify semantics and identity against source frames."})
 
 
@@ -294,6 +339,7 @@ if __name__ == "__main__":
     infer_parser.add_argument("--build", type=Path, required=True)
     infer_parser.add_argument("--video", type=Path, required=True)
     infer_parser.add_argument("--output", type=Path, required=True)
+    infer_parser.add_argument("--smoke-frames", type=int, default=0)
     mount_parser = sub.add_parser('mounts')
     mount_parser.add_argument('--plan', type=Path, required=True)
     mount_parser.add_argument('--output', type=Path, required=True)
@@ -304,11 +350,14 @@ if __name__ == "__main__":
         elif args.command == "build":
             build(args.plan, args.output)
         else:
-            infer(args.plan, args.build, args.video, args.output)
+            infer(args.plan, args.build, args.video, args.output, args.smoke_frames)
     except Exception as exc:
         target = args.output
         target.mkdir(parents=True, exist_ok=True)
+        message = str(exc)
+        if len(message) > 2000:  # Keep the command and the final traceback lines.
+            message = message[:300] + "\n...\n" + message[-1700:]
         write_json(target / ("build_manifest.json" if args.command == "build" else "manifest.json"),
                    {"status": "failed", "stage": args.command,
-                    "error": type(exc).__name__ + ": " + str(exc)[:2000]})
+                    "error": type(exc).__name__ + ": " + message})
         raise

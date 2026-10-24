@@ -1,9 +1,11 @@
 """Repository research, custom adapter, and queue-isolation regression tests."""
 import base64
+import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -97,36 +99,191 @@ class AdapterTests(Fixture):
         infer(plan_path,build,self.root/'clip.mp4',output)
         prediction=json.loads((output/'predictions.json').read_text())
         self.assertEqual(prediction['frames'],[1,4]);self.assertTrue(prediction['video_exists'])
+        infer(plan_path,build,self.root/'clip.mp4',self.root/'smoke',smoke_frames=2)
+        self.assertEqual(json.loads((self.root/'smoke/predictions.json').read_text())['frames'],[1,2])
+        self.assertEqual(json.loads((self.root/'smoke/manifest.json').read_text())['smoke_frames'],2)
 
-    def test_queue_race_uses_private_build_and_result_directories(self):
+    def jobs(self,queue_mode='triple'):
+        with patch.dict(os.environ,VR_MODEL_BUILDER_JOB_ROOT=str(self.root/'jobs'),
+                VR_MODEL_BUILDER_QUEUE_MODE=queue_mode,VR_VIDEO_PYTHON=sys.executable,
+                VR_BUILDER_BASE_PYTHON=sys.executable,VR_BUILDER_UV=shutil.which('true')):
+            return ModelBuilderJobs(self.root,self.inspector)
+
+    def submit(self,jobs,build_status=None,smoke_status='complete'):
+        """Submit with a fake local build; build_status None leaves it running."""
         repo=dict(repository_id='Q1',kind='github',repo_id='org/model',revision='a'*40,
             capability='ball_tracking',url='https://github.com/org/model',metadata={})
-        with patch.dict(os.environ,VR_MODEL_BUILDER_JOB_ROOT=str(self.root/'jobs'),
-                VR_MODEL_BUILDER_QUEUE_MODE='triple',VR_VIDEO_PYTHON=sys.executable,
-                VR_BUILDER_BASE_PYTHON=sys.executable,VR_BUILDER_UV=shutil.which('true')):
-            jobs=ModelBuilderJobs(self.root,self.inspector)
+        def start(entry,record):
+            record.update(build_attempt=record.get('build_attempt',0)+1,build_started=time.time())
+            if build_status:
+                (entry/'build').mkdir(exist_ok=True)
+                write_json(entry/'build/build_manifest.json',dict(status=build_status,error='uv failed'))
+            if build_status=='complete' and smoke_status:
+                (entry/'smoke/results').mkdir(parents=True,exist_ok=True)
+                write_json(entry/'smoke/results/manifest.json',dict(status=smoke_status,stage='infer',
+                    error="AttributeError: `np.Inf` was removed in the NumPy 2.0 release."))
         commands=[]
         def submit(directory,record,args,env):
             commands.append(args);record.update(job_id=str(100+len(commands)),status='submitted')
         with patch('model_builder_jobs.RepositoryBrowser.build_sources',return_value=([repo],[])),\
+             patch.object(jobs,'_start_build',side_effect=start) as started,\
              patch.object(jobs,'_submit_one',side_effect=submit),\
              patch.object(jobs,'_command',return_value=subprocess.CompletedProcess([],0,'','')),\
              patch.object(jobs,'_slurm_state',return_value=('PENDING',None)):
             response=jobs.submit('clip.mp4','ball_tracking',['Q1'],ADAPTER,0,5)
+        started.assert_called_once()
+        return repo,response,commands
+
+    def test_failed_local_build_never_submits_slurm(self):
+        jobs=self.jobs();_,response,commands=self.submit(jobs,'failed')
+        self.assertEqual(commands,[])
+        self.assertEqual((response['status'],response['stage'],response['error']),('failed','build','uv failed'))
+
+    def test_failed_smoke_test_returns_traceback_without_slurm(self):
+        jobs=self.jobs();_,response,commands=self.submit(jobs,'complete','failed')
+        self.assertEqual(commands,[])
+        self.assertEqual((response['status'],response['stage']),('failed','smoke'))
+        self.assertIn('np.Inf',response['error'])
+
+    def test_changed_smoke_setting_creates_new_request(self):
+        jobs=self.jobs();_,failed,_=self.submit(jobs,'complete','failed')
+        jobs.smoke_frames=0
+        _,retried,commands=self.submit(jobs,'complete',None)
+        self.assertNotEqual(retried['request_id'],failed['request_id'])
+        self.assertEqual(len(commands),3)  # Smoke disabled: submitted after the build.
+
+    def test_v2_builder_tool_forwards_requires_cuda(self):
+        tools={}
+        class Server:
+            def tool(self):
+                return lambda function:tools.setdefault(function.__name__,function)
+        from v2_tools import register_tools
+        with patch('v2_tools.ModelBuilderJobs') as jobs:
+            register_tools(Server(),self.inspector,MagicMock())
+            tools['model_builder_submit']('clip.mp4','ball_tracking',['Q1'],ADAPTER,0,5,requires_cuda=True,
+                                          environment={'manager':'uv','python':'3.10'})
+        self.assertIs(jobs.return_value.submit.call_args.args[-1],True)
+        self.assertEqual(jobs.return_value.submit.call_args.kwargs['environment'],{'manager':'uv','python':'3.10'})
+
+    def test_completed_build_waits_for_running_smoke_test(self):
+        jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',None)
+        self.assertEqual((response['status'],commands),('building',[]))
+
+    def test_smoke_test_command_uses_offline_script_and_cpu_unless_cuda_required(self):
+        jobs=self.jobs('pli');entry=self.root/'entry';entry.mkdir()
+        record=dict(smoke_frames=8,builder=dict(VR_BUILDER_TOOL_DIR='t',VR_BUILDER_RUNNER_PYTHON='r',
+                                                VR_BUILDER_BASE_PYTHON='b',VR_BUILDER_UV='u'))
+        def launched(requires_cuda,has_gpu):
+            with patch('model_builder_jobs.subprocess.Popen') as popen,\
+                 patch.object(jobs,'_host_has_gpu',return_value=has_gpu):
+                jobs._start_build(entry,dict(record,requires_cuda=requires_cuda))
+            command=popen.call_args.args[0]
+            return command[command.index('--smoke-frames')+1],popen.call_args.kwargs['env']
+        unrestricted={k:v for k,v in os.environ.items() if k!='CUDA_VISIBLE_DEVICES'}
+        with patch.dict(os.environ,unrestricted,clear=True):
+            frames,env=launched(False,True)
+            self.assertEqual((frames,env['CUDA_VISIBLE_DEVICES']),('8',''))
+            frames,env=launched(True,True)
+            self.assertEqual(frames,'8');self.assertNotIn('CUDA_VISIBLE_DEVICES',env)
+            self.assertEqual(launched(True,False)[0],'0')  # Skipped: no GPU on this host.
+        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES='3'):
+            frames,env=launched(True,True)
+            self.assertEqual((frames,env['CUDA_VISIBLE_DEVICES']),('8','3'))  # Not GPU 0.
+        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES=''):
+            self.assertEqual(launched(True,True)[0],'0')  # This process may use no GPU.
+        with patch('model_builder_jobs.subprocess.Popen') as popen:
+            jobs._start_build(entry,dict(record,smoke_frames=0))
+        self.assertNotIn('--smoke-output',popen.call_args.args[0])
+
+    def test_running_build_waits_then_submits_on_status_poll(self):
+        jobs=self.jobs('pli');_,response,commands=self.submit(jobs)
+        self.assertEqual((response['status'],commands),('building',[]))
+        entry=jobs.root/response['request_id']
+        with (entry/'build.lock').open('a') as held, \
+             patch.object(jobs,'_submit_one') as submit:
+            fcntl.flock(held,fcntl.LOCK_EX)  # The detached builder holds this lock.
+            record=json.loads((entry/'job.json').read_text());record['build_started']=0
+            write_json(entry/'job.json',record)
+            started=time.monotonic()
+            self.assertEqual(jobs.status(response['request_id'],wait_seconds=1)['status'],'building')
+            self.assertGreaterEqual(time.monotonic()-started,1)  # Waits like a queued job.
+            submit.assert_not_called()
+        (entry/'build').mkdir();write_json(entry/'build/build_manifest.json',{'status':'complete'})
+        (entry/'smoke/results').mkdir(parents=True);write_json(entry/'smoke/results/manifest.json',{'status':'complete'})
+        def submitted(directory,record,args,env):
+            commands.append(args);record.update(job_id='7',status='submitted')
+        with patch.object(jobs,'_submit_one',side_effect=submitted),\
+             patch.object(jobs,'_slurm_state',return_value=('PENDING',None)):
+            self.assertEqual(jobs.status(response['request_id'])['status'],'queued')
+        script_index=next(i for i,value in enumerate(commands[0]) if value.endswith('.sbatch'))
+        self.assertEqual(commands[0][commands[0].index('--build',script_index)+1],str(entry/'build'))
+
+    def test_build_killed_by_host_restarts_then_fails(self):
+        jobs=self.jobs('pli');_,response,_=self.submit(jobs);entry=jobs.root/response['request_id']
+        def stale():
+            record=json.loads((entry/'job.json').read_text());record['build_started']=0
+            write_json(entry/'job.json',record)
+        with patch.object(jobs,'_start_build',side_effect=lambda e,r:r.update(
+                build_attempt=r['build_attempt']+1,build_started=0)) as restart,\
+             patch.object(jobs,'_submit_one') as submit:
+            stale()
+            for _ in range(jobs.build_attempts-1):
+                self.assertEqual(jobs.status(response['request_id'])['status'],'building')
+            failed=jobs.status(response['request_id'])
+        self.assertEqual(restart.call_count,jobs.build_attempts-1);submit.assert_not_called()
+        self.assertEqual((failed['status'],failed['stage']),('failed','build'))
+
+    def test_local_build_process_is_detached_and_holds_lock(self):
+        jobs=self.jobs('pli');entry=self.root/'entry';entry.mkdir()
+        (entry/'build').mkdir();(entry/'build/stale').write_text('x')
+        (entry/'build.sh').write_text(f'echo $$ > {entry}/pid\nsleep 30\n')
+        record=dict(builder=dict(VR_BUILDER_TOOL_DIR='t',VR_BUILDER_RUNNER_PYTHON='r',
+                                 VR_BUILDER_BASE_PYTHON='b',VR_BUILDER_UV='u'))
+        jobs._start_build(entry,record)
+        self.assertFalse((entry/'build').exists())
+        record['build_started']=0;deadline=time.time()+10
+        while not (entry/'pid').is_file() and time.time()<deadline:time.sleep(0.1)
+        self.assertTrue(jobs._build_running(entry,record))
+        # Emulate a host reboot: the builder's whole session dies at once.
+        os.killpg(os.getpgid(int((entry/'pid').read_text())),signal.SIGKILL)
+        deadline=time.time()+10
+        while jobs._build_running(entry,record) and time.time()<deadline:time.sleep(0.1)
+        self.assertFalse(jobs._build_running(entry,record))
+
+    def test_completed_request_from_per_profile_build_layout_keeps_build_manifest(self):
+        jobs=self.jobs();repo,response,_=self.submit(jobs,'complete')
+        request_id=response['request_id'];entry=jobs.root/request_id
+        shutil.rmtree(entry/'build')  # Submitted before builds moved to the login host.
+        legacy=entry/'pli/build';legacy.mkdir(parents=True)
+        write_json(legacy/'build_manifest.json',dict(status='complete',repositories=[repo]))
+        plan=json.loads((entry/'plan.json').read_text());result=entry/'pli/results';result.mkdir(parents=True)
+        (result/'predictions.json').write_text('{"events":[]}')
+        write_json(result/'manifest.json',dict(status='complete',source_sha256=self.digest,
+            plan_sha256=plan['plan_sha256'],predictions_sha256=file_sha256(result/'predictions.json'),
+            build_manifest_sha256=file_sha256(legacy/'build_manifest.json'),repositories=[repo],note='candidate'))
+        with patch.object(jobs,'_command',return_value=subprocess.CompletedProcess([],0,'','')),\
+             patch.object(jobs,'_slurm_state',return_value=('COMPLETED',None)):
+            done=jobs.status(request_id)
+        copied=self.root/done['results_path']/'build_manifest.json'
+        self.assertEqual(file_sha256(copied),file_sha256(legacy/'build_manifest.json'))
+
+    def test_queue_race_shares_local_build_and_isolates_results(self):
+        jobs=self.jobs();repo,response,commands=self.submit(jobs,'complete')
         self.assertEqual(len(commands),3)
-        outputs=[]
+        outputs=[];builds=set()
         for command in commands:
             script_index=next(i for i,value in enumerate(command) if value.endswith('.sbatch'))
             outputs.append(command[command.index('--output',script_index)+1])
+            builds.add(command[command.index('--build',script_index)+1])
         self.assertEqual(len(set(outputs)),3)
         self.assertTrue(any('/pli_lc/results' in path for path in outputs))
         request_id=response['request_id'];entry=jobs.root/request_id
+        self.assertEqual(builds,{str(entry/'build')})
         plan=json.loads((entry/'plan.json').read_text());result=entry/'pli/results';result.mkdir(parents=True)
         (result/'predictions.json').write_text('{"events":[]}')
         write_json(result/'manifest.json',dict(status='complete',source_sha256=self.digest,
             plan_sha256=plan['plan_sha256'],predictions_sha256=file_sha256(result/'predictions.json'),
             repositories=[repo],note='candidate'))
-        (entry/'pli/build').mkdir();write_json(entry/'pli/build/build_manifest.json',{'status':'complete'})
         with patch.object(jobs,'_command',return_value=subprocess.CompletedProcess([],0,'','')),\
              patch.object(jobs,'_slurm_state',return_value=('COMPLETED',None)):
             done=jobs.status(request_id)

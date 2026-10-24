@@ -104,6 +104,31 @@ shortlisted external model also continue with the standard tools and recorded pr
 gaps. A pipeline handoff status of `not_needed` means no external model was selected;
 it does not certify that all requirements are solved.
 
+## Malformed tool JSON recovery
+
+Research, checkpoint acquisition, inference integration and final answering use
+[`json_recovery.py`](../video_mcp_v2/json_recovery.py). DSH first applies the existing
+five provider retries. If these end with `MALFORMED_RESPONSE: DeepSeek Messages
+stream: tool input is invalid JSON`, the runner can continue the same persisted
+parent session up to twice, inside the original stage/answer timeout. The follow-up
+provides parser diagnostics and asks for smaller tool calls and incremental report
+patches. Completed conversation history and workspace artifacts are retained.
+It does not fix or execute malformed arguments, change evidence rules or select a
+different answer. Authentication errors, other provider failures, cancellation and
+timeouts do not trigger this recovery.
+
+`VR_JSON_RECOVERY_ATTEMPTS=2` is the default for new launches; `0` disables these
+continuations (the provider retries still apply). Allowed values are 0 through 5.
+This allowance is separate from evidence/logic repairs and inference build attempts.
+Repeated failure or an unavailable/ambiguous saved session remains a stage failure
+and can be resumed using the existing same-tag workflow.
+
+Each stage's trace contains `json_recovery.json`, plus archived attempt output and
+follow-up prompts under `json_recovery/` when recovery is needed. Final answering
+uses `json_recovery_00.json` / `json_recovery_00/` (one per evidence attempt).
+The usual `stderr.txt` includes all continuations; `stdout.txt` contains the last
+attempt. DSH session logs retain the conversation and provider retries.
+
 ## Measurement tools and evidence
 
 - `external_model_catalog(video_path)`: model names, pinned revisions, checkpoint

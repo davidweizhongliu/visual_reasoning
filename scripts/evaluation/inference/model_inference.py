@@ -26,6 +26,7 @@ from storage import atomic_json, digest
 from verify_profile import verify
 from model_downloads import preserve_session
 from orchestration import drive
+from json_recovery import run_with_json_recovery
 
 
 def run(rows, out, settings):
@@ -85,23 +86,29 @@ def run(rows, out, settings):
                 prompt += 'finish with submit_inference_report, or yield after submitting jobs that are still pending.'
                 (log / 'prompt.txt').write_text(prompt)
                 with (log / 'stdout.txt').open('w') as stdout, (log / 'stderr.txt').open('w') as stderr:
-                    with lock:
-                        if stopping.is_set(): raise InterruptedError('Runner stopped')
-                        proc = subprocess.Popen(command + [prompt], cwd=workspace, env=env, stdin=subprocess.DEVNULL,
-                            stdout=stdout, stderr=stderr, start_new_session=True)
-                        running.add(proc)
+                    deadline = time.monotonic() + remaining
+                    def execute(argv, budget):
+                        with lock:
+                            if stopping.is_set(): raise InterruptedError('Runner stopped')
+                            proc = subprocess.Popen(argv, cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+                                stdout=stdout, stderr=stderr, start_new_session=True)
+                            running.add(proc)
+                        try:
+                            return proc.wait(timeout=budget)
+                        except subprocess.TimeoutExpired:
+                            kill(proc); proc.wait()
+                            raise ValueError('Agent timed out. Slurm jobs are retained; resume the SAME tag to poll them.')
+                        finally:
+                            with lock: running.discard(proc)
                     try:
-                        return proc.wait(timeout=remaining)
-                    except subprocess.TimeoutExpired:
-                        kill(proc); proc.wait()
-                        raise ValueError('Agent timed out. Slurm jobs are retained; resume the SAME tag to poll them.')
+                        return run_with_json_recovery(command + [prompt], workspace=workspace, trace_dir=log,
+                            env=env, deadline=deadline, launch=execute, stdout=stdout, stderr=stderr)
                     finally:
-                        with lock: running.discard(proc)
                         try: preserve_session(workspace, log, env['DSH_HOME'])
                         except OSError as exc: record['session_preservation_error'] = str(exc)[:300]
 
             record.update(drive(workspace, InferenceStage, launch, stopping,
-                started + settings['timeout'], 2 + 2 * settings['max_attempts'] * len(row['models']),
+                started + settings['timeout'], 2 + 2 * (settings['max_attempts'] + settings['max_local_attempts']) * len(row['models']),
                 notify=lambda message: print(f"[{row['index']}] {message}", flush=True)))
         except Exception as exc:
             record.update(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:1500])

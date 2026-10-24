@@ -94,6 +94,9 @@ def register_draft_tools(server, draft):
     def probe_report_patch(path: list[str | int], value: Any) -> dict:
         """Save one report section, array item, or field without retransmitting the report.
         Start arrays with [], then append individual items at index equal to length.
+        For nested candidates append {}, initialize quality with {}, and fill its
+        fields/lists separately. Prefer a field or small item over a whole nested
+        quality assessment; the draft need not be schema-complete until submission.
         Example path: ["requirements", 0, "adequacy_reason"]. Use submit_probe_report()
         without a report argument to validate the assembled draft. Changes still need
         evidence; never relabel uncertainty merely to satisfy a validator.

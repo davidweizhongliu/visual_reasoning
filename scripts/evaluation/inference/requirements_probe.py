@@ -25,6 +25,7 @@ from model_quality import QUALITY_POLICY_VERSION, quality_for
 from web_research import RESEARCH_POLICY_VERSION
 from probe_recovery import select_recovery, restore_research, RECOVERY_GUIDANCE
 from verify_profile import verify
+from json_recovery import run_with_json_recovery
 
 
 def select_questions(dataset, *, tasks='', video='', qgrep='', limit=0):
@@ -379,20 +380,23 @@ def run(rows, dataset, out, workers, timeout):
                 prompt += RECOVERY_GUIDANCE
             (trace / 'prompt.txt').write_text(prompt)
             with (trace / 'stdout.txt').open('w') as stdout, (trace / 'stderr.txt').open('w') as stderr:
-                with process_lock:
-                    if stopping.is_set():
-                        return
-                    proc = subprocess.Popen(command + [prompt], cwd=workspace, env=env,
-                        stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, start_new_session=True)
-                    processes.add(proc)
-                try:
-                    code = proc.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    kill(proc); proc.wait()
-                    raise RuntimeError('Probe timed out; partial research retained, not counted as a completed report')
-                finally:
+                def launch(argv, remaining):
                     with process_lock:
-                        processes.discard(proc)
+                        if stopping.is_set():
+                            raise InterruptedError('Probe stopped')
+                        proc = subprocess.Popen(argv, cwd=workspace, env=env,
+                            stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, start_new_session=True)
+                        processes.add(proc)
+                    try:
+                        return proc.wait(timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        kill(proc); proc.wait()
+                        raise RuntimeError('Probe timed out; partial research retained, not counted as a completed report')
+                    finally:
+                        with process_lock:
+                            processes.discard(proc)
+                code = run_with_json_recovery(command + [prompt], workspace=workspace, trace_dir=trace,
+                    env=env, deadline=started+timeout, launch=launch, stdout=stdout, stderr=stderr)
                 if code != 0:
                     raise RuntimeError(f'DSH exited {code}; see stderr.txt')
             if re.search(r'^\s*(?:[>*-]\s*)?ANSWER\s*:', (trace / 'stdout.txt').read_text(), re.I | re.M):
