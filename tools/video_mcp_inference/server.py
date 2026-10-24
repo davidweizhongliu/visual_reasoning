@@ -15,10 +15,17 @@ class Citation(BaseModel):
     quote: str = Field(min_length=8, max_length=3000)
 
 
+from model_library import register_selected_library, configured
+
+
 def create_server(workspace):
     stage = InferenceStage(workspace)
     research = stage.research
-    server = FastMCP('video', instructions=GUIDANCE)
+    server = FastMCP('video', instructions=GUIDANCE + (
+        '\nFor already selected models, call model_library_recipes before repeating setup research. '
+        'Cached documents and adapter recipes are dated references; verify the exact checkpoint and current input fit.'
+        if configured() else ''))
+    register_selected_library(server, research, stage.models)
 
     @server.tool()
     def inference_catalog() -> dict:

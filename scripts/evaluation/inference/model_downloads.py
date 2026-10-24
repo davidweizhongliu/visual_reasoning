@@ -29,6 +29,7 @@ from acquisition import Downloads, GUIDANCE
 from storage import atomic_json, config, digest, ModelStore
 from verify_profile import verify
 from json_recovery import run_with_json_recovery
+from model_library import publication_audit, publish_downloads
 from model_quality import QUALITY_POLICY_VERSION, quality_for
 from research_workflow import WORKFLOW_VERSION
 from web_research import RESEARCH_POLICY_VERSION
@@ -193,6 +194,8 @@ def run(rows, out, settings, workers, timeout):
             # Re-verify saved hashes rather than trusting the agent final prose.
             report = Downloads(workspace, settings).submit()
             record.update(report)
+            cache = publication_audit(workspace, 'download', publish_downloads, report, env=env)
+            if cache: record['research_cache'] = cache
         except Exception as exc:
             record.update(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:1200])
         finally:

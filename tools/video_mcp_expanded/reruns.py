@@ -1,0 +1,266 @@
+"""Question-scoped Slurm reruns of already prepared, immutable model adapters."""
+from contextlib import contextmanager
+from copy import deepcopy
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+
+import shared
+from model_builder_jobs import ModelBuilderJobs
+from model_builder_worker import validate_predictions
+from sam3_jobs import write_json
+from sam3_queue import QueueRace
+from sam3_stage import file_sha256
+from video import VideoInspector
+from video_evidence import artifact_path
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def load(path):
+    from external_results import read_json
+    return read_json(path)
+
+
+@contextmanager
+def locked(workspace):
+    with (Path(workspace)/'external_model_reruns.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def stage_recipes(source_workspace, workspace, models):
+    """Keep prepared assets outside the question workspace; freeze their identities."""
+    source_workspace, workspace = Path(source_workspace), Path(workspace)
+    path = source_workspace/'inference_selection.json'
+    recipes = {}
+    if path.is_file():
+        settings = load(path)['settings']
+        job_root = Path(settings['job_root'])
+        for model in models:
+            if not model.get('request_id'):
+                continue
+            entry = job_root/model['request_id']
+            if not (entry/'plan.json').is_file():
+                continue  # Old reports remain queryable even after builds were cleaned up.
+            plan = load(entry/'plan.json')
+            if plan['plan_sha256'] != model['plan_sha256']:
+                raise ValueError('Prepared inference plan differs from validated result')
+            record = load(entry/'job.json')
+            build = entry/'build'
+            if not (build/'build_manifest.json').is_file():
+                continue
+            if file_sha256(build/'build_manifest.json') != model['files_sha256']['build_manifest.json']:
+                raise ValueError('Prepared build differs from validated inference')
+            recipes[model['model_id']] = dict(plan=plan, build_directory=str(build),
+                build_manifest_sha256=model['files_sha256']['build_manifest.json'],
+                builder=record['builder'], executor_identity=record['identity'],
+                queue_mode=settings['queue_mode'], job_root=str(job_root), parent_request_id=model['request_id'])
+    value = dict(schema_version=1, recipes=recipes)
+    write_json(workspace/'external_model_recipes.json', value)
+    return file_sha256(workspace/'external_model_recipes.json')
+
+
+class PreparedJobs(ModelBuilderJobs):
+    def _submit_slurm(self, entry, record):
+        # Keep the standard partition race and resource limits, but mount the
+        # already installed environment at /build; no download/build phase occurs.
+        record['status'] = 'submitting'
+        write_json(entry/'job.json', record)
+        args = ['sbatch', '--parsable', '--export=ALL', '--chdir', str(entry),
+            '--output', str(entry/'slurm.out'), '--error', str(entry/'slurm.err'),
+            str(self.tool_dir/self.slurm_script), '--plan', str(entry/'plan.json'),
+            '--build', record['build_directory'], '--video', str(entry/'input.mp4'),
+            '--output', str(entry/'results')]
+        env = {k:v for k,v in os.environ.items()
+               if not any(s in k.upper() for s in ('KEY','TOKEN','SECRET','DEEPSEEK','ANTHROPIC','OPENAI'))}
+        env.update(record['builder'])
+        if self.queue_mode in {'dual','triple'}:
+            QueueRace(self, write_json).submit(entry, record, args, env)
+        else:
+            self._submit_one(entry, record, args, env)
+        write_json(entry/'job.json', record)
+
+    def _status(self, request_id):
+        result = super()._status(request_id)
+        if result['status'] == 'complete':
+            record = load(self.root/request_id/'job.json')
+            build = Path(record['build_directory'])/'build_manifest.json'
+            if file_sha256(build) != record['build_manifest_sha256']:
+                raise ValueError('Prepared build manifest changed during rerun')
+            destination = artifact_path(self.workspace, result['results_path'])
+            manifest = load(destination/'manifest.json')
+            if manifest['build_manifest_sha256'] != record['build_manifest_sha256']:
+                raise ValueError('Rerun used a different prepared build')
+            shutil.copy2(build, destination/'build_manifest.json')
+        self.requests[request_id].update(result)
+        self._audit()
+        return result
+
+
+class ExternalReruns:
+    def __init__(self, workspace):
+        self.workspace = Path(workspace).resolve()
+        self.inspector = VideoInspector(self.workspace)
+
+    def recipes(self, video_path):
+        from external_results import ExternalModels
+        manifest = ExternalModels(self.workspace).manifest(video_path)
+        path = self.workspace/'external_model_recipes.json'
+        if not manifest.get('recipes_sha256') or file_sha256(path) != manifest['recipes_sha256']:
+            raise ValueError('No intact prepared adapters are available for reruns in this question')
+        return manifest, load(path)['recipes']
+
+    def jobs(self, recipe):
+        jobs = PreparedJobs(self.workspace, self.inspector)
+        jobs.root = Path(recipe['job_root'])
+        jobs.queue_mode = recipe['queue_mode']
+        return jobs
+
+    def submit(self, video_path, model_id, start_frame=0, end_frame=None, frame_step=1):
+        with locked(self.workspace):
+            manifest, recipes = self.recipes(video_path)
+            model = next((m for m in manifest['models'] if m.get('model_id') == model_id), None)
+            if model is None:
+                raise ValueError('Unknown model_id; read external_model_catalog')
+            # A rerun result points back to the same immutable prepared recipe.
+            recipe_id = model.get('prepared_model_id', model_id)
+            if recipe_id not in recipes:
+                raise ValueError('Prepared build is unavailable; this model supports querying existing results only')
+            recipe = recipes[recipe_id]
+            n = self.inspector.info(video_path)['frame_count']
+            end_frame = n-1 if end_frame is None else end_frame
+            if any(type(x) is not int for x in (start_frame,end_frame,frame_step)) or not (
+                    0 <= start_frame <= end_frame < n and frame_step > 0):
+                raise ValueError('Use a valid source-frame interval and positive integer frame_step')
+            if (model['start_frame'],model['end_frame'],model['frame_step']) == (start_frame,end_frame,frame_step):
+                return dict(status='complete', model_id=model_id, reused=True,
+                            request_id=model['request_id'], note='The requested measurements already exist; use query/inspect.')
+            build = Path(recipe['build_directory'])
+            if file_sha256(build/'build_manifest.json') != recipe['build_manifest_sha256']:
+                raise ValueError('Prepared build changed; integrate the model again')
+            plan = deepcopy(recipe['plan'])
+            expected = plan.pop('plan_sha256')
+            if digest(plan) != expected or file_sha256(build/'adapter.py') != plan['adapter_sha256']:
+                raise ValueError('Prepared adapter or plan changed')
+            if plan['source_sha256'] != manifest['source_sha256']:
+                raise ValueError('Prepared adapter belongs to a different video')
+            jobs = self.jobs(recipe)
+            # No silent use of a changed executor with an old preparation.
+            current = dict(runner_sha256=file_sha256(jobs.tool_dir/'model_builder_worker.py'),
+                           sandbox_script_sha256=file_sha256(jobs.tool_dir/jobs.slurm_script))
+            if any(recipe['executor_identity'].get(k) != v for k,v in current.items()):
+                raise ValueError('Inference executor changed since preparation; run the integration stage again')
+            plan.update(start_frame=start_frame,end_frame=end_frame,frame_step=frame_step)
+            plan['plan_sha256'] = digest(plan)
+            identity = dict(request={'source_sha256':plan['source_sha256']},plan_sha256=plan['plan_sha256'],
+                prepared_build_sha256=recipe['build_manifest_sha256'], parent_request_id=recipe['parent_request_id'], **current)
+            key = digest(identity)
+            for request_id, request in jobs.requests.items():
+                if request_id != key and request.get('prepared_model_id') == recipe_id:
+                    status = jobs.status(request_id)
+                    if status['status'] not in {'complete','failed'}:
+                        raise ValueError('This model already has a pending rerun; wait for '+request_id)
+            if key not in jobs.requests and len(jobs.requests) >= 12:
+                raise ValueError('At most 12 distinct specialized-model reruns per question')
+            entry = jobs.root/key
+            entry.mkdir(parents=True,exist_ok=True)
+            with (entry/'submit.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX)
+                jobs.requests.setdefault(key,dict(request_id=key,video_path=video_path,
+                    parameters={k:v for k,v in plan.items() if k != 'adapter_code'},
+                    adapter_sha256=plan['adapter_sha256'],prepared_model_id=recipe_id,status='preparing'))
+                jobs._audit()
+                if not (entry/'job.json').exists():
+                    source = Path(self.inspector._load(video_path)['path'])
+                    shutil.copy2(source,entry/'input.mp4')
+                    if file_sha256(entry/'input.mp4') != manifest['source_sha256']:
+                        raise ValueError('Video changed while staging the rerun')
+                    write_json(entry/'plan.json',plan)
+                    record = dict(status='submitting',identity=identity,job_id=None,builder=recipe['builder'],
+                        build_directory=str(build),build_manifest_sha256=recipe['build_manifest_sha256'])
+                    jobs._submit_slurm(entry,record)
+            result = jobs.status(key)
+            if result['status'] == 'complete':
+                result = self.adopt(video_path,jobs,key,result,manifest)
+            return result
+
+    def adopt(self, video_path, jobs, request_id, result, manifest):
+        request = jobs.requests[request_id]
+        parameters = request['parameters']
+        root = artifact_path(self.workspace,result['results_path'])
+        output = load(root/'predictions.json')
+        validate_predictions(output,parameters)
+        provenance = load(root/'manifest.json')
+        build = load(root/'build_manifest.json')
+        parent_id = request['prepared_model_id']
+        parent = next(m for m in manifest['models'] if m.get('model_id') == parent_id)
+        if (provenance['source_sha256'] != manifest['source_sha256']
+                or build['adapter_sha256'] != request['adapter_sha256']
+                or build['repositories'] != provenance['repositories']
+                or build.get('cached_artifacts') != parameters['cached_artifacts']):
+            raise ValueError('Rerun build/source/checkpoint provenance mismatch')
+        model_id = 'M'+hashlib.sha256((parent['repository']['repository_id']+':'+parameters['plan_sha256']).encode()).hexdigest()[:20]
+        if not any(m.get('model_id') == model_id for m in manifest['models']):
+            model = dict(parent,model_id=model_id,prepared_model_id=parent_id,request_id=request_id,
+                status='available',plan_sha256=parameters['plan_sha256'],results_path=result['results_path'],
+                start_frame=parameters['start_frame'],end_frame=parameters['end_frame'],frame_step=parameters['frame_step'],
+                record_count=len(output['records']),output_description=output['output_description'],
+                files_sha256={name:file_sha256(root/name) for name in ('predictions.json','manifest.json','build_manifest.json')},
+                validation=dict(verdict='uncertain', observations='New interval executed; inspect these predictions against source frames.',
+                    limitations='This rerun has not been visually validated. Prior adapter limitations: '+parent['validation']['limitations']))
+            manifest['models'].append(model)
+            write_json(self.workspace/'external_models.json',manifest)
+        return dict(result,model_id=model_id,next_action='Use external_model_query and external_model_inspect on this model_id; execution is not evidence of accuracy.')
+
+    def status(self, video_path, request_id, wait_seconds=None):
+        limit = int(os.environ.get('VR_EXTERNAL_WAIT_SECONDS', '30'))
+        if not 0 <= limit <= 86400: raise ValueError('VR_EXTERNAL_WAIT_SECONDS must be 0..86400')
+        wait_seconds = limit if wait_seconds is None else wait_seconds
+        if type(wait_seconds) not in (int,float) or not math.isfinite(wait_seconds) or not 0 <= wait_seconds <= limit:
+            raise ValueError(f'wait_seconds must be 0..{limit} (configured external inference wait budget)')
+        deadline = time.monotonic()+wait_seconds
+        last_log = float('-inf')
+        while True:
+            with locked(self.workspace):
+                manifest,recipes = self.recipes(video_path)
+                requests = load(self.workspace/'model_builder_requests.json')['requests']
+                request = next((r for r in requests if r['request_id']==request_id and r.get('prepared_model_id') in recipes),None)
+                if request is None: raise ValueError('Unknown rerun request for this question')
+                jobs = self.jobs(recipes[request['prepared_model_id']])
+                if jobs.requests[request_id]['parameters']['source_sha256'] != manifest['source_sha256']:
+                    raise ValueError('Rerun request belongs to another source video')
+                result = jobs.status(request_id)
+                if result['status']=='complete':return self.adopt(video_path,jobs,request_id,result,manifest)
+                if result['status']=='failed' or time.monotonic()>=deadline:return result
+            # Waiting consumes no model tokens; the MCP call remains pending.
+            if time.monotonic()-last_log >= 60:
+                print('Waiting for specialized inference '+request_id[:12]+': '+result['status'],file=sys.stderr,flush=True)
+                last_log = time.monotonic()
+            time.sleep(min(10,max(0,deadline-time.monotonic())))
+
+    def logs(self, video_path, request_id, tail_bytes=8000):
+        _,recipes = self.recipes(video_path)
+        if type(tail_bytes) is not int or not 100 <= tail_bytes <= 16000:
+            raise ValueError('tail_bytes must be 100..16000')
+        requests = load(self.workspace/'model_builder_requests.json')['requests']
+        request = next((r for r in requests if r['request_id']==request_id and r.get('prepared_model_id') in recipes),None)
+        if request is None:raise ValueError('Unknown rerun request for this question')
+        root = Path(recipes[request['prepared_model_id']]['job_root'])/request_id
+        files=[]
+        for folder in [root,*(root/p for p in ('pli','gpu_test','pli_lc'))]:
+            for name in ('slurm.out','slurm.err','submission.out','submission.err'):
+                path=folder/name
+                if path.is_file() and not path.is_symlink():
+                    with path.open('rb') as stream:
+                        stream.seek(max(0,path.stat().st_size-tail_bytes))
+                        files.append(dict(path=str(path.relative_to(root)),tail=stream.read(tail_bytes).decode(errors='replace')))
+        return dict(request_id=request_id,files=files)

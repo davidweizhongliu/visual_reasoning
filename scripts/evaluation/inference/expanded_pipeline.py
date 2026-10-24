@@ -136,12 +136,17 @@ def execute(args, cfg, selected, out):
         inference=str(args.inference.resolve()) if args.inference else None,
         download_config_sha256=hashlib.sha256(Path(cfg['download_config']).read_bytes()).hexdigest(),
         inference_config_sha256=hashlib.sha256(Path(cfg['inference_config']).read_bytes()).hexdigest())
+    if cfg.get('research_cache'):
+        identity['research_cache'] = cfg['research_cache']
     fingerprint=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     run_path=out/'pipeline.json'
     state=json.loads(run_path.read_text()) if run_path.exists() else dict(fingerprint=fingerprint,stages={})
     if state['fingerprint']!=fingerprint:raise ValueError('Pipeline TAG belongs to different inputs; use a new TAG')
     state.update(settings=cfg,selection=selected);write_json(run_path,state)
     env=dict(os.environ)
+    env.pop('VR_RESEARCH_CACHE', None)
+    if cfg.get('research_cache'):
+        env['VR_RESEARCH_CACHE'] = cfg['research_cache']
     for key in ('VIDEO','TASKS','QGREP','LIMIT','RECOVER_TRACE','EVAL_INDICES','VR_EXTERNAL_REPORT','DRY_RUN'):
         env.pop(key,None)
     env.update(DATASET=cfg['dataset'],WORKERS=str(cfg['workers']),
@@ -223,6 +228,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config',type=Path,default=EVAL/'expanded_pipeline.yaml')
     p.add_argument('--dataset',type=Path)
+    p.add_argument('--research-cache',type=Path, help='Shared model research/recipe cache; lookup only after independent discovery')
     p.add_argument('--index',type=int,action='append')
     p.add_argument('--workers',type=int)
     p.add_argument('--probe',type=Path,help='Reuse completed ranked probe directory/report')
@@ -231,6 +237,7 @@ def main():
     p.add_argument('--tag',default=os.environ.get('TAG'))
     p.add_argument('--dry-run',action='store_true')
     args=p.parse_args();cfg=settings(args.config)
+    if args.research_cache: cfg['research_cache']=str(args.research_cache.expanduser().resolve())
     if args.dataset:cfg['dataset']=str(args.dataset.resolve())
     cfg['workers']=args.workers if args.workers is not None else int(os.environ.get('WORKERS',cfg['workers']))
     if cfg['workers']<1:raise ValueError('workers must be positive')
@@ -246,7 +253,7 @@ def main():
     if not selected:raise ValueError('No matching questions')
     out=EVAL/'results/expanded_pipeline'/args.tag
     print(json.dumps(dict(tag=args.tag,questions=len(selected),indices=[r['index'] for r in selected],
-        workers=cfg['workers'],stages=['probe','download','inference','answer','grading'],
+        workers=cfg['workers'],research_cache=cfg.get('research_cache'),stages=['probe','download','inference','answer','grading'],
         reused=[k for k in ('probe','downloads','inference') if getattr(args,k)],output=str(out)),indent=2),flush=True)
     if args.dry_run:return
     out.mkdir(parents=True,exist_ok=True)

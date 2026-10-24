@@ -26,6 +26,7 @@ from web_research import RESEARCH_POLICY_VERSION
 from probe_recovery import select_recovery, restore_research, RECOVERY_GUIDANCE
 from verify_profile import verify
 from json_recovery import run_with_json_recovery
+from model_library import publication_audit, publish_research
 
 
 def select_questions(dataset, *, tasks='', video='', qgrep='', limit=0):
@@ -411,6 +412,8 @@ def run(rows, dataset, out, workers, timeout):
                 candidate.pop('repository', None)
             value = validate_report(payload, workspace)
             record.update(status='complete', **value)
+            cache = publication_audit(workspace, 'probe', publish_research, value, env=env)
+            if cache: record['research_cache'] = cache
             (trace / 'report.md').write_text(report_markdown(row, value))
         except Exception as exc:
             record['error'] = type(exc).__name__ + ': ' + str(exc)[:1200]

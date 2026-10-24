@@ -11,6 +11,7 @@ import math
 
 from video_evidence import EvidenceLedger, artifact_path
 from counting_policy import validate_count_summary
+from entity_identity import identity_count, uses_entities
 
 
 def text(value, name, limit=1800):
@@ -28,6 +29,8 @@ def fingerprint(data, digest):
     state = state_for(data, digest)
     payload = dict(contract=state['contract'], events=state['events'],
         observations={k: v for k, v in data['entries'].items() if v['source_sha256'] == digest})
+    if uses_entities(state):
+        payload.update(entities=state.get('entities', {}), identity_links=state.get('identity_links', {}))
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -63,7 +66,7 @@ class EventLedger:
 
     def contract(self, video_path, task_kind, target, start_frame, end_frame,
                  inclusion_rule, boundary_rule, output_unit, decimals=0,
-                 ambiguity='', alternatives=None, revision_reason=''):
+                 ambiguity='', alternatives=None, revision_reason='', count_unit=None):
         video, digest = self.evidence.source(video_path)
         if task_kind not in {'count', 'numeric', 'mcq', 'open'}:
             raise ValueError('task_kind must be count, numeric, mcq, or open')
@@ -73,12 +76,18 @@ class EventLedger:
             raise ValueError('decimals must be 0..8')
         if alternatives is not None and (not isinstance(alternatives, list) or len(alternatives) > 4):
             raise ValueError('Use at most four alternate interpretations')
+        if count_unit not in {None, 'events', 'entities'}:
+            raise ValueError('count_unit must be events or entities')
+        if count_unit == 'entities' and task_kind != 'count':
+            raise ValueError('count_unit=entities requires a count task')
         contract = dict(task_kind=task_kind, target=text(target, 'target'),
             start_frame=start_frame, end_frame=end_frame,
             inclusion_rule=text(inclusion_rule, 'inclusion_rule'),
             boundary_rule=text(boundary_rule, 'boundary_rule'),
             output_unit=text(output_unit, 'output_unit'), decimals=decimals,
             ambiguity=ambiguity, alternatives=[text(a, 'alternative') for a in (alternatives or [])])
+        if count_unit is not None:
+            contract['count_unit'] = count_unit
         with self.evidence.transaction() as data:
             state = state_for(data, digest)
             if state['contract'] and state['contract'] != contract:
@@ -124,7 +133,7 @@ class EventLedger:
     def resolve(self, video_path, event_id, start_frame, end_frame, actor, event_type,
                 observation_ids, decision, reason, alternative, check, finding,
                 visible_contact='not_applicable', motion_change='', value=1,
-                duplicate_of=None, next_check='', revision_reason=''):
+                duplicate_of=None, next_check='', revision_reason='', entity_id=None):
         video, digest = self.evidence.source(video_path)
         if any(type(v) is not int for v in (start_frame, end_frame)) or not 0 <= start_frame <= end_frame < video['frame_count']:
             raise ValueError('Invalid source-frame window')
@@ -156,6 +165,12 @@ class EventLedger:
                 alternative=text(alternative, 'alternative'), check=text(check, 'check'),
                 finding=text(finding, 'finding'), visible_contact=visible_contact,
                 motion_change=motion_change, value=value, duplicate_of=duplicate_of, next_check=next_check)
+            if entity_id is not None:
+                if not uses_entities(state):
+                    raise ValueError('Entity assignments are only needed for count_unit=entities')
+                if entity_id not in state.get('entities', {}):
+                    raise ValueError('Register the entity with entity_ledger first')
+                row['entity_id'] = entity_id
             old = state['events'].get(event_id)
             if old and old != row: text(revision_reason, 'revision_reason')
             if old != row:
@@ -168,10 +183,64 @@ class EventLedger:
                 and e['start_frame'] <= end_frame and e['end_frame'] >= start_frame]
         return dict(event=row, possible_duplicates=overlaps)
 
+    def identity(self, video_path, action='summary', entity_id=None, description='',
+                 observation_ids=None, other_entity_id=None, relation='unresolved',
+                 reason='', next_check='', revision_reason=''):
+        """Source-backed identity claims; no model invocation or automatic tracking."""
+        _, digest = self.evidence.source(video_path)
+        with self.evidence.transaction() as data:
+            state = state_for(data, digest)
+            if not uses_entities(state):
+                raise ValueError('entity_ledger is only needed for count_unit=entities; event counts need no actor identities')
+            if action == 'summary':
+                return dict(entities=deepcopy(state.get('entities', {})),
+                            identity_links=deepcopy(state.get('identity_links', {})),
+                            count=identity_count(state))
+            if action not in {'record', 'relate'}:
+                raise ValueError('action must be summary, record, or relate')
+            entity_id = text(entity_id, 'entity_id', 60)
+            refs = observation_ids or []
+            if not isinstance(refs, list) or not refs or len(set(refs)) != len(refs):
+                raise ValueError('Cite distinct source observation IDs for identity claims')
+            for oid in refs:
+                obs = data['entries'].get(oid)
+                if not obs or obs['source_sha256'] != digest or obs['assessment'] == 'rejected':
+                    raise ValueError('Unknown or rejected identity observation')
+            candidate = deepcopy(state)
+            if action == 'record':
+                row = dict(entity_id=entity_id, description=text(description, 'description'), observation_ids=refs)
+                collection = candidate.setdefault('entities', {})
+                key = entity_id
+            else:
+                other_entity_id = text(other_entity_id, 'other_entity_id', 60)
+                if entity_id == other_entity_id or any(e not in candidate.get('entities', {}) for e in (entity_id, other_entity_id)):
+                    raise ValueError('Relate two different registered entity IDs')
+                if relation not in {'same', 'different', 'unresolved'}:
+                    raise ValueError('relation must be same, different, or unresolved')
+                pair = sorted([entity_id, other_entity_id])
+                key = json.dumps(pair)
+                row = dict(entity_ids=pair, relation=relation, observation_ids=refs,
+                           reason=text(reason, 'reason'), next_check=next_check)
+                collection = candidate.setdefault('identity_links', {})
+            old = collection.get(key)
+            if old and old != row:
+                text(revision_reason, 'revision_reason')
+            collection[key] = row
+            # Reject inconsistent same/different claims, including transitive merges.
+            identity_count(candidate)
+            if old != row:
+                candidate['revision'] += 1
+                candidate['history'].append(dict(action='identity_'+action, before=old, after=row, reason=revision_reason))
+                state.update(candidate)
+            return dict(record=row, count=identity_count(state),
+                        note='References checked; identity claims still require visual support. Unknown does not mean different.')
+
     def summary(self, video_path):
         _, digest = self.evidence.source(video_path)
         with self.evidence.transaction() as data:
             state = deepcopy(state_for(data, digest))
+            if uses_entities(state):
+                state['identity_count'] = identity_count(state)
             state.pop('history')
             state['events'] = sorted(state['events'].values(), key=lambda e: (e['start_frame'], e['event_id']))
             state['submissions'] = state['submissions'][-2:]
@@ -199,14 +268,19 @@ class EventLedger:
             if any(e not in events for e in ids): raise ValueError('Unknown event ID')
             if operation == 'count_estimate' and contract['task_kind'] != 'count':
                 raise ValueError('count_estimate requires a count contract')
+            identity = identity_count(state, ids) if uses_entities(state) else None
+            if identity and identity['unassigned_event_ids']:
+                raise ValueError('Assign an entity_id to every included entity-count row: ' + ', '.join(identity['unassigned_event_ids']))
+            if identity and operation == 'count' and identity['unresolved_pair_count']:
+                raise ValueError('Distinct identity is unresolved; inspect the answer-changing link or use count_estimate with a justified estimate, not one count per role')
+            subtotal = identity['established_distinct_subtotal'] if identity else (int(compute(events, 'count', ids)) if operation in {'count', 'count_estimate'} else None)
             if operation == 'count_estimate':
                 if count_summary is None:
                     raise ValueError('count_estimate requires count_summary, including estimate_reason')
-                subtotal = int(compute(events, 'count', ids))
                 validate_count_summary(count_summary, answer=answer, included_count=subtotal)
                 answer = str(count_summary['estimated_total'])
             elif operation != 'manual':
-                computed = compute(events, operation, ids, contract['decimals'])
+                computed = str(subtotal) if identity and operation == 'count' else compute(events, operation, ids, contract['decimals'])
                 if answer is not None and str(answer) != computed:
                     raise ValueError('Answer disagrees with event arithmetic: ' + computed)
                 answer = computed
@@ -215,13 +289,15 @@ class EventLedger:
                 if operation not in {'count', 'count_estimate'}:
                     raise ValueError('count_summary is only for count operations')
                 validate_count_summary(count_summary, answer=answer,
-                                       included_count=int(compute(events, 'count', ids)))
+                                       included_count=subtotal)
             unresolved = list(unresolved_event_ids or [])
             unresolved = sorted(set(unresolved) | {k for k,e in events.items() if e['decision']=='uncertain'})
             if any(k not in events for k in unresolved): raise ValueError('Unknown unresolved event ID')
             # Exclusions are also necessary premises in an exhaustive count.
             relevant = list(events) if contract['task_kind']=='count' else list(dict.fromkeys(ids+unresolved))
             selected = sorted(set(observation_ids or []) | {o for k in relevant for o in events[k]['observation_ids']})
+            if identity:
+                selected = sorted(set(selected) | set(identity['observation_ids']))
             if not selected: raise ValueError('Cite at least one source observation, including for a zero count')
             for key in selected:
                 if key not in data['entries'] or data['entries'][key]['source_sha256'] != digest:
@@ -235,6 +311,14 @@ class EventLedger:
             for eid in selected:
                 e = data['entries'][eid]
                 rows = [events[k] for k in relevant if eid in events[k]['observation_ids']]
+                if identity and eid in identity['observation_ids']:
+                    identity_reasons = [link['reason'] for link in state.get('identity_links', {}).values()
+                                        if eid in link['observation_ids']]
+                    identity_reasons += [entity['description'] for entity in state.get('entities', {}).values()
+                                         if eid in entity['observation_ids']]
+                    rows = rows + [dict(alternative='These observations may show the same entity or different entities; roles and positions alone do not settle identity.',
+                        check='Assess source continuity and discriminating features in the cited observations.',
+                        finding='; '.join(identity_reasons))]
                 if (e['uncertainty'] or e['assessment']=='uncertain') and rows:
                     claims.append(dict(entry_id=eid, alternative='; '.join(r['alternative'] for r in rows),
                         check='; '.join(r['check'] for r in rows), finding='; '.join(r['finding'] for r in rows),
@@ -253,15 +337,17 @@ class EventLedger:
             answer=answer, claim_reviews=claims, decision_entry_ids=targets,
             conclusion_update=revision_reason, answer_support=answer_support)
         submission = dict(answer=answer, operation=operation, event_ids=ids, observation_ids=selected,
-            included_count=int(compute(events, 'count', ids)) if operation in {'count', 'count_estimate'} else None,
+            included_count=subtotal,
             answer_basis=answer_support['kind'], count_summary=deepcopy(count_summary),
             confidence=confidence, unresolved_event_ids=unresolved, coverage=coverage,
             no_further_check_reason=no_further_check_reason, alternate_answers=alternate_answers or [],
             fingerprint=fp, revision_reason=revision_reason, state_revision=state['revision'])
+        if identity:
+            submission['identity_count'] = identity
         with self.evidence.transaction() as data:
             state_for(data,digest)['submissions'].append(submission)
         return dict(answer=answer, final_line='ANSWER: '+answer, submission=submission,
-                    note='Included-event arithmetic and references checked. A count_estimate is a model estimate, not a verified total; event meaning and coverage remain model judgments.')
+                    note='Counted-unit arithmetic and references checked. A count_estimate is a model estimate, not a verified total; identity, event meaning and coverage remain model judgments.')
 
 
 def audit_events(workspace, digest):
@@ -281,10 +367,19 @@ def audit_events(workspace, digest):
         gaps.append('Unresolved candidates are not automatically zero. Supply count_summary to audit '
                     'omissions, exclusions and duplicates; use count_estimate if the best total differs '
                     'from the included subtotal. Explain an unchanged total too.')
+    identity = identity_count(state) if uses_entities(state) else None
+    if identity and identity['unresolved_pair_count'] and submission:
+        if not submission.get('no_further_check_reason'):
+            gaps.append('Identity affects the requested distinct count. Resolve the remaining same/different link or explain why no productive identity check remains; do not force the lower count.')
+        if identity['next_check'] and not submission.get('no_further_check_reason'):
+            targets.append(identity['next_check'])
     for key in submission.get('unresolved_event_ids', []):
         row=state['events'][key]
         if row['next_check']:
             targets.append(dict(event_id=key, frame_interval=[row['start_frame'],row['end_frame']],
                                 next_check=row['next_check'], alternative=row['alternative']))
     return dict(gaps=gaps, targets=targets, contract=state['contract'],
-        submission=submission, events=list(state['events'].values()), fingerprint=fingerprint(data,digest))
+        submission=submission, events=list(state['events'].values()), identity_count=identity,
+        entities=deepcopy(state.get('entities', {})) if identity else {},
+        identity_links=deepcopy(state.get('identity_links', {})) if identity else {},
+        fingerprint=fingerprint(data,digest))

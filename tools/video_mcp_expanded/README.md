@@ -2,7 +2,8 @@
 
 This server adds completed external-model measurements to the existing source-video,
 SAM3, D4RT, motion/audio, arithmetic and event/evidence tools. Model discovery,
-checkpoint selection and inference remain separate stages. No model is hardcoded.
+checkpoint selection and initial integration remain separate stages. During QA,
+prepared specialized models can run again on requested frame intervals. No model is hardcoded.
 
 ## Answer using the current inference run
 
@@ -157,6 +158,40 @@ tools because acquisition has already been handled by the documented staged proc
 Dataset/VSTAT web restrictions remain in the earlier research/acquisition stages.
 Gold labels are used by the evaluator and graders outside the agent workspace.
 
+## Event counts versus distinct entities
+
+`question_contract(count_unit="events")` is the default. It counts occurrences,
+including repeated actions by the same actor, without an entity registry or identity
+checks. Actor identity only matters if it changes which events qualify or whether
+observations show the same occurrence. Ordinary totals do not require names, jersey
+numbers, or extra tracking jobs. Older saved contracts retain their original behavior.
+
+For distinct-object/person counts, choose `count_unit="entities"`. Use `entity_ledger`
+to register source-backed provisional IDs, then link qualifying event rows through
+`resolve_event_candidate(entity_id=...)`. Reuse an ID when source continuity already
+establishes the same entity. If separate provisional IDs might match, record a
+`same`, `different`, or `unresolved` relationship with observation references.
+Different actions, screen positions, or tracker IDs alone do not establish different
+entities. Equality propagates through merges; inequality is not transitive.
+
+`submit_evidence_answer(operation="count")` then counts unique entity groups rather
+than event rows. An unresolved relationship between counted groups prevents an exact
+count. Inspect the answer-changing link using existing evidence first, or use
+`count_estimate` with a justified estimate and explain why no further productive check
+remains. `entity_ledger` reports `established_distinct_subtotal` (a source-claimed
+lower bound), `provisional_entity_count`, and unresolved pairs. For such estimates,
+`count_summary.included_count` uses that subtotal; the best estimate is **not** forced
+to the lower bound. Unknown identities are neither automatically merged nor split.
+For complementary questions, establish the population and the unique participating
+entities in the derivation; generic unnamed remainder slots do not prove distinctness.
+
+The ledger validates references, grouping consistency and arithmetic, not visual
+truth. The existing reviewer receives identity records only for entity-count tasks
+and checks whether their visual justification supports the requested answer. The
+fixed-tool harness receives the same question-dependent reasoning/review guidance;
+its older evidence interface does not use the new structured entity ledger. No new
+API review pass, mandatory tracker call, or automatic GPU submission is added.
+
 ## Files and tests
 
 - `external_results.py`: source/plan validation, staging, query/inspection, evidence
@@ -176,3 +211,38 @@ Tests use synthetic video and model outputs, a local fake agent for the real eva
 lifecycle, and a real MCP subprocess. They do not call paid APIs, download models or
 submit Slurm jobs. A live model inference/answering run is still needed to assess
 the selected adapter's actual accuracy on the video.
+
+## Research cache and specialized-model reruns
+
+```bash
+bash scripts/evaluation/run_deepseek_failed10_expanded.sh \
+  --tag failed10_cached_01 \
+  --research-cache scripts/evaluation/results/research_cache/failed10
+```
+
+The cache path is bound to the pipeline tag. Independent discovery and a saved
+candidate snapshot are required before `model_library_lookup`/`model_library_read`.
+The model cannot enumerate cached alternatives. Acquisition and integration can
+use `model_library_recipes` only for the exact already selected repository revision.
+Source documents remain subject to dataset exclusions and ordinary quality gates.
+See the root README for the cache contents, expiry and audit files.
+
+Final QA tools:
+
+- `external_model_catalog`: available measurements, rerun availability and requests.
+- `external_model_submit`: reuse a prepared checkpoint/adapter/environment for a
+  different interval or frame step; identical requests are deduplicated.
+- `external_model_status`: wait for the existing request and adopt completed results.
+  Omit `wait_seconds` for the configured wait, or use `0` for immediate status.
+  `VR_EXTERNAL_WAIT_SECONDS` defaults to 21600 in the expanded launcher and controls
+  both the blocking budget and MCP timeout (maximum 86400).
+- `external_model_logs`: bounded Slurm diagnostics for requests in this question.
+- `external_model_query` / `external_model_inspect`: read and inspect the returned
+  model ID using the ordinary observation/event evidence workflow.
+
+Up to 12 distinct rerun requests may be made per question, with at most one pending
+request per prepared model. An execution success has an initially uncertain visual
+assessment; source inspection is still required. Reruns cannot alter the adapter,
+checkpoint, preprocessing or ROI. Missing/changed builds require integration again.
+`external_model_recipes.json`, `model_builder_requests.json` and result hashes are
+preserved with the answering trace, including pending-job metadata on interruption.

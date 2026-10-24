@@ -27,6 +27,7 @@ from verify_profile import verify
 from model_downloads import preserve_session
 from orchestration import drive
 from json_recovery import run_with_json_recovery
+from model_library import publication_audit, publish_inference
 
 
 def run(rows, out, settings):
@@ -110,6 +111,9 @@ def run(rows, out, settings):
             record.update(drive(workspace, InferenceStage, launch, stopping,
                 started + settings['timeout'], 2 + 2 * (settings['max_attempts'] + settings['max_local_attempts']) * len(row['models']),
                 notify=lambda message: print(f"[{row['index']}] {message}", flush=True)))
+            if record.get('status') in {'complete', 'blocked'}:
+                cache = publication_audit(workspace, 'inference', publish_inference, record, settings['job_root'], env=env)
+                if cache: record['research_cache'] = cache
         except Exception as exc:
             record.update(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:1500])
         finally:

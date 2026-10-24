@@ -19,7 +19,11 @@ TRACKING_GUIDANCE = REASONING_GUARDRAILS + COUNT_SUMMARY_GUIDANCE + '''
 Workflow:
 1. question_contract: record the task kind, target, interval, inclusion and boundary
 rules, unit/rounding, and genuine ambiguities. Use question wording; do not infer an
-unstated dataset convention. Keep alternative interpretations explicit.
+unstated dataset convention. Keep alternative interpretations explicit. Set count_unit=events
+for occurrences (no persistent actor identities required) or entities for distinct
+objects/people. Only the latter uses entity_ledger: register entities, attach entity_id
+to qualifying rows, and record evidence for same/different relationships when necessary.
+One entity can participate in several events. Check only identity links affecting the answer.
 2. Investigate with video_frames overview, sequence, refine or exact frames. Inspect
 before/during/after candidate changes and preserve context. record_observation stores
 literal observations separately from interpretation. Omitted inspection_ids attach

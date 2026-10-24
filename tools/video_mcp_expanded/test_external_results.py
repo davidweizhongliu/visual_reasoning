@@ -113,7 +113,8 @@ class BridgeTests(Fixture):
         async def check():
             names={t.name for t in await create_server(self.workspace).list_tools()}
             self.assertTrue({'external_model_catalog','external_model_query','external_model_inspect',
-                'sam3_submit','d4rt_submit','record_observation','submit_evidence_answer'}.issubset(names))
+                'external_model_submit','external_model_status','external_model_logs',
+                'sam3_submit','d4rt_submit','record_observation','submit_evidence_answer','entity_ledger'}.issubset(names))
             self.assertFalse({'model_builder_submit','specialist_download','model_repository_search'} & names)
         asyncio.run(check())
 

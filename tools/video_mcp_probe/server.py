@@ -16,6 +16,7 @@ from report_draft import ReportDraft, register_draft_tools
 from model_quality import QUALITY_POLICY_VERSION
 from research_workflow import ResearchWorkflow, register_workflow_tools, WORKFLOW_VERSION
 from candidate_queue import register_candidate_tools
+from model_library import register_probe_library, configured, GUIDANCE as CACHE_GUIDANCE
 
 
 def create_server(workspace):
@@ -24,10 +25,11 @@ def create_server(workspace):
     evidence = EvidenceLedger(inspector)
     research = ProbeResearch(workspace)
     research.workflow = ResearchWorkflow(workspace)
-    server = FastMCP('video', instructions=GUIDANCE)
+    server = FastMCP('video', instructions=GUIDANCE + (CACHE_GUIDANCE if configured() else ''))
     register_web_tools(server, research)
     register_workflow_tools(server, workspace)
     register_candidate_tools(server, workspace)
+    register_probe_library(server, workspace, research)
     draft = ReportDraft(workspace, ProbeReport, save_report)
     register_draft_tools(server, draft)
 

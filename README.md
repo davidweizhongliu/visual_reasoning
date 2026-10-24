@@ -124,16 +124,57 @@ With a valid `DEEPSEEK_API_KEY` exported inside your tmux session:
 bash scripts/evaluation/run_deepseek_failed10_expanded.sh --dry-run
 
 # Fresh discovery through final VideoQA and strict/MRA grading, three workers.
-bash scripts/evaluation/run_deepseek_failed10_expanded.sh --tag failed10_expanded_01
+bash scripts/evaluation/run_deepseek_failed10_expanded.sh \
+  --tag failed10_cached_01 \
+  --research-cache scripts/evaluation/results/research_cache/failed10
 ```
 
 Resume with the same command/tag; use a new tag for an independent repeat of these
-same ten questions. `--workers` and `--config` are supported. The default tag is
-`failed10_expanded_01`; pipeline logs are under
-`scripts/evaluation/results/expanded_pipeline/failed10_expanded_01/`, and final
-predictions are under `results/expanded/agent_predictions_deepseek_failed10_expanded_01.*`.
-This uses the current staged implementation; the proposed research library and
-callable external-model changes are not part of this launcher.
+same ten questions. `--workers`, `--config`, and `--research-cache` are supported. The default tag is
+`failed10_cached_01`; pipeline logs are under
+`scripts/evaluation/results/expanded_pipeline/<tag>/`, and final
+predictions are under `results/expanded/agent_predictions_deepseek_<tag>.*`.
+The ten-question launcher defaults to a shared cache at
+`scripts/evaluation/results/research_cache/failed10/`. The general pipeline enables
+it only when passed `--research-cache PATH`; relative paths resolve from the shell's
+working directory. Resume with the same tag **and cache path**. To repeat with an
+empty research library, choose both a new tag and a new cache directory. The cache
+starts empty; the recovered 77-question probe is not automatically imported.
+
+Each question still inspects its video, assesses the base tools, writes its
+requirements, searches the general web, and saves named model candidates before
+cache tools can return anything. The tools expose exact candidate lookup, never
+an inventory or capability search. The first lookup freezes the eligible candidate
+names and aliases. Additional models can still be researched externally; they
+cannot be added to the cache lookup list after seeing cache contents. Every model
+must pass the usual evidence and domain-fit checks for the current video.
+
+Completed stages automatically publish documented scope, release and benchmark
+facts with primary documents; exact checkpoint sources, hashes and managed-store
+paths; and executed adapter code, dependencies and environment recipes. Rejected
+and insufficiently documented candidates retain their source facts too, without
+transferring prior recommendations. Answers, predictions and video-specific fit
+judgments are not cache entries. Weights remain in the existing 500 GB model store;
+the research cache holds references, not duplicate weights. Integration recipes
+can save setup research and coding, but a new question still validates its adapter
+and environment normally. Entries are immutable, safe for concurrent workers,
+and expire for reuse after 30 days (or a validation-policy change).
+
+Browse `index.json` in the cache for model names and entry paths. Each question's
+workspace records `model_library_access.json` and `research_cache_*.json` for
+lookup/publication auditing. Cache write failures are recorded without discarding
+a successful stage result.
+
+During final VideoQA, `external_model_catalog` identifies prepared models that can
+be rerun. `external_model_submit` accepts the model ID and a source-frame interval
+with a sampling step. It reuses the exact checkpoint, adapter and installed
+environment and submits offline inference to the configured Slurm queues.
+`external_model_status` waits without additional model API calls; completed runs
+return a new model ID for the existing query/inspection tools. These calls do not
+change adapter code or add models. The initial integration/validation stage still
+runs as before. Rerun predictions and provenance are preserved with the answer
+trace; pending requested inference must finish or fail before final submission.
+
 
 ### Other selections
 

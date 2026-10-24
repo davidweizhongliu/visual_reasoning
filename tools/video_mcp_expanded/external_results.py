@@ -27,6 +27,13 @@ an event did or did not occur. These are additional measurements, not answer key
 Use the normal inclusion/boundary rules and best-supported reasoning, including
 explicit uncertainty when appropriate. External-model use is optional; no lower
 count, exclusion or abstention is required by a model's validation status.
+For additional coverage or denser sampling, external_model_submit reruns an already
+prepared model on a source-frame interval. It reuses the exact checkpoint, adapter
+and installed environment, with offline inference on Slurm. Read the returned
+request status; external_model_status can wait without repeated API calls. Wait
+for every requested job to finish or fail before answering. Completed reruns return
+a new model_id for the same query/inspect tools; inspect their actual frames before
+using them as evidence. Reruns do not discover models or change adapter code.
 '''
 
 
@@ -138,6 +145,9 @@ class ExternalResultsIndex:
         manifest = dict(schema_version=1, question_key=question_key(question), source_sha256=row['source_sha256'],
             source_report_sha256=self.report_sha256, status=row['status'], models=models,
             requirements=row.get('requirements', []), remaining_gaps=row.get('remaining_gaps', []))
+        from reruns import stage_recipes
+        if row.get('trace_dir'):
+            manifest['recipes_sha256'] = stage_recipes(Path(row['trace_dir'])/'workspace',workspace,models)
         write_json(workspace / 'external_models.json', manifest)
         return manifest
 
@@ -156,7 +166,16 @@ class ExternalModels:
 
     def catalog(self, video_path):
         manifest = self.manifest(video_path)
-        return dict(status=manifest['status'], models=manifest['models'],
+        recipes = {}
+        recipe_path = self.workspace/'external_model_recipes.json'
+        if manifest.get('recipes_sha256') and file_sha256(recipe_path) == manifest['recipes_sha256']:
+            recipes = read_json(recipe_path)['recipes']
+        requests_path = self.workspace/'model_builder_requests.json'
+        requests = read_json(requests_path)['requests'] if requests_path.exists() else []
+        return dict(status=manifest['status'], models=[dict(m,rerun_available=m.get('prepared_model_id',m.get('model_id')) in recipes) for m in manifest['models']],
+            rerun_requests=[dict(request_id=r['request_id'],status=r['status'],model_id=r['prepared_model_id'],
+                **{k:r['parameters'][k] for k in ('start_frame','end_frame','frame_step')})
+                for r in requests if r.get('prepared_model_id')],
             requirements=manifest['requirements'], remaining_gaps=manifest['remaining_gaps'], guidance=GUIDANCE)
 
     def result(self, video_path, model_id):
@@ -206,12 +225,17 @@ class ExternalModels:
         return pages
 
 
-def audit_external(workspace, source_hash):
+def audit_external(workspace, source_hash, require_terminal=True):
     workspace = Path(workspace)
     path = artifact_path(workspace, 'external_models.json')
     if not path.exists(): return dict(models=0, inspections=0)
     manifest = read_json(path)
     if manifest['source_sha256'] != source_hash: raise ValueError('External manifest source mismatch')
+    requests_path = workspace/'model_builder_requests.json'
+    if requests_path.exists():
+        pending = [r['request_id'] for r in read_json(requests_path)['requests']
+                   if r.get('prepared_model_id') and r.get('status') not in {'complete','failed'}]
+        if pending and require_terminal: raise ValueError('Await requested external inference before answering: '+', '.join(pending))
     by_id = {m['model_id']:m for m in manifest['models'] if m.get('model_id')}
     for m in by_id.values():
         for name, expected in m['files_sha256'].items():
@@ -237,8 +261,11 @@ def preserve_external(workspace, trace):
     path = artifact_path(workspace, 'external_models.json')
     if not path.exists(): return None
     manifest = read_json(path)
-    audit = audit_external(workspace, manifest['source_sha256'])
+    audit = audit_external(workspace, manifest['source_sha256'], require_terminal=False)
     shutil.copy2(path, trace / path.name)
+    for name in ('external_model_recipes.json','model_builder_requests.json'):
+        extra = workspace/name
+        if extra.is_file(): shutil.copy2(extra,trace/name)
     for model in manifest['models']:
         if not model.get('results_path'): continue
         for name in model['files_sha256']:

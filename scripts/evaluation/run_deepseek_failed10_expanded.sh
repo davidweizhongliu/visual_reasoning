@@ -21,8 +21,10 @@ import yaml
 
 root = Path(sys.argv[1])
 parser = argparse.ArgumentParser(description='Full expanding pipeline on 10 fixed, randomly sampled strict failures.')
-parser.add_argument('--tag', default=os.environ.get('TAG') or 'failed10_expanded_01')
+parser.add_argument('--tag', default=os.environ.get('TAG') or 'failed10_cached_01')
 parser.add_argument('--workers', type=int, default=os.environ.get('WORKERS', '3'))
+parser.add_argument('--research-cache', type=Path, default=root/'scripts/evaluation/results/research_cache/failed10',
+                    help='Shared research cache; defaults beside the evaluation logs')
 parser.add_argument('--config', type=Path, default=root/'scripts/evaluation/expanded_pipeline.yaml')
 parser.add_argument('--dry-run', action='store_true', default=os.environ.get('DRY_RUN') == '1')
 args = parser.parse_args(sys.argv[2:])
@@ -62,7 +64,8 @@ for index in selected:
     print(f"[{index}] {question['source_task']}: {question['question']}", flush=True)
 
 command = ['bash', str(root/'scripts/evaluation/run_deepseek_expanded_pipeline.sh'),
-           '--tag', args.tag, '--workers', str(args.workers), '--config', str(config_path)]
+           '--tag', args.tag, '--workers', str(args.workers), '--config', str(config_path),
+           '--research-cache', str(args.research_cache.expanduser().resolve())]
 for index in selected:
     command += ['--index', str(index)]
 if args.dry_run:

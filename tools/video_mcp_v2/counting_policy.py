@@ -71,3 +71,32 @@ def validate_count_summary(summary, answer=None, included_count=None):
             matches = False
         if not matches:
             raise ValueError('count_summary.estimated_total must match the answer')
+
+
+IDENTITY_GUIDANCE = """Question-dependent identity work: distinguish event occurrences from persistent
+entities only to the extent needed by the requested answer. For event totals, count
+separate occurrences even when the same actor repeats; do not identify names, jersey
+numbers or persistent tracks, or launch identity checks, unless actor identity changes
+which events qualify or whether two views show the same occurrence. Preserve supported
+event counts when actor identity alone is uncertain. For distinct-entity totals and
+complements, link events to stable/provisional entity IDs and count unique entities,
+not roles, events or tracker IDs. The same entity can perform different actions in
+different positions. A!=B and B!=C do not prove A!=C. Check only unresolved identity
+links that can change the answer, using existing evidence before extra tools. State
+same/different/unresolved with source support; never turn unknown into different or
+merge unknown identities just to obtain a smaller count. For complements establish
+both the population and unique participating entities. Names are unnecessary.
+"""
+
+IDENTITY_REVIEW_GUIDANCE = """Check the counted unit against the question: an event total cannot substitute for a
+distinct-entity total. Gate identity review on the question: unresolved persistent actor identity
+alone is not a flaw in an event total. Do not request tracking, names, or identity
+repair unless it changes event qualification, occurrence deduplication, or the requested
+answer. For distinct-entity counts, test event-to-entity links: different roles or
+positions at different times do not prove different entities; inequality is not
+transitive. Identify a specific answer-changing same/different alternative. Do not
+reopen supported contact/event counts merely because their actors are uncertain.
+"""
+
+COUNTING_GUIDANCE += IDENTITY_GUIDANCE
+COUNT_REVIEW_GUIDANCE += IDENTITY_REVIEW_GUIDANCE

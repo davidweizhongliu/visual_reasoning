@@ -7,10 +7,17 @@ from mcp.server.fastmcp import FastMCP
 from acquisition import Artifact, Downloads, GUIDANCE
 
 
+from model_library import register_selected_library, configured
+
+
 def create_server(workspace):
     downloads = Downloads(Path(workspace).resolve())
     research = downloads.research
-    server = FastMCP('video', instructions=GUIDANCE)
+    server = FastMCP('video', instructions=GUIDANCE + (
+        '\nFor already selected models, call model_library_recipes before repeating setup research. '
+        'Cached documents and adapter recipes are dated references; verify the exact checkpoint and current input fit.'
+        if configured() else ''))
+    register_selected_library(server, research, downloads.selected)
 
     @server.tool()
     def download_catalog() -> dict:

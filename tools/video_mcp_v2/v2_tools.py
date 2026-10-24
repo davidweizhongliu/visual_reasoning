@@ -17,14 +17,17 @@ def register_tools(server, inspector, evidence):
     @server.tool()
     def question_contract(video_path:str, task_kind:str, target:str, start_frame:int,
         end_frame:int, inclusion_rule:str, boundary_rule:str, output_unit:str,
-        decimals:int=0, ambiguity:str='', alternatives:list[str]|None=None, revision_reason:str='')->dict:
+        decimals:int=0, ambiguity:str='', alternatives:list[str]|None=None, revision_reason:str='',
+        count_unit:str='events')->dict:
         """Define count/numeric/mcq/open task scope before recording evidence. Frames are inclusive.
         State what qualifies and how opening actions count. Unit and decimal places determine
         numeric output (half-up rounding). Record alternate interpretations without inventing
-        a dataset convention. Explain revisions. No evidence is certified by this contract.
+        a dataset convention. count_unit=events counts occurrences without actor identity work;
+        entities counts distinct objects/people and enables entity_ledger. Choose from the question,
+        not from tool availability. Non-count tasks leave events. Explain revisions.
         """
         return events.contract(video_path,task_kind,target,start_frame,end_frame,inclusion_rule,
-            boundary_rule,output_unit,decimals,ambiguity,alternatives,revision_reason)
+            boundary_rule,output_unit,decimals,ambiguity,alternatives,revision_reason,count_unit)
 
     @server.tool()
     def record_observation(video_path:str,start_frame:int,end_frame:int,observation:str,
@@ -41,16 +44,38 @@ def register_tools(server, inspector, evidence):
     def resolve_event_candidate(video_path:str,event_id:str,start_frame:int,end_frame:int,
         actor:str,event_type:str,observation_ids:list[str],decision:str,reason:str,
         alternative:str,check:str,finding:str,visible_contact:str='not_applicable',
-        motion_change:str='',value:float=1,duplicate_of:str|None=None,next_check:str='',revision_reason:str='')->dict:
+        motion_change:str='',value:float=1,duplicate_of:str|None=None,next_check:str='',revision_reason:str='',
+        entity_id:str|None=None)->dict:
         """Record/revise a named event, entity, state or measurement; decision=include/exclude/uncertain.
         alternative/check/finding explain the discriminating evidence. visible_contact is
         yes/no/unknown/not_applicable. Separate candidates from established contacts. value is
         used for sums/means, not counts. Duplicates must be excluded. next_check names a useful
         narrow observation; leave empty if none remains. Revisions require a reason.
+        For count_unit=entities, link each included row to a registered entity_id. Multiple
+        events can share one entity. duplicate_of means the same occurrence, not a repeat actor.
+        For event counts leave entity_id absent: identifying the actor is unnecessary unless
+        actor membership is needed to decide whether the event qualifies.
         """
         return events.resolve(video_path,event_id,start_frame,end_frame,actor,event_type,
             observation_ids,decision,reason,alternative,check,finding,visible_contact,
-            motion_change,value,duplicate_of,next_check,revision_reason)
+            motion_change,value,duplicate_of,next_check,revision_reason,entity_id)
+
+    @server.tool()
+    def entity_ledger(video_path:str, action:str='summary', entity_id:str|None=None,
+        description:str='', observation_ids:list[str]|None=None, other_entity_id:str|None=None,
+        relation:str='unresolved', reason:str='', next_check:str='', revision_reason:str='')->dict:
+        """Only for count_unit=entities. No extra model jobs; no names/jersey numbers required.
+        record: register a stable/provisional entity_id, description and source observation_ids.
+        relate: cite evidence for same/different/unresolved between two registered IDs, with reason.
+        same merges IDs; different needs discriminating evidence (e.g. separate simultaneous bodies).
+        Different positions, roles or raw tracker IDs alone do not establish different entities.
+        A!=B and B!=C do not establish A!=C. Preserve unresolved links; next_check is optional.
+        Check only answer-changing links, using existing evidence first. Revisions need a reason.
+        summary returns groups, unresolved pairs and an established distinct subtotal, not an
+        automatic best answer. Tracker switches and camera motion require source verification.
+        """
+        return events.identity(video_path,action,entity_id,description,observation_ids,
+            other_entity_id,relation,reason,next_check,revision_reason)
 
     @server.tool()
     def evidence_timeline(video_path:str)->dict:
@@ -63,7 +88,13 @@ def register_tools(server, inspector, evidence):
         confidence:str='low',unresolved_event_ids:list[str]|None=None,no_further_check_reason:str='',
         revision_reason:str='',alternate_answers:list[dict]|None=None,count_summary:dict|None=None)->dict:
         """Derive the answer. operation=count/count_estimate/sum/mean/difference/ratio/manual.
-        count computes every included candidate; count_estimate preserves that subtotal and
+        count computes occurrences for count_unit=events, or unique linked entities for
+        count_unit=entities. Entity counts require registered IDs and justified same/different
+        relationships. Unresolved identity needs a targeted check or count_estimate; its
+        included_count is the established_distinct_subtotal from entity_ledger, not event count
+        or provisional ID count. Explain remaining identity uncertainty and, if no productive
+        check remains, no_further_check_reason. Never automatically choose the smaller count.
+        count_estimate preserves the applicable subtotal and
         returns an explicitly estimated total without promoting uncertain events to included.
         For counts supply count_summary={included_count: int, estimated_total: int,
         counting_rule: str, omission_review: str, exclusion_review: str,

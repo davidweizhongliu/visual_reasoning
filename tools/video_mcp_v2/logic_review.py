@@ -7,7 +7,7 @@ import sys
 import time
 
 from review_base import build_packet as _build_packet, make_request as _make_request
-from review_base import apply_review as _apply_review, question_from_prompt, candidate_text, api_worker
+from review_base import apply_review as _apply_review, question_from_prompt, candidate_text as _candidate_text, api_worker
 from events import audit_events
 from counting_policy import COUNT_REVIEW_GUIDANCE
 
@@ -31,6 +31,13 @@ no_issue_found or inconclusive. Audit silence is not proof of correctness.
 
 SYSTEM += COUNT_REVIEW_GUIDANCE
 
+def candidate_text(packet):
+    text = _candidate_text(packet)
+    if packet.get('identity_count') is not None:
+        text += '\n' + json.dumps(dict(entities=packet.get('entities', {}),
+            identity_links=packet.get('identity_links', {})), ensure_ascii=False)
+    return text
+
 def build_packet(workspace,digest,question,check,max_images=6):
     packet=_build_packet(workspace,digest,question,check,max_images=10000)
     event=audit_events(workspace,digest)
@@ -52,13 +59,17 @@ def build_packet(workspace,digest,question,check,max_images=6):
     focused={t['event_id'] for t in targets}
     rows=sorted(all_events,key=lambda e:(e['event_id'] not in focused,e['start_frame']))[:24]
     packet['events']=[{k:(v[:400] if isinstance(v,str) else v) for k,v in e.items()
-        if k in {'event_id','start_frame','end_frame','decision','observation_ids','reason','alternative','finding','visible_contact','value'}} for e in rows]
+        if k in {'actor','entity_id','event_id','start_frame','end_frame','decision','observation_ids','reason','alternative','finding','visible_contact','value'}} for e in rows]
     packet['omitted_event_count']=len(all_events)-len(rows)
     entry_focus={eid for e in rows for eid in e['observation_ids']}
     all_entries=packet['entries']
     entries=sorted(all_entries,key=lambda e:(e['entry_id'] not in entry_focus,e['start_frame']))[:24]
     packet['entries']=[{k:(v[:1200] if isinstance(v,str) else v) for k,v in e.items()} for e in entries]
     packet['omitted_entry_count']=len(all_entries)-len(entries)
+    if event.get('identity_count') is not None:
+        packet['identity_count']=event['identity_count']
+        packet['entities']=event['entities']
+        packet['identity_links']=event['identity_links']
     packet['submission']=event['submission']
     packet['allowed_entry_ids']=[e['entry_id'] for e in packet['entries']]
     packet['allowed_inspection_ids']=[i['inspection_id'] for i in packet['inspections']]
