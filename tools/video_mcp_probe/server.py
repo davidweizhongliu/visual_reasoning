@@ -9,7 +9,7 @@ from mcp.server.fastmcp import FastMCP, Image
 from video import VideoInspector
 from video_evidence import EvidenceLedger
 from sam3_jobs import write_json
-from research import ProbeResearch, CAPABILITIES, DOMAINS
+from research import ProbeResearch, CAPABILITIES, DOMAINS, DOMAIN_SEARCH
 from web_research import register_web_tools, RESEARCH_POLICY_VERSION
 from report import GUIDANCE, CATALOG, ProbeReport, save_report
 from report_draft import ReportDraft, register_draft_tools
@@ -35,8 +35,8 @@ def create_server(workspace):
 
     @server.tool()
     def probe_catalog() -> dict:
-        """Read the full-harness capability inventory and controlled repository search vocabulary."""
-        return {'report_schema_version': 4, 'workflow_version': WORKFLOW_VERSION, 'max_shortlisted_models': 3, 'quality_policy_version': QUALITY_POLICY_VERSION, 'research_policy_version': RESEARCH_POLICY_VERSION, 'current_tools': CATALOG, 'capabilities': CAPABILITIES, 'domains': DOMAINS,
+        """Read the capability inventory and free-text domain search policy."""
+        return {'report_schema_version': 4, 'workflow_version': WORKFLOW_VERSION, 'max_shortlisted_models': 3, 'quality_policy_version': QUALITY_POLICY_VERSION, 'research_policy_version': RESEARCH_POLICY_VERSION, 'current_tools': CATALOG, 'capabilities': CAPABILITIES, 'domains': DOMAINS, 'domain_search': DOMAIN_SEARCH,
                 'policy': 'Only source inspection and documentation research execute in this mode. No model downloads/install/inference/answer tools.'}
 
     @server.tool()
@@ -70,8 +70,10 @@ def create_server(workspace):
         return content
 
     @server.tool()
-    def model_repository_search(capability: str, domain: str = 'general', source: str = 'both', limit: int = 4) -> dict:
-        """Search GitHub/HF model repositories using catalog capability/domain enums.
+    def model_repository_search(capability: str, domain: str = '', source: str = 'both', limit: int = 4) -> dict:
+        """Search GitHub/HF using a catalog capability and optional free-text domain (max 200 chars).
+        domain is a catalog domains preset key or free text from source inspection.
+        Dataset, question, video-ID, answer and blocked-URL lookups remain prohibited.
         Search results establish neither suitability nor training domain.
         Use web_search for task-specific queries beyond the catalog; broaden if sparse.
         """

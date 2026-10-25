@@ -150,16 +150,17 @@ class ProbeTests(Fixture):
         with self.assertRaisesRegex(ValueError, 'search_briefs'):
             validate_report(self.payload, self.root)
 
-    def test_controlled_search_rejects_question_and_distinguishes_domains(self):
+    def test_capability_search_rejects_question_and_accepts_free_text_domains(self):
         browser = ProbeResearch(self.root)
         with self.assertRaises(ValueError):
             browser.search('How many returns in volleyball-0002?', 'general')
         with patch.object(browser, '_request_json', return_value={'items': []}) as request:
-            browser.search('ball_tracking', 'indoor_volleyball', 'github')
+            browser.search('small_fast_object_tracking', 'indoor inspection', 'github')
             indoor = request.call_args.args[0]
-            browser.search('ball_tracking', 'beach_volleyball', 'github')
-            beach = request.call_args.args[0]
-        self.assertNotIn('beach', indoor); self.assertIn('beach', beach)
+            browser.search('small_fast_object_tracking', 'underwater microscopy', 'github')
+            underwater = request.call_args.args[0]
+        self.assertIn('indoor%20inspection', indoor)
+        self.assertIn('underwater%20microscopy', underwater)
 
     def seed_document(self):
         browser = ProbeResearch(self.root); data = browser._read()
@@ -229,6 +230,12 @@ class ProbeTests(Fixture):
                     self.assertEqual(names, {'probe_catalog', 'video_info', 'video_frames',
                         'model_repository_search', 'model_repository_files', 'model_repository_read',
                         'model_repository_follow', 'web_search', 'web_read', 'model_repository_open', 'document_read', 'document_search', 'document_links', 'probe_report_read', 'probe_report_patch', 'probe_research_stage', 'probe_candidates_add', 'probe_candidates_read', 'submit_probe_report'})
+                    catalog = await session.call_tool('probe_catalog', {})
+                    catalog = json.loads(next(c.text for c in catalog.content if c.type == 'text'))
+                    self.assertIn('indoor_volleyball', catalog['domains'])  # Tuned research presets.
+                    self.assertIn('domain_search', catalog)
+                    self.assertIn('small_fast_object_tracking', catalog['capabilities'])
+                    self.assertIn('ball_tracking', catalog['capabilities'])
                     found = await session.call_tool('document_search', {'document_id': 'Dlong', 'query': 'Table 2:'})
                     self.assertFalse(found.isError, found)
                     found = json.loads(next(c.text for c in found.content if c.type == 'text'))

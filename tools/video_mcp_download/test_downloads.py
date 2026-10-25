@@ -260,17 +260,29 @@ class HandoffTests(unittest.TestCase):
         candidate=dict(repository_id='Qtest',repository=self.repo,decision='shortlist',requirement_ids=['R1'],
             rationale='Documented fit',weights_availability='available',inputs_and_outputs='frames to ball coordinates',
             training_domain_fit='supported',integration_or_retraining='none')
-        conditional=dict(candidate,repository_id='Qother',repository=dict(self.repo,repo_id='org/conditional'),decision='conditional')
+        # Conditional fit is tested by inference; it only needs documented weights and inference.
+        runnable=dict(weights_status='available',weights_citations=['D1'],
+                      inference_status='documented',inference_citations=['D1'])
+        conditional=dict(candidate,repository_id='Qother',repository=dict(self.repo,repo_id='org/conditional'),
+                         decision='conditional',quality=runnable)
+        undocumented=dict(conditional,repository_id='Qnoweights',repository=dict(self.repo,repo_id='org/noweights'),
+                          quality=dict(runnable,weights_status='unknown'))
         row=dict(key='question',index=74,status='complete',trace_dir=str(trace),schema_version=4,
             workflow_version=runner.WORKFLOW_VERSION,quality_policy_version=runner.QUALITY_POLICY_VERSION,
             research_policy_version=runner.RESEARCH_POLICY_VERSION,
             report=dict(requirements=[dict(id='R1',fact_or_event_needed='Ball trajectory')],
-                        external_candidates=[candidate,conditional]))
+                        external_candidates=[candidate,conditional,undocumented]))
         path=self.workspace/'reports.json';atomic_json(path,[row])
+        with patch.object(runner,'quality_for',return_value={'eligible':False}):
+            # quality_for is not applied to conditional candidates.
+            self.assertEqual([c['repository']['repo_id'] for c in
+                              runner.select(path,include_conditional=True,models=['org/conditional'])[0]['candidates']],
+                             ['org/conditional'])
         with patch.object(runner,'quality_for',return_value={'eligible':True}):
             selected=runner.select(path)
             self.assertEqual([c['repository']['repo_id'] for c in selected[0]['candidates']],['org/model'])
-            self.assertEqual(len(runner.select(path,include_conditional=True)[0]['candidates']),2)
+            self.assertEqual([c['repository']['repo_id'] for c in runner.select(path,include_conditional=True)[0]['candidates']],
+                             ['org/model','org/conditional'])
             with self.assertRaises(ValueError):runner.select(path,models=['org/model','missing/model'])
             row['schema_version']=3;atomic_json(path,[row])
             with self.assertRaisesRegex(ValueError,'current quality'):runner.select(path)

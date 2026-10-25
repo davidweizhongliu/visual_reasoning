@@ -46,10 +46,11 @@ class SandboxTests(unittest.TestCase):
             adapter = '''import argparse,json
 from pathlib import Path
 p=argparse.ArgumentParser()
-for name in ('video','output','start-frame','end-frame','frame-step','model-root'): p.add_argument('--'+name)
+for name in ('video','output','start-frame','end-frame','frame-step','model-root','inputs'): p.add_argument('--'+name)
 a=p.parse_args()
+inputs=[json.loads(f.read_text())['marker'] for f in sorted(Path(a.inputs).glob('*/predictions.json'))] if a.inputs else []
 Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'sandbox fixture',
-'records':[{'frame_index':0,'status':'ok','data':{'value':1}}]}))
+'records':[{'frame_index':0,'status':'ok','data':{'value':1,'inputs':inputs}}]}))
 '''
             plan = dict(repositories=[], limits={'download_bytes': 0}, cached_only=True,
                 cached_artifacts=[], artifact_urls=[], requirement_files=[], packages=[],
@@ -64,6 +65,10 @@ Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'s
             offline_plan = dict(plan, repositories=[dict(repository_id='Qoffline', kind='github',
                 repo_id='example/unreachable-model', revision='a' * 40, capability='tracking',
                 url='https://github.com/example/unreachable-model', metadata={})])
+            # Another run's predictions, mounted read-only for a dependent model.
+            upstream = p / 'upstream_predictions.json'; upstream.write_text('{"marker": "upstream"}')
+            offline_plan['input_results'] = [dict(request_id='c' * 64, path=str(upstream),
+                bytes=upstream.stat().st_size, sha256=hashlib.sha256(upstream.read_bytes()).hexdigest())]
             (p / 'offline_plan.json').write_text(json.dumps(offline_plan))
             tool = root / 'tools/video_mcp_v2'
             fixture_tool = p / 'tool'; fixture_tool.mkdir()
@@ -92,12 +97,19 @@ Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'s
                 output = p / name / 'build'
                 result = subprocess.run(['bash', str(build_script), '--plan', str(plan_path),
                     '--output', str(output), '--smoke-output', str(p / name / 'smoke'), '--smoke-frames', '8',
-                    '--offline-script', str(fixed), '--video', str(video)],
+                    '--offline-script', str(fixed), '--video', str(video),
+                    '--local-output', str(p / name / 'local'), '--local-max-seconds', '60'],
                     env=dict(run_env, CUDA_VISIBLE_DEVICES=''), capture_output=True, text=True, timeout=300)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(json.loads((output / 'build_manifest.json').read_text())['status'], 'complete')
                 manifest = json.loads((p / name / 'smoke/results/manifest.json').read_text())
                 self.assertEqual(manifest['status'], smoke, manifest)
+                if smoke == 'complete':  # A short job also completes its full interval locally.
+                    self.assertEqual(json.loads((p / name / 'local/decision.json').read_text())['mode'], 'local')
+                    full = json.loads((p / name / 'local/results/manifest.json').read_text())
+                    self.assertEqual((full['status'], full['smoke_frames']), ('complete', 0))
+                else:
+                    self.assertFalse((p / name / 'local').exists())
                 return output, manifest
 
             def job(name, wrapper, build_root, run_env):
@@ -123,6 +135,8 @@ Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'s
             output, result = job('fixed', fixed, fixture_build, env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads((output / 'manifest.json').read_text())['status'], 'complete')
+            self.assertEqual(json.loads((output / 'predictions.json').read_text())['records'][0]['data']['inputs'],
+                             ['upstream'])
             self.assertNotIn('github.com', result.stdout + result.stderr)
 
             _, result = job('old', old, fixture_build, env)

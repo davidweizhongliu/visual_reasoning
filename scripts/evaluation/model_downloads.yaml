@@ -9,5 +9,6 @@ agent:
   workers: 3
   timeout_seconds: 3600
 selection:
-  # Download shortlisted models. Include conditional recommendations explicitly.
-  include_conditional: false
+  # Download shortlisted models plus conditional ones whose weights and inference
+  # are documented: uncertain domain fit is what inference validation then tests.
+  include_conditional: true

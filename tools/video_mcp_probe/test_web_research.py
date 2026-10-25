@@ -25,6 +25,47 @@ class WebResearchTests(unittest.TestCase):
         self.browser = ProbeResearch(self.root)
         self.policy = self.browser.policy
 
+    def test_free_text_domain_reaches_both_backends(self):
+        api = Mock()
+        api.list_models.return_value = []
+        with patch.object(self.browser, '_request_json', return_value={'items': []}) as github, \
+                patch('huggingface_hub.HfApi', return_value=api):
+            result = self.browser.search('small_fast_object_tracking', 'underwater microscopy')
+        self.assertIn('underwater%20microscopy%20small%20fast%20object%20tracking', github.call_args.args[0])
+        api.list_models.assert_called_once_with(search='underwater microscopy', sort='downloads', limit=8)
+        self.assertEqual(result['search']['domain'], 'underwater microscopy')
+
+    def test_free_text_domains_cannot_bypass_research_exclusions(self):
+        blocked = ('VSTAT', 'fable', 'answer key', 'heldout_corpus', 'training dataset',
+                   'volleyball-0002-pt10.mp4',
+                   'How many different players on the red team touch the ball?',
+                   'https://vision-x-nyu.github.io/vstat-site/',
+                   'https://arxiv.org/pdf/2606.03920')
+        with patch.object(self.browser, '_request_json') as github, patch('huggingface_hub.HfApi') as hf:
+            for domain in blocked:
+                with self.subTest(domain=domain), self.assertRaises(ResearchBlocked):
+                    self.browser.search('small_fast_object_tracking', domain)
+            github.assert_not_called()
+            hf.assert_not_called()
+
+    def test_domain_bounds_and_short_terms(self):
+        with patch.object(self.browser, '_request_json', return_value={'items': []}) as github:
+            self.browser.search('object_detection', 'IR', source='github')
+            self.assertIn('IR%20object%20detection', github.call_args.args[0])
+            for domain in (None, [], 'x' * 201):
+                with self.subTest(domain=domain), self.assertRaises(ValueError):
+                    self.browser.search('object_detection', domain)
+
+    def test_tuned_capability_and_domain_presets_alongside_free_text(self):
+        with patch.object(self.browser, '_request_json', return_value={'items': []}) as github:
+            ball = self.browser.search('ball_tracking', 'indoor_volleyball', source='github')
+            self.assertIn('volleyball%20ball%20tracking', github.call_args.args[0])
+            general = self.browser.search('small_fast_object_tracking', 'general', source='github')
+        self.assertEqual(ball['search']['capability'], 'ball_tracking')
+        self.assertEqual(ball['search']['domain'], 'volleyball')
+        self.assertEqual(general['search']['domain'], '')
+        self.assertNotIn('ball', general['search']['queries']['github'])
+
     def repo(self):
         data = self.browser._read()
         repo = self.browser._register(data, kind='github', repo_id='org/model',
@@ -127,10 +168,14 @@ class WebResearchTests(unittest.TestCase):
         client.text.side_effect = text
         with patch('ddgs.DDGS', return_value=client), \
              patch('ddgs.engines.ENGINES', {'text': {'brave': object}}), \
+             patch('web_research.RETRY_BACKOFF', (0.0, 0.0)), \
+             patch('web_research.throttle'), \
              patch.dict('os.environ', {'VR_PROBE_SEARCH_BACKENDS': 'brave'}):
             result = search_backend('object tracking models', 3)
         self.assertEqual(result['backend_diagnostics'][0]['code'], 'rate_limited')
-        self.assertEqual(result['backend_diagnostics'][0]['http_statuses'], [429])
+        # Rate limiting is retried with backoff before it is reported.
+        self.assertEqual(result['backend_diagnostics'][0]['http_statuses'], [429, 429, 429])
+        self.assertEqual(result['backend_diagnostics'][0]['attempts'], 3)
 
     def test_redirect_blocked_before_destination_request(self):
         opener = Mock()
@@ -211,3 +256,105 @@ class WebResearchTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+ATOM = '''<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2409.14543v1</id>
+<published>2024-09-22T00:00:00Z</published><title>TrackNetV4: Enhancing Fast
+ Sports Object Tracking</title><summary>Motion attention maps for tiny balls.</summary></entry></feed>'''
+EMPTY_ATOM = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+
+
+class SearchSourceTests(unittest.TestCase):
+    """arXiv, Semantic Scholar and paced DuckDuckGo, offline."""
+
+    def setUp(self):
+        import web_research
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        for patcher in (patch.dict('os.environ', {'VR_PROBE_SEARCH_STATE': self.temp.name}),
+                        patch.dict(web_research.MIN_INTERVAL, {k: 0 for k in web_research.MIN_INTERVAL}),
+                        patch.object(web_research, 'RETRY_BACKOFF', (0.0, 0.0))):
+            patcher.start(); self.addCleanup(patcher.stop)
+        self.web = web_research
+
+    @staticmethod
+    def response(body, status=200):
+        handle = Mock(status=status); handle.read.return_value = body.encode()
+        handle.__enter__ = Mock(return_value=handle); handle.__exit__ = Mock(return_value=False)
+        return handle
+
+    def test_default_sources_skip_blocked_scrapers_and_keyless_semantic_scholar(self):
+        with patch.dict('os.environ', {}, clear=False) as env:
+            env.pop('SEMANTIC_SCHOLAR_API_KEY', None)
+            self.assertEqual(self.web.default_backends(), 'yahoo,duckduckgo,arxiv')
+            env['SEMANTIC_SCHOLAR_API_KEY'] = 'k'
+            self.assertEqual(self.web.default_backends(), 'yahoo,duckduckgo,arxiv,semantic_scholar')
+
+    def test_arxiv_relaxes_strict_and_query_and_returns_abs_links(self):
+        calls = []
+        def opened(request, timeout):
+            calls.append(request.full_url)
+            return self.response(EMPTY_ATOM if len(calls) == 1 else ATOM)
+        with patch('web_research.urlopen', side_effect=opened):
+            rows = self.web.arxiv_search('tiny fast ball tracking broadcast volleyball video model', 3, [])
+        self.assertEqual(len(calls), 2)  # Six significant words found nothing; three did.
+        self.assertEqual(rows[0]['href'], 'https://arxiv.org/abs/2409.14543v1')
+        self.assertEqual(rows[0]['title'], 'TrackNetV4: Enhancing Fast Sports Object Tracking')
+        self.assertTrue(rows[0]['body'].startswith('2024 arXiv:'))
+
+    def test_semantic_scholar_prefers_arxiv_links_sends_key_and_retries_429(self):
+        page = json.dumps({'data': [
+            {'title': 'WASB', 'year': 2023, 'abstract': 'Ball detection.', 'url': 'https://www.semanticscholar.org/paper/x',
+             'externalIds': {'ArXiv': '2311.05237'}},
+            {'title': 'Other', 'year': 2022, 'abstract': None, 'url': 'https://www.semanticscholar.org/paper/y', 'externalIds': {}}]})
+        requests = []
+        def opened(request, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                raise HTTPError(request.full_url, 429, 'Too Many Requests', {}, None)
+            return self.response(page)
+        statuses = []
+        with patch('web_research.urlopen', side_effect=opened), \
+             patch.dict('os.environ', {'SEMANTIC_SCHOLAR_API_KEY': 'secret-key'}):
+            rows = self.web.semantic_scholar_search('ball tracking', 4, statuses)
+        self.assertEqual(statuses, [429, 200])
+        self.assertEqual(requests[-1].get_header('X-api-key'), 'secret-key')
+        self.assertEqual([r['href'] for r in rows],
+                         ['https://arxiv.org/abs/2311.05237', 'https://www.semanticscholar.org/paper/y'])
+
+    def test_duckduckgo_bot_challenge_is_retried_and_reported(self):
+        transport = Mock(); attempts = []
+        def text(*args, **kwargs):
+            attempts.append(1)
+            transport.request('GET', 'https://example.org')
+            if len(attempts) < 3:
+                raise RuntimeError('No results found.')
+            return [dict(href='https://example.org/model', title='Model', body='Page')]
+        transport.request.side_effect = lambda *a, **k: Mock(status_code=202 if len(attempts) < 3 else 200)
+        client = Mock(); client.text.side_effect = text
+        client._get_engines.return_value = [Mock(http_client=transport)]
+        with patch('ddgs.DDGS', return_value=client), \
+             patch('ddgs.engines.ENGINES', {'text': {'duckduckgo': object}}), \
+             patch.dict('os.environ', {'VR_PROBE_SEARCH_BACKENDS': 'duckduckgo'}):
+            result = search_backend('object tracking models', 3)
+        [diagnostic] = result['backend_diagnostics']
+        self.assertEqual((diagnostic['status'], diagnostic['attempts'], diagnostic['http_statuses']),
+                         ('complete', 3, [202, 202, 200]))
+        transport = Mock(request=Mock(return_value=Mock(status_code=202)))  # Always challenged.
+        def challenged(*args, **kwargs):
+            transport.request('GET', 'https://example.org')
+            raise RuntimeError('No results found.')
+        client = Mock(); client.text.side_effect = challenged
+        client._get_engines.return_value = [Mock(http_client=transport)]
+        with patch('ddgs.DDGS', return_value=client), \
+             patch('ddgs.engines.ENGINES', {'text': {'duckduckgo': object}}), \
+             patch.dict('os.environ', {'VR_PROBE_SEARCH_BACKENDS': 'duckduckgo'}):
+            failed = search_backend('object tracking models', 3)['backend_diagnostics'][0]
+        self.assertEqual((failed['code'], failed['attempts']), ('challenge', 3))
+
+    def test_throttle_spaces_requests_across_callers(self):
+        import time
+        with patch.dict(self.web.MIN_INTERVAL, {'arxiv': 0.3}):
+            started = time.time()
+            for _ in range(3):
+                self.web.throttle('arxiv')
+        self.assertGreaterEqual(time.time() - started, 0.6)

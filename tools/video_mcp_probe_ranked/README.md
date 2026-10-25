@@ -49,13 +49,13 @@ Every candidate must provide structured `quality` evidence:
   model's score cannot qualify an untested fine-tune. No universal score threshold
   is imposed across unrelated tasks; the agent must justify adequacy for this need.
 - One domain assessment per requirement, tied to actual inspected video IDs and
-  documentation. Unknown sport/environment, resolution, viewpoint, timing or output
+  documentation. Unknown task/environment, resolution, viewpoint, timing or output
   transfer cannot qualify as supported suitability merely because names match.
   The instructions require compact observed/required → documented → fit → consequence
   comparisons in the existing rationale: task subtype, indoor/outdoor conditions,
   RGB/grayscale, target size/blur, viewpoint, timing and required outputs. Input
-  conversion is distinguished from demonstrated performance; grayscale may suit
-  ball tracking while colour-based team identification needs a separate RGB source.
+  conversion is distinguished from demonstrated performance; grayscale input may be
+  compatible while discarding information needed by a colour-dependent requirement.
   Resizing does not establish domain transfer. An uncertain assessment needs new
   supporting evidence before it can become supported.
 - Citations documenting available weights and inference instructions.

@@ -61,6 +61,8 @@ class ModelBuilderJobs(Sam3Jobs):
             raise ValueError("VR_MODEL_BUILDER_QUEUE_MODE must be pli, dual, or triple")
         # Frames run locally before any Slurm submission; 0 disables the smoke test.
         self.smoke_frames = int(os.environ.get("VR_MODEL_BUILDER_SMOKE_FRAMES", "8"))
+        # Run the full interval on this host when the smoke test predicts it fits; 0 disables.
+        self.local_max_seconds = int(os.environ.get("VR_MODEL_BUILDER_LOCAL_MAX_SECONDS", "120"))
         self.default_python = os.environ.get('VR_MODEL_BUILDER_DEFAULT_PYTHON', DEFAULT_PYTHON)
         self.conda_python = os.environ.get('VR_BUILDER_CONDA_PYTHON', str(Path(sys.base_prefix) / 'bin/python'))
         self.lock = threading.RLock()
@@ -164,6 +166,7 @@ class ModelBuilderJobs(Sam3Jobs):
                     shutil.copy2(self.tool_dir / self.slurm_script, entry / "offline.sbatch")
                     record = {"status": "building", "identity": identity, "job_id": None,
                               "smoke_frames": self.smoke_frames, "requires_cuda": requires_cuda,
+                              "local_max_seconds": self.local_max_seconds,
                               "builder": dict(VR_BUILDER_TOOL_DIR=str(self.tool_dir),
                                               VR_BUILDER_RUNNER_PYTHON=str(runner_python),
                                               VR_BUILDER_BASE_PYTHON=str(base_python),
@@ -188,7 +191,7 @@ class ModelBuilderJobs(Sam3Jobs):
 
     def _start_build(self, entry, record):
         """Download, install and smoke-test on this host: compute nodes have no outbound network."""
-        for stale in (entry / "build", entry / "smoke"):
+        for stale in (entry / "build", entry / "smoke", entry / "local"):
             if stale.exists():
                 shutil.rmtree(stale)  # A restarted build needs the empty directory build() expects.
         record.update(build_attempt=record.get("build_attempt", 0) + 1, build_started=time.time())
@@ -197,15 +200,20 @@ class ModelBuilderJobs(Sam3Jobs):
         env = dict(record["builder"], PATH="/usr/bin:/bin")
         if record.get("smoke_frames"):
             frames = record["smoke_frames"]
+            # The host GPU (when present and permitted) matches Slurm and keeps local runs short.
             permitted = os.environ.get("CUDA_VISIBLE_DEVICES")
-            if not record.get("requires_cuda"):
-                env["CUDA_VISIBLE_DEVICES"] = ""  # CPU: keep shared login-node GPUs free.
-            elif permitted == "" or not self._host_has_gpu():
+            gpu = permitted != "" and self._host_has_gpu()
+            if not gpu and record.get("requires_cuda"):
                 frames = 0  # Records a skipped smoke test; Slurm still runs the full job.
+            elif not gpu:
+                env["CUDA_VISIBLE_DEVICES"] = ""  # CPU on a host without a usable GPU.
             elif permitted is not None:
                 env["CUDA_VISIBLE_DEVICES"] = permitted  # Keep this process's GPU restriction.
             command += ["--smoke-output", str(entry / "smoke"), "--smoke-frames", str(frames),
                         "--offline-script", str(entry / "offline.sbatch"), "--video", str(entry / "input.mp4")]
+            if frames and record.get("local_max_seconds"):
+                command += ["--local-output", str(entry / "local"),
+                            "--local-max-seconds", str(record["local_max_seconds"])]
         with (entry / "build.log").open("ab") as log:
             # flock marks a live builder; the lock is released if this host process dies.
             subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
@@ -230,14 +238,26 @@ class ModelBuilderJobs(Sam3Jobs):
                 return {}
         manifest = read(entry / "build" / "build_manifest.json")
         smoke = read(entry / "smoke" / "results" / "manifest.json") if record.get("smoke_frames") else {"status": "disabled"}
+        local = read(entry / "local" / "results" / "manifest.json")
+        decision = read(entry / "local" / "decision.json")
+        ready = manifest.get("status") == "complete" and smoke.get("status") in {"complete", "skipped", "disabled"}
+        # Wait only while a local full run may still be produced.
+        local_pending = (record.get("local_max_seconds") and smoke.get("status") == "complete"
+                         and decision.get("mode") != "slurm" and self._build_running(entry, record))
         if manifest.get("status") == "failed":
             record.update(status="failed", stage="build",
                           error=manifest.get("error", "Local build failed; inspect model_inference_logs"))
         elif smoke.get("status") == "failed":
             record.update(status="failed", stage="smoke",
                           error=smoke.get("error", "Local smoke test failed; inspect model_inference_logs"))
-        elif manifest.get("status") == "complete" and smoke.get("status") in {"complete", "skipped", "disabled"}:
+        elif ready and local.get("status") == "complete":
+            # Same offline script and sandbox as Slurm, on the full interval: no job needed.
+            record.update(status="complete_local", results_relative="local/results", smoke_result=smoke.get("status"),
+                          local_run=decision)
+        elif ready and not local_pending:
+            # Too long for this host, or the local run failed or timed out: use Slurm.
             record["smoke_result"] = smoke.get("status")
+            record["local_run"] = dict(decision, result=local.get("status"))
             self._submit_slurm(entry, record)
         elif self._build_running(entry, record):
             return

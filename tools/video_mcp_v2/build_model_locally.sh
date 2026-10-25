@@ -3,6 +3,8 @@
 # network, so repository downloads and dependency installs run here; the Slurm
 # job (run_model_builder.sbatch) only mounts the finished build for inference.
 # With --smoke-output, that same offline script first runs here on a few frames.
+# With --local-output, a passing smoke test is followed by the full interval here,
+# bounded by --local-max-seconds; a timeout or failure leaves the job to Slurm.
 set -euo pipefail
 : "${VR_BUILDER_TOOL_DIR:?}"
 : "${VR_BUILDER_RUNNER_PYTHON:?}"
@@ -15,6 +17,8 @@ smoke=""          # Optional pre-submission smoke test of the offline job script
 smoke_frames=0
 offline_script=""
 video=""
+local_output=""   # Optional full local run for short jobs.
+local_max_seconds=0
 while (($#)); do
   case "$1" in
     --plan) plan="$2"; shift 2 ;;
@@ -23,6 +27,8 @@ while (($#)); do
     --smoke-frames) smoke_frames="$2"; shift 2 ;;
     --offline-script) offline_script="$2"; shift 2 ;;
     --video) video="$2"; shift 2 ;;
+    --local-output) local_output="$2"; shift 2 ;;
+    --local-max-seconds) local_max_seconds="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -86,11 +92,35 @@ mkdir -p "$smoke"
 if (( smoke_frames > 0 )); then
   echo "Smoke test on $smoke_frames frame(s) started at $(date -Is)"
   smoke_code=0
+  smoke_started=$SECONDS
   SLURM_CPUS_PER_TASK=4 bash "$offline_script" --plan "$plan" --build "$build" --video "$video" \
     --output "$smoke/results" --smoke-frames "$smoke_frames" || smoke_code=$?
-  echo "Smoke test exited with code $smoke_code at $(date -Is)"
+  smoke_seconds=$((SECONDS - smoke_started))
+  echo "Smoke test exited with code $smoke_code at $(date -Is) after ${smoke_seconds}s"
   # The offline script records its own failures; cover an early exit before its trap.
   "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True,exist_ok=True); p.is_file() or p.write_text(json.dumps({"status":"failed","stage":"smoke","error":"Smoke test exited without a manifest; inspect model_inference_logs"},indent=2))' "$smoke/results/manifest.json"
+  if [[ -n "$local_output" ]] && (( smoke_code == 0 && local_max_seconds > 0 )); then
+    mkdir -p "$local_output"
+    # Extrapolating the smoke run (model loading included) overestimates, so it only
+    # skips clearly hopeless attempts; the timeout below enforces the actual limit.
+    "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys
+plan=json.loads(pathlib.Path(sys.argv[1]).read_text()); smoke=int(sys.argv[2]); seconds=max(int(sys.argv[3]),1); limit=int(sys.argv[4])
+frames=(plan["end_frame"]-plan["start_frame"])//plan["frame_step"]+1; tested=min(smoke,frames)
+estimate=round(seconds*frames/tested)
+pathlib.Path(sys.argv[5]).write_text(json.dumps(dict(mode="local" if estimate<=10*limit else "slurm",
+  estimated_seconds=estimate,frames=frames,smoke_frames=tested,smoke_seconds=seconds,limit_seconds=limit),indent=2))' \
+      "$plan" "$smoke_frames" "$smoke_seconds" "$local_max_seconds" "$local_output/decision.json"
+    if grep -q '"mode": "local"' "$local_output/decision.json"; then
+      echo "Full local run started at $(date -Is): $(tr -d '\n ' < "$local_output/decision.json")"
+      local_code=0
+      # Hard bound protects the shared host; a timeout or failure falls back to Slurm.
+      SLURM_CPUS_PER_TASK=4 timeout "$local_max_seconds" bash "$offline_script" --plan "$plan" \
+        --build "$build" --video "$video" --output "$local_output/results" || local_code=$?
+      echo "Full local run exited with code $local_code at $(date -Is)"
+    else
+      echo "Full run left to Slurm: $(tr -d '\n ' < "$local_output/decision.json")"
+    fi
+  fi
 else
   "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps({"status":"skipped","reason":"CUDA required and no GPU on the submitting host"},indent=2))' "$smoke/results/manifest.json"
 fi

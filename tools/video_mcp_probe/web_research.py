@@ -1,4 +1,5 @@
 """Public model research with query, URL, redirect and content dataset exclusions."""
+import fcntl
 import html
 from html.parser import HTMLParser
 import io
@@ -8,11 +9,14 @@ import os
 from pathlib import Path
 import re
 import socket
+import tempfile
+import time
 import unicodedata
+import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
-from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 RESEARCH_POLICY_VERSION = 1
 MAX_BYTES = 4_000_000
@@ -234,46 +238,171 @@ def search_error(exc):
     return {'code': code, 'message': detail}
 
 
+# Scraped Brave/Google result pages are blocked from cluster hosts (always 429/403).
+# Yahoo (Bing-powered) and DuckDuckGo work intermittently when paced; arXiv and
+# Semantic Scholar are official free APIs.
+# Keyless Semantic Scholar is a shared pool that answers 429 from this cluster, so it
+# is a default only with a (free) SEMANTIC_SCHOLAR_API_KEY.
+def default_backends():
+    return 'yahoo,duckduckgo,arxiv' + (',semantic_scholar' if os.environ.get('SEMANTIC_SCHOLAR_API_KEY') else '')
+API_BACKENDS = ('arxiv', 'semantic_scholar')
+# Minimum seconds between requests per backend, shared by all research processes on a host.
+MIN_INTERVAL = {'yahoo': 2.5, 'duckduckgo': 2.5, 'brave': 2.5, 'google': 2.5, 'arxiv': 3.0,
+                'semantic_scholar': 3.5}
+# Seconds before retrying a bot challenge or rate limit. Longer retries rarely succeeded
+# under load and stalled research, so retry once.
+RETRY_BACKOFF = (4.0,)
+STOPWORDS = {'a', 'an', 'and', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with', 'from', 'by', 'using', 'model', 'models'}
+
+
+def throttle(backend):
+    """Serialize requests to one backend across processes: one per MIN_INTERVAL seconds."""
+    interval = MIN_INTERVAL.get(backend, 0)
+    if interval <= 0:
+        return
+    root = Path(os.environ.get('VR_PROBE_SEARCH_STATE', Path(tempfile.gettempdir()) / f'vr-search-{os.getuid()}'))
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(root / f'{backend}.last', 'a+') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # Held while waiting, so callers queue in order.
+        handle.seek(0)
+        try:
+            last = float(handle.read().strip() or 0)
+        except ValueError:
+            last = 0.0
+        wait = last + interval - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        handle.seek(0); handle.truncate(); handle.write(str(time.time())); handle.flush()
+
+
+def api_json_or_xml(url, statuses, headers=None):
+    request = Request(url, headers={'User-Agent': 'visual-reasoning-model-research/1 (academic research)',
+                                    **(headers or {})})
+    try:
+        with urlopen(request, timeout=20) as response:
+            statuses.append(int(response.status))
+            return response.read(MAX_BYTES)
+    except HTTPError as exc:
+        statuses.append(int(exc.code))
+        raise RuntimeError(f'HTTP {exc.code}') from None
+
+
+def arxiv_search(query, limit, statuses):
+    words = [w for w in re.findall(r'[A-Za-z0-9][A-Za-z0-9.+-]*', query) if w.casefold() not in STOPWORDS]
+    entries = []
+    # All significant words first; arXiv's AND search is strict, so relax to fewer words.
+    for count in dict.fromkeys((min(len(words), 6), min(len(words), 3))):
+        if not count:
+            break
+        search = ' AND '.join('all:' + w for w in words[:count])
+        throttle('arxiv')
+        body = api_json_or_xml('https://export.arxiv.org/api/query?' + urlencode(
+            dict(search_query=search, start=0, max_results=limit, sortBy='relevance')), statuses)
+        ns = {'a': 'http://www.w3.org/2005/Atom'}
+        entries = ElementTree.fromstring(body).findall('a:entry', ns)
+        if entries:
+            break
+    rows = []
+    for entry in entries:
+        text = lambda tag: ' '.join((entry.findtext('a:' + tag, '', ns) or '').split())
+        link = text('id').replace('http://', 'https://')
+        rows.append(dict(title=text('title'), href=link,
+                         body=(text('published')[:4] + ' arXiv: ' + text('summary'))[:500]))
+    return rows
+
+
+def semantic_scholar_search(query, limit, statuses):
+    url = 'https://api.semanticscholar.org/graph/v1/paper/search?' + urlencode(
+        dict(query=query, limit=limit, fields='title,abstract,year,url,externalIds'))
+    key = os.environ.get('SEMANTIC_SCHOLAR_API_KEY')  # Sent as a header; never recorded.
+    for attempt, delay in enumerate((0.0, RETRY_BACKOFF[-1])):
+        time.sleep(delay)
+        throttle('semantic_scholar')
+        try:
+            value = json.loads(api_json_or_xml(url, statuses, {'x-api-key': key} if key else None))
+            break
+        except RuntimeError:
+            if statuses[-1:] != [429] or attempt == 1:  # One retry, after a rate limit only.
+                raise
+    rows = []
+    for paper in value.get('data') or []:
+        arxiv = (paper.get('externalIds') or {}).get('ArXiv')
+        href = f'https://arxiv.org/abs/{quote(arxiv)}' if arxiv else paper.get('url')
+        if href:
+            rows.append(dict(title=paper.get('title') or '', href=href,
+                             body=(f"{paper.get('year') or ''} Semantic Scholar: {paper.get('abstract') or ''}")[:500]))
+    return rows
+
+
 def search_backend(query, limit):
     from ddgs import DDGS
     from ddgs.engines import ENGINES
     requested = list(dict.fromkeys(x.strip() for x in
-        os.environ.get('VR_PROBE_SEARCH_BACKENDS', 'brave,duckduckgo,google').split(',') if x.strip()))
+        os.environ.get('VR_PROBE_SEARCH_BACKENDS', default_backends()).split(',') if x.strip()))
     available = ENGINES.get('text', {})
-    names = [name for name in requested if name in available]
+    names = [name for name in requested if name in available or name in API_BACKENDS]
     diagnostics = [{'backend': name if re.fullmatch(r'[a-z_]{1,32}', name) else 'invalid',
                     'status': 'unavailable', 'code': 'disabled_or_unknown',
                     'message': 'Not enabled in the installed DDGS engine registry.'}
-                   for name in requested if name not in available]
+                   for name in requested if name not in names]
 
-    def run(name):
+    def failure(name, statuses, exc, attempts):
+        error = search_error(exc)
+        if 429 in statuses:
+            error = search_error(RuntimeError('HTTP 429'))
+        elif 403 in statuses:
+            error = search_error(RuntimeError('HTTP 403'))
+        elif 202 in statuses and name in available:
+            error = search_error(RuntimeError('bot challenge'))  # DuckDuckGo's anti-bot reply.
+        elif any(code >= 400 for code in statuses):
+            error = {'code': 'http_error', 'message': 'The search engine returned an HTTP error.'}
+        return [], {'backend': name, 'status': 'failed', 'http_statuses': statuses, 'attempts': attempts, **error}
+
+    def run_api(name):
         statuses = []
         try:
-            # Explicit per-engine calls prevent hidden fallback and expose partial failure.
-            client = DDGS(timeout=15)
-            # DDGS 9.16 drops non-200 responses in BaseSearchEngine.request and
-            # later reports "No results found". Observe codes, never raw bodies/URLs.
-            for engine in client._get_engines('text', name):
-                request = engine.http_client.request
-
-                def observed(*args, _request=request, **kwargs):
-                    response = _request(*args, **kwargs)
-                    statuses.append(int(response.status_code))
-                    return response
-
-                engine.http_client.request = observed
-            rows = client.text(query, max_results=min(20, limit*2), backend=name)
+            search = arxiv_search if name == 'arxiv' else semantic_scholar_search
+            rows = search(query, min(10, limit * 2), statuses)
             return rows, {'backend': name, 'status': 'complete' if rows else 'empty',
-                          'result_count': len(rows), 'http_statuses': statuses}
+                          'result_count': len(rows), 'http_statuses': statuses, 'attempts': 1}
         except Exception as exc:
-            error = search_error(exc)
-            if 429 in statuses:
-                error = search_error(RuntimeError('HTTP 429'))
-            elif 403 in statuses:
-                error = search_error(RuntimeError('HTTP 403'))
-            elif any(code >= 400 for code in statuses):
-                error = {'code': 'http_error', 'message': 'The search engine returned an HTTP error.'}
-            return [], {'backend': name, 'status': 'failed', 'http_statuses': statuses, **error}
+            return failure(name, statuses, exc, 1)
+
+    def run(name):
+        if name in API_BACKENDS:
+            return run_api(name)
+        statuses = []
+        for attempt in range(len(RETRY_BACKOFF) + 1):
+            attempt_statuses = []
+            try:
+                throttle(name)
+                # Explicit per-engine calls prevent hidden fallback and expose partial failure.
+                client = DDGS(timeout=15)
+                # DDGS 9.16 drops non-200 responses in BaseSearchEngine.request and
+                # later reports "No results found". Observe codes, never raw bodies/URLs.
+                for engine in client._get_engines('text', name):
+                    # Wrap the original once, even if an engine object is reused on retry.
+                    http = engine.http_client
+                    request = getattr(http, '__dict__', {}).get('_vr_original_request') or http.request
+                    http._vr_original_request = request
+
+                    def observed(*args, _request=request, **kwargs):
+                        response = _request(*args, **kwargs)
+                        attempt_statuses.append(int(response.status_code))
+                        return response
+
+                    engine.http_client.request = observed
+                rows = client.text(query, max_results=min(20, limit*2), backend=name)
+                statuses += attempt_statuses
+                return rows, {'backend': name, 'status': 'complete' if rows else 'empty',
+                              'result_count': len(rows), 'http_statuses': statuses, 'attempts': attempt + 1}
+            except Exception as exc:
+                statuses += attempt_statuses
+                # Retry only throttling: a bot challenge (202) or rate limit (429).
+                if attempt < len(RETRY_BACKOFF) and {202, 429} & set(attempt_statuses):
+                    time.sleep(RETRY_BACKOFF[attempt])
+                    continue
+                return failure(name, statuses, exc, attempt + 1)
 
     results = []
     if names:

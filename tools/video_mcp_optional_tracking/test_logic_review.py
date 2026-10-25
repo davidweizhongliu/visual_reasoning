@@ -88,8 +88,8 @@ class LogicReviewTest(unittest.TestCase):
             'The hit is not before the clip and is counted.',
             'Although the object is occluded between frames, its identity at both endpoints is established '
             'and its final source position is left of its initial position. The net displacement is leftward.',
-            'Three separate hand-ball contacts are visible. Four trajectory arcs alone would not establish '
-            'a fourth contact; the count uses the three observed contacts.'
+            'Separate completed actions are visible. Trajectory reversals alone would not establish '
+            'another action; the count uses the observed completed actions.'
         ]
         for text in examples:
             with self.subTest(text=text):
@@ -98,12 +98,19 @@ class LogicReviewTest(unittest.TestCase):
                 self.assertTrue(risk_flags(text))
                 validate_review(verdict('no_issue_found'), packet)
                 self.assertEqual(apply_review(gate(), result('no_issue_found'))['status'], 'accepted_with_uncertainty')
-        self.assertIn('visible boundary contact', SYSTEM)
+        self.assertIn('visible boundary event', SYSTEM)
         self.assertIn('Unseen intermediate', SYSTEM)
 
-    def test_rules_cover_missing_detection_arc_counts_and_correlated_tracks(self):
+    def test_rules_cover_missing_detection_motion_features_and_correlated_tracks(self):
         self.assertIn('missing_detection', risk_flags('No detections, therefore no contact.'))
-        self.assertIn('event_count', risk_flags('Four arcs imply four hits.'))
+        for claim in ('Trajectory turns imply completed assembly actions.',
+                      'Each velocity reversal proves a transfer event.',
+                      'Region crossings determine the action count.'):
+            self.assertIn('event_count', risk_flags(claim))
+        self.assertIn('boundary_timing', risk_flags('The first observation is outside the clip.'))
+        self.assertNotIn('event_count', risk_flags('Velocity reversal is visible.'))
+        self.assertNotIn('four arcs', SYSTEM.lower())
+        self.assertNotIn('player contacts', SYSTEM.lower())
         self.assertIn('identity', risk_flags('Independent trackers agree on the same object.'))
 
     def test_no_gold_or_previous_answers_and_question_extraction(self):

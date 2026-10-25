@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sam3_jobs import write_json
 from sam3_stage import file_sha256
 from video_evidence import artifact_path
-from research import CAPABILITIES, DOMAINS
+from research import CAPABILITIES, canonical_capability
 from model_quality import ModelQuality, QUALITY_POLICY_VERSION, GUIDANCE as QUALITY_GUIDANCE, validate_quality
 from web_research import RESEARCH_POLICY_VERSION
 from research_workflow import (SearchBrief, DiscoveryLead, WORKFLOW_VERSION,
@@ -188,7 +188,7 @@ def validate_assessment(assessment, requirements, workspace):
         if not set(r.depends_on) <= previous:
             raise ValueError('Requirements must be in dependency order without cycles/unknown dependencies')
         previous.add(r.id)
-        if not set(r.current_tools) <= CATALOG.keys() or r.capability not in CAPABILITIES:
+        if not set(r.current_tools) <= CATALOG.keys() or canonical_capability(r.capability) not in CAPABILITIES:
             raise ValueError('Use tool/capability IDs from probe_catalog')
         ids.extend(r.inspection_ids)
     for iid in set(ids):

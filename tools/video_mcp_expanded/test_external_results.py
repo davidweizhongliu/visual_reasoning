@@ -196,6 +196,9 @@ class PipelineTests(unittest.TestCase):
         probes=[dict(index=1,key='q1',source_sha256='hash',report=dict(requirements=[],remaining_gaps=['No suitable model']))]
         rows=make_handoff(probes,[],[],{})
         self.assertEqual(rows[0]['status'],'not_needed');self.assertEqual(rows[0]['remaining_gaps'],['No suitable model'])
+        # A plan that wanted an external model, but got none, is not "not needed".
+        probes[0]['report']['requirement_plans']=[dict(requirement_id='R1',status='test_external_candidates')]
+        self.assertEqual(make_handoff(probes,[],[],{})[0]['status'],'no_model_selected')
 
     def test_partial_acquisition_preserves_blockers_and_completed_models(self):
         downloads=[dict(key='q1',status='blocked',models=[dict(repository_id='Q1',status='complete'),

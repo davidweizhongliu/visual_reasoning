@@ -375,6 +375,21 @@ class RankedProbeTests(Fixture):
             ('Model | SyntheticStates F1 (percent)', 'SyntheticModel | 95.0')]
         validate_report(self.payload, self.root)
 
+    def test_benchmark_names_ignore_quotes_and_punctuation_but_not_wording(self):
+        browser = ProbeResearch(self.root); data = browser._read()
+        data['documents']['Dfirst']['content'] += '\nSynthetic-Model (Ours, Step=1) | SyntheticStates | F1@4 | 95.0\n'
+        browser._save(data)
+        benchmark = self.payload['external_candidates'][0]['quality']['benchmarks'][0]
+        benchmark['citations'] = [dict(document_id='Dfirst', supports='Table row',
+                                       quote='Synthetic-Model (Ours, Step=1) | SyntheticStates | F1@4 | 95.0')]
+        # Stored with stray JSON quotation marks and different hyphenation/spacing; the
+        # same-protocol comparison with the other candidate's F1 benchmark still holds.
+        benchmark.update(metric='"F1"', dataset='"SyntheticStates"', evaluated_model='"Synthetic Model (Ours, Step=1)"')
+        validate_report(self.payload, self.root)
+        benchmark['dataset'] = 'OtherDataset'
+        with self.assertRaisesRegex(ValueError, "dataset value 'OtherDataset' does not occur"):
+            validate_report(self.payload, self.root)
+
     def test_unverified_candidate_retained_without_recommendation(self):
         for candidate in self.payload['external_candidates']:
             candidate['quality']['benchmarks'] = []
@@ -583,6 +598,12 @@ class RankedProbeTests(Fixture):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = (await session.list_tools()).tools
+                    catalog = await session.call_tool('probe_catalog', {})
+                    catalog = json.loads(next(c.text for c in catalog.content if c.type == 'text'))
+                    self.assertIn('indoor_volleyball', catalog['domains'])  # Tuned research presets.
+                    self.assertIn('domain_search', catalog)
+                    self.assertIn('small_fast_object_tracking', catalog['capabilities'])
+                    self.assertIn('ball_tracking', catalog['capabilities'])
                     self.assertEqual({t.name for t in tools}, {'probe_catalog', 'video_info', 'video_frames',
                         'model_repository_search', 'model_repository_files', 'model_repository_read',
                         'model_repository_follow', 'web_search', 'web_read', 'model_repository_open', 'document_read', 'document_search', 'document_links', 'probe_report_read', 'probe_report_patch', 'probe_research_stage', 'probe_candidates_add', 'probe_candidates_read', 'submit_probe_report'})

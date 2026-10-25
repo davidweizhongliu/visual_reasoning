@@ -354,7 +354,7 @@ class ProbeLibrary:
 def public_entry(value):
     payload = value['payload']
     return dict(entry_id=value['entry_id'], published_at=value['published_at'],
-        **{k:v for k,v in payload.items() if k not in ('documents', 'repositories', 'names')},
+        **{k:v for k,v in payload.items() if k not in ('documents', 'repositories', 'names', 'note')},
         documents=[{k:d.get(k) for k in ('document_id', 'repository_id', 'url', 'path', 'sha256', 'retrieved_at')}
                    for d in payload['documents'].values()],
         note=payload.get('note', 'Reassess fit for this video. Read cached primary documents with document_read/document_search; research missing or changed facts externally.'))

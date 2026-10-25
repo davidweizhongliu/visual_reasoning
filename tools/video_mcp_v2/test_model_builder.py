@@ -60,11 +60,11 @@ class RepositoryTests(unittest.TestCase):
 
     def test_search_uses_fixed_capability_query(self):
         item={'full_name':'org/tracker','fork':False,'default_branch':'main',
-            'stargazers_count':5,'description':'ball tracker'}
+            'stargazers_count':5,'description':'small object tracker'}
         with patch.object(self.browser,'_request_json',side_effect=[{'items':[item]}, {'sha':'b'*40}]) as request:
-            result=self.browser.search('ball_tracking','github',1)
+            result=self.browser.search('small_fast_object_tracking','github',1)
         self.assertEqual(result['repositories'][0]['revision'],'b'*40)
-        self.assertIn('%22ball%20tracking%22%20computer%20vision%20in%3Aname%2Cdescription',
+        self.assertIn('%22small%20object%22%20tracking%20in%3Aname%2Cdescription',
                       request.call_args_list[0].args[0])
         with self.assertRaises(ValueError):self.browser.search('volleyball-0002 answer','github',1)
 
@@ -109,8 +109,9 @@ class AdapterTests(Fixture):
                 VR_BUILDER_BASE_PYTHON=sys.executable,VR_BUILDER_UV=shutil.which('true')):
             return ModelBuilderJobs(self.root,self.inspector)
 
-    def submit(self,jobs,build_status=None,smoke_status='complete'):
-        """Submit with a fake local build; build_status None leaves it running."""
+    def submit(self,jobs,build_status=None,smoke_status='complete',local='slurm'):
+        """Submit with a fake local build; build_status None leaves it running.
+        local: 'slurm' (too long for this host), 'complete', 'running' or 'failed'."""
         repo=dict(repository_id='Q1',kind='github',repo_id='org/model',revision='a'*40,
             capability='ball_tracking',url='https://github.com/org/model',metadata={})
         def start(entry,record):
@@ -122,6 +123,19 @@ class AdapterTests(Fixture):
                 (entry/'smoke/results').mkdir(parents=True,exist_ok=True)
                 write_json(entry/'smoke/results/manifest.json',dict(status=smoke_status,stage='infer',
                     error="AttributeError: `np.Inf` was removed in the NumPy 2.0 release."))
+            if build_status=='complete' and smoke_status=='complete':
+                (entry/'local/results').mkdir(parents=True,exist_ok=True)
+                write_json(entry/'local/decision.json',dict(mode='slurm' if local=='slurm' else 'local',estimated_seconds=40))
+                if local=='complete':
+                    plan=json.loads((entry/'plan.json').read_text()); results=entry/'local/results'
+                    (results/'predictions.json').write_text('{"records":[]}')
+                    write_json(results/'manifest.json',dict(status='complete',source_sha256=plan['source_sha256'],
+                        plan_sha256=plan['plan_sha256'],predictions_sha256=file_sha256(results/'predictions.json'),
+                        repositories=plan['repositories'],note='local'))
+                elif local=='failed':
+                    write_json(entry/'local/results/manifest.json',dict(status='failed',stage='infer'))
+                if local=='failed':
+                    record['build_started']=0  # The detached process has exited.
         commands=[]
         def submit(directory,record,args,env):
             commands.append(args);record.update(job_id=str(100+len(commands)),status='submitted')
@@ -133,6 +147,23 @@ class AdapterTests(Fixture):
             response=jobs.submit('clip.mp4','ball_tracking',['Q1'],ADAPTER,0,5)
         started.assert_called_once()
         return repo,response,commands
+
+    def test_short_job_completes_locally_without_slurm(self):
+        jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',local='complete')
+        self.assertEqual((response['status'],commands),('complete',[]))
+        self.assertTrue((self.root/response['results_path']/'predictions.json').is_file())
+        record=json.loads((jobs.root/response['request_id']/'job.json').read_text())
+        self.assertEqual((record['status'],record['results_relative']),('complete_local','local/results'))
+
+    def test_local_full_run_in_progress_waits_without_slurm(self):
+        _,response,commands=self.submit(self.jobs('pli'),'complete',local='running')
+        self.assertEqual((response['status'],commands),('building',[]))
+
+    def test_failed_local_full_run_falls_back_to_slurm(self):
+        jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',local='failed')
+        self.assertEqual(len(commands),1)
+        record=json.loads((jobs.root/response['request_id']/'job.json').read_text())
+        self.assertEqual(record['local_run']['result'],'failed')
 
     def test_failed_local_build_never_submits_slurm(self):
         jobs=self.jobs();_,response,commands=self.submit(jobs,'failed')
@@ -169,7 +200,7 @@ class AdapterTests(Fixture):
         jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',None)
         self.assertEqual((response['status'],commands),('building',[]))
 
-    def test_smoke_test_command_uses_offline_script_and_cpu_unless_cuda_required(self):
+    def test_smoke_and_local_runs_use_host_gpu_when_permitted_else_cpu(self):
         jobs=self.jobs('pli');entry=self.root/'entry';entry.mkdir()
         record=dict(smoke_frames=8,builder=dict(VR_BUILDER_TOOL_DIR='t',VR_BUILDER_RUNNER_PYTHON='r',
                                                 VR_BUILDER_BASE_PYTHON='b',VR_BUILDER_UV='u'))
@@ -181,16 +212,18 @@ class AdapterTests(Fixture):
             return command[command.index('--smoke-frames')+1],popen.call_args.kwargs['env']
         unrestricted={k:v for k,v in os.environ.items() if k!='CUDA_VISIBLE_DEVICES'}
         with patch.dict(os.environ,unrestricted,clear=True):
-            frames,env=launched(False,True)
+            for requires_cuda in (False,True):  # Host GPU available: used either way.
+                frames,env=launched(requires_cuda,True)
+                self.assertEqual(frames,'8');self.assertNotIn('CUDA_VISIBLE_DEVICES',env)
+            frames,env=launched(False,False)  # No GPU: CPU.
             self.assertEqual((frames,env['CUDA_VISIBLE_DEVICES']),('8',''))
-            frames,env=launched(True,True)
-            self.assertEqual(frames,'8');self.assertNotIn('CUDA_VISIBLE_DEVICES',env)
-            self.assertEqual(launched(True,False)[0],'0')  # Skipped: no GPU on this host.
+            self.assertEqual(launched(True,False)[0],'0')  # Skipped: CUDA required, no GPU.
         with patch.dict(os.environ,CUDA_VISIBLE_DEVICES='3'):
-            frames,env=launched(True,True)
+            frames,env=launched(False,True)
             self.assertEqual((frames,env['CUDA_VISIBLE_DEVICES']),('8','3'))  # Not GPU 0.
-        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES=''):
-            self.assertEqual(launched(True,True)[0],'0')  # This process may use no GPU.
+        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES=''):  # This process may use no GPU.
+            self.assertEqual(launched(True,True)[0],'0')
+            self.assertEqual(launched(False,True)[1]['CUDA_VISIBLE_DEVICES'],'')
         with patch('model_builder_jobs.subprocess.Popen') as popen:
             jobs._start_build(entry,dict(record,smoke_frames=0))
         self.assertNotIn('--smoke-output',popen.call_args.args[0])

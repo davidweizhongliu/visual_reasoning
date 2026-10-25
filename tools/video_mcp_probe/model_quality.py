@@ -166,6 +166,12 @@ def normalize_whitespace(text):
     return ' '.join(text.split())
 
 
+def comparable_text(text):
+    """Case, punctuation, spacing and surrounding quotation marks do not change a cited name."""
+    text = str(text).strip().strip('"\'`“”‘’')
+    return ' '.join(re.sub(r'[^\w]+', ' ', text.casefold()).split())
+
+
 def citation_error(citation, repository_id, research):
     doc = research['documents'].get(citation.document_id)
     if not doc:
@@ -230,9 +236,11 @@ def validate_quality(report, research):
             if Decimal(str(b.value)) not in values:
                 fail(path + '.value', 'Benchmark value must appear in cited source text using the reported unit.')
             for field in ('metric', 'dataset', 'evaluated_model'):
-                if normalize_whitespace(getattr(b, field)).casefold() not in normalize_whitespace(quote).casefold():
-                    fail(path + '.' + field, 'Cite benchmark metric, dataset and evaluated model explicitly; '
-                         'table headings, model row and caption may use separate citations.')
+                claimed = getattr(b, field)
+                if not comparable_text(claimed) or comparable_text(claimed) not in comparable_text(quote):
+                    fail(path + '.' + field, f'{field} value {claimed!r} does not occur in this benchmark\'s cited '
+                         'quotes (compared ignoring case, punctuation, spacing and surrounding quotation marks). '
+                         'Use the wording of the source; table headings, model row and caption may be separate citations.')
             if not set(b.requirement_ids) <= set(c.requirement_ids):
                 fail(path + '.requirement_ids', 'Benchmark references an unassessed requirement.')
         domain_ids = [d.requirement_id for d in q.domain_evidence]
@@ -259,8 +267,8 @@ def validate_quality(report, research):
                 fail(path + '.requirement_ids', 'Comparison must apply to shared assessed requirements.')
             if comparison.benchmark_comparability == 'same_protocol':
                 def signatures(candidate):
-                    return {(b.metric.casefold(), b.unit.casefold(), b.dataset.casefold(),
-                             b.split.casefold(), b.protocol.casefold()) for b in candidate.quality.benchmarks
+                    return {tuple(comparable_text(x) for x in (b.metric, b.unit, b.dataset, b.split, b.protocol))
+                            for b in candidate.quality.benchmarks
                             if b.applies_to_candidate and set(b.requirement_ids) & set(comparison.requirement_ids)}
                 if not signatures(c) & signatures(other):
                     fail(path + '.benchmark_comparability', 'Same-protocol comparison requires matching applicable metric/unit/dataset/split/protocol evidence.')

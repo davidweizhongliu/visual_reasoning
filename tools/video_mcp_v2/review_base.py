@@ -26,18 +26,17 @@ Check these inference risks and any other necessary links:
    occurred before k. It does not locate that cause before frame 0. Missing early
    detections cannot rule out a cause in those early frames.
 2. Missing detections or occlusion do not establish absence of an event/object.
-3. Flight arcs, trajectory extrema, crossings and direction changes are not
-   automatically player contacts. Gravity, camera motion, bounces, and tracker
-   identity switches are alternatives; distinguish these using scene evidence.
+3. Motion features such as trajectory turns, extrema and crossings do not by
+   themselves establish the requested event. Physical motion, camera motion and
+   tracker identity switches are alternatives; distinguish these using scene evidence.
 4. Agreement of trackers seeded on the same candidate is not independent proof
-   of its identity. Check contact localization, identity and double counting.
+   of its identity. Check event localization, identity and double counting.
 
 Find a concrete counterexample compatible with the supplied observations to
 expose an unsupported link. Do not invent alternatives contradicted by clear
-cited evidence. A visible boundary contact can resolve timing. Unseen intermediate
+cited evidence. A visible boundary event can resolve timing. Unseen intermediate
 motion need not prevent inferring net displacement. Separate events may be
-countable without a complete track. Do not treat four arcs as proving either
-three or four contacts. Rule flags are attention cues, not proven failures.
+countable without a complete track. Rule flags are attention cues, not proven failures.
 
 Return ONLY JSON:
 {"verdict":"no_issue_found|unsupported|inconclusive", "rationale":"...",
@@ -60,12 +59,13 @@ def risk_flags(text):
     """Attention cues only; never reject reasoning from keywords alone."""
     low = text.lower()
     flags = []
-    if (re.search(r'already|initial|first (?:flight|arc)|opening', low)
+    if (re.search(r'already|initial|first (?:motion|state|event|observation)|opening', low)
             and re.search(r'before (?:the )?(?:clip|frame 0)|outside (?:the )?clip|not counted', low)):
         flags.append('boundary_timing')
     if re.search(r'not detected|no detections?|missing|occlu', low):
         flags.append('missing_detection')
-    if re.search(r'arcs?|apex|apexes|extrema|reversal|direction change', low) and re.search(r'hits?|strikes?|contacts?', low):
+    if (re.search(r'trajector|motion|extrem|reversal|direction change|crossing|velocity|acceleration', low)
+            and re.search(r'events?|actions?|counts?|impli|prov|therefore|indicat', low)):
         flags.append('event_count')
     if re.search(r'trackers?|tracks?', low) and re.search(r'agree|independent|converg|same object', low):
         flags.append('identity')

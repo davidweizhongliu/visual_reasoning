@@ -23,6 +23,7 @@ CAPABILITY_QUERIES = {
     "action_recognition": "video action recognition inference",
     "audio_events": "audio event detection inference",
     "ball_tracking": "sports ball tracking computer vision",
+    "small_fast_object_tracking": "small fast object tracking computer vision",
     "depth": "monocular video depth estimation",
     "fine_grained_action": "fine grained action recognition video",
     "human_object_interaction": "human object interaction detection video",
@@ -36,6 +37,7 @@ GITHUB_QUERIES = {
     "action_recognition": '"action recognition" video in:name,description',
     "audio_events": '"audio event detection" in:name,description',
     "ball_tracking": '"ball tracking" computer vision in:name,description',
+    "small_fast_object_tracking": '"small object" tracking in:name,description',
     "depth": '"monocular depth" video in:name,description',
     "fine_grained_action": '"fine grained action recognition" in:name,description',
     "human_object_interaction": '"human object interaction" detection in:name,description',
@@ -49,6 +51,7 @@ HUGGINGFACE_QUERIES = {
     "action_recognition": "action-recognition",
     "audio_events": "audio-event-detection",
     "ball_tracking": "ball-tracking",
+    "small_fast_object_tracking": "object-tracking",
     "depth": "depth-estimation",
     "fine_grained_action": "fine-grained-action-recognition",
     "human_object_interaction": "human-object-interaction",
@@ -65,6 +68,11 @@ TEXT_SUFFIXES = {
 }
 BANNED = re.compile(r"(?:^|[-_/])(fable|vstat|answer[-_ ]?key|qa[-_ ]?annotations?)(?:$|[-_/])", re.I)
 URL_RE = re.compile(r"https://[^\s<>()\]\[\"']+")
+
+
+def canonical_capability(value):
+    """Both ball_tracking and small_fast_object_tracking are first-class research capabilities."""
+    return value
 
 
 def _clean_path(value: str, *, allow_empty: bool = False) -> str:
@@ -120,15 +128,16 @@ class RepositoryBrowser:
         return data["repositories"][key]
 
     def search(self, capability: str, source: str = "both", limit: int = 5):
-        if capability not in CAPABILITY_QUERIES:
+        query_capability = canonical_capability(capability)
+        if query_capability not in CAPABILITY_QUERIES:
             raise ValueError("Unknown capability; use one of: " + ", ".join(sorted(CAPABILITY_QUERIES)))
         if source not in {"both", "github", "huggingface"} or type(limit) is not int or not 1 <= limit <= 10:
             raise ValueError("source must be both/github/huggingface and limit 1..10")
-        data = self._read(); found = []; query = CAPABILITY_QUERIES[capability]
+        data = self._read(); found = []; query = CAPABILITY_QUERIES[query_capability]
         if source in {"both", "huggingface"}:
             from huggingface_hub import HfApi
             api = HfApi(endpoint="https://huggingface.co")
-            for item in api.list_models(search=HUGGINGFACE_QUERIES[capability],
+            for item in api.list_models(search=HUGGINGFACE_QUERIES[query_capability],
                                         sort="downloads", limit=limit * 3):
                 if BANNED.search(item.id):
                     continue
@@ -142,7 +151,7 @@ class RepositoryBrowser:
                 if len([x for x in found if x["kind"] == "huggingface"]) >= limit:
                     break
         if source in {"both", "github"}:
-            url = "https://api.github.com/search/repositories?q=" + quote(GITHUB_QUERIES[capability]) + \
+            url = "https://api.github.com/search/repositories?q=" + quote(GITHUB_QUERIES[query_capability]) + \
                   "&sort=stars&order=desc&per_page=" + str(min(30, limit * 3))
             for item in self._request_json(url).get("items", []):
                 repo_id = item.get("full_name", "")

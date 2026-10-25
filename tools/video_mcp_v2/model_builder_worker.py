@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,17 @@ def cached_mounts(plan):
         if path.stat().st_size != item['bytes'] or sha256(path) != item['sha256']:
             raise ValueError('Cached checkpoint bytes changed: ' + item['filename'])
         mounts.extend(['--ro-bind', str(path), f'/cached/{i:05d}'])
+    # Completed outputs of other model runs for this video (e.g. a ball track).
+    for item in plan.get('input_results', []):
+        path = Path(item['path'])
+        if not re.fullmatch(r'[0-9a-f]{64}', item['request_id']):
+            raise ValueError('Invalid input request identity')
+        if any(p.is_symlink() for p in [path, *path.parents]) or not path.is_file():
+            raise ValueError('Input predictions must be a regular file without symlinks')
+        if path.stat().st_size != item['bytes'] or sha256(path) != item['sha256']:
+            raise ValueError('Input predictions changed: ' + item['request_id'])
+        mounts.extend(['--dir', f'/inputs/{item["request_id"]}',
+                       '--ro-bind', str(path), f'/inputs/{item["request_id"]}/predictions.json'])
     return mounts
 
 
@@ -299,6 +311,10 @@ def infer(plan_path: Path, build_root: Path, video: Path, output: Path, smoke_fr
         path = Path(f'/cached/{i:05d}')
         if path.stat().st_size != item['bytes'] or sha256(path) != item['sha256']:
             raise ValueError('Mounted checkpoint changed before inference')
+    for item in plan.get('input_results', []):
+        path = Path('/inputs') / item['request_id'] / 'predictions.json'
+        if path.stat().st_size != item['bytes'] or sha256(path) != item['sha256']:
+            raise ValueError('Mounted input predictions changed before inference')
     if plan.get('prediction_contract') and sha256(video) != plan['source_sha256']:
         raise ValueError('Inference video no longer matches the selected source')
     output.mkdir(parents=True, exist_ok=True)
@@ -306,6 +322,8 @@ def infer(plan_path: Path, build_root: Path, video: Path, output: Path, smoke_fr
         "--video", str(video), "--output", str(output / "predictions.json"),
         "--start-frame", str(plan["start_frame"]), "--end-frame", str(plan["end_frame"]),
         "--frame-step", str(plan["frame_step"]), "--model-root", str(build_root)]
+    if plan.get('input_results'):
+        command += ["--inputs", "/inputs"]  # /inputs/<request_id>/predictions.json
     env = {"PATH": str(build_root / "venv/bin") + ":/usr/bin:/bin", "HOME": "/tmp",
            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "NO_PROXY": "*",
            "OMP_NUM_THREADS": os.environ.get("SLURM_CPUS_PER_TASK", "4")}

@@ -9,13 +9,14 @@ from pathlib import PurePosixPath
 from urllib.parse import quote, urlsplit
 from urllib.error import HTTPError
 
-from repository_browser import RepositoryBrowser, BANNED, URL_RE, _clean_path, _safe_repo_name
+from repository_browser import RepositoryBrowser, BANNED, URL_RE, _clean_path, _safe_repo_name, canonical_capability
 from web_research import (ResearchPolicy, ResearchBlocked, fetch_public, extract_document,
                           search_backend, search_error, MAX_TEXT)
 from document_access import document_page, search_document, document_links_page
 
 CAPABILITIES = {
     'ball_tracking': ('ball tracking', 'ball'),
+    'small_fast_object_tracking': ('small fast object tracking', 'object-tracking'),
     'object_detection': ('object detection', 'object-detection'),
     'video_segmentation': ('video object segmentation', 'video-object-segmentation'),
     'point_tracking': ('point tracking', 'point-tracking'),
@@ -32,6 +33,7 @@ CAPABILITIES = {
     'counting': ('visual object counting', 'counting'),
     'camera_calibration': ('camera calibration', 'camera'),
 }
+# Research/setup may be tuned to the training set; VideoQA never sees these presets.
 DOMAINS = {
     'general': '', 'basketball': 'basketball', 'indoor_volleyball': 'volleyball',
     'beach_volleyball': 'beach volleyball', 'tennis': 'tennis',
@@ -40,6 +42,9 @@ DOMAINS = {
     'hands_objects': 'hand object', 'tabletop': 'tabletop', 'text': 'text',
     'small_objects': 'small object', 'low_resolution': 'low resolution',
 }
+DOMAIN_SEARCH = ('Optional domain: a preset key from domains, or free text derived from the inspected '
+                 'video and requirement for anything else. Dataset, question, video-ID and answer '
+                 'lookups remain blocked.')
 
 
 class ProbeResearch(RepositoryBrowser):
@@ -91,7 +96,7 @@ class ProbeResearch(RepositoryBrowser):
         return super()._register(data, **kwargs)
 
     def web_search(self, query, capability, limit=6):
-        if capability not in CAPABILITIES or type(limit) is not int or not 1 <= limit <= 10:
+        if canonical_capability(capability) not in CAPABILITIES or type(limit) is not int or not 1 <= limit <= 10:
             raise ValueError('Use a catalog capability and limit 1..10')
         query = self.policy.query(query)
         self._require_research()
@@ -167,7 +172,7 @@ class ProbeResearch(RepositoryBrowser):
         return document_page(doc)
 
     def open_repository(self, url, capability):
-        if capability not in CAPABILITIES:
+        if canonical_capability(capability) not in CAPABILITIES:
             raise ValueError('Use a catalog capability')
         url = self.policy.url(url)
         self._require_research()
@@ -224,17 +229,24 @@ class ProbeResearch(RepositoryBrowser):
         result['paths'] = safe
         return result
 
-    def search(self, capability, domain='general', source='both', limit=4):
-        if capability not in CAPABILITIES or domain not in DOMAINS:
-            raise ValueError('Use capability/domain enums here; use web_search for free-text model research')
+    def search(self, capability, domain='', source='both', limit=4):
+        query_capability = canonical_capability(capability)
+        if query_capability not in CAPABILITIES:
+            raise ValueError('Use a capability from probe_catalog')
+        if not isinstance(domain, str) or len(domain) > 200:
+            raise ValueError('domain must be optional free text of at most 200 characters')
+        domain = ' '.join(domain.split())
+        domain = DOMAINS.get(domain.lower(), domain)  # Preset key, else free text.
         if source not in {'both', 'github', 'huggingface'} or type(limit) is not int or not 1 <= limit <= 8:
             raise ValueError('Invalid source or limit (1..8)')
+        gh_term, hf_term = CAPABILITIES[query_capability]
+        # Validate before any backend call, including embedded URLs and question text.
+        query = self.policy.query(' '.join(x for x in (domain, gh_term) if x))
         self._require_research()
         data = self._read(); found = []; errors = []
-        gh_term, hf_term = CAPABILITIES[capability]
         # The domain remains a filter to investigate, never a claim about training data.
-        gh_query = ' '.join(x for x in (DOMAINS[domain], gh_term, 'in:name,description') if x)
-        hf_query = DOMAINS[domain] or hf_term
+        gh_query = query + ' in:name,description'
+        hf_query = domain or hf_term
         for kind in ('github', 'huggingface'):
             if source not in {'both', kind}:
                 continue

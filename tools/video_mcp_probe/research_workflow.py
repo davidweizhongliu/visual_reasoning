@@ -39,6 +39,10 @@ STAGED MODEL RESEARCH (checkpoint each stage with probe_research_stage):
 1. ASSESS. Inspect the video and question, read probe_catalog, and save
 video_assessment, question_semantics, ambiguities and requirements with
 probe_report_patch. Decide what the existing tools can supply before searching.
+If the question depends on WHO performed object events (e.g. which or how many
+players touched a ball), plan an object/ball tracker AND a person detector/tracker
+as a complementary tool: inference can feed the tracker's completed output into the
+person model (input_requests) to attribute contacts to nearby people.
 Save search_briefs: one per insufficient/uncertain requirement, each with a use_case
 derived from observed conditions and 2-4 concise queries (a specific query and a
 broader reformulation). No briefs are needed when all tools suffice. Use

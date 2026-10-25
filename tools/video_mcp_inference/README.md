@@ -51,9 +51,11 @@ runs on the submitting (login) host as a detached process, logged to `build.log`
 in the job directory; status polls submit Slurm only after the build completes,
 and a build killed by a host reboot restarts on the next poll. It has no
 source-video mount. After the build, a smoke test runs the job's own offline
-script on the login host on the first `smoke_test.frames` frames (CPU unless the
-agent declares `requires_cuda`; skipped if CUDA is required and the host has no
-GPU). Only a passing smoke test leads to Slurm submission. Build and smoke-test
+script on the login host on the first `smoke_test.frames` frames, on the host GPU
+when one is available and permitted, else on CPU (skipped if the agent declares
+`requires_cuda` and there is no GPU). After it passes, the full interval also runs
+there for up to `smoke_test.local_run_max_seconds`; only a timeout or failure leads
+to Slurm submission. Build and smoke-test
 failures return their traceback immediately and use a separate attempt allowance. The offline inference stage, the only part that runs on
 Slurm, receives the built environment, one video and selected checkpoint files. The agent has no unrestricted shell, filesystem, web-search, dataset-answer
 or weight-download tools. It can read documentation and follow documented model

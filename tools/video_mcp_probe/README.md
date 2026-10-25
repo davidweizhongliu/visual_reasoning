@@ -188,13 +188,25 @@ Missing evidence prevents shortlist/conditional recommendations. Legacy readable
 exports are marked unverified; their raw historical decisions are preserved.
 It does not certify a
 model's suitability, exhaustive search, report completeness, or real performance.
-Discovery supports both general model queries and fixed capability/domain terms,
-never evaluation question text or video titles.
-Popularity is not quality. A beach model must not be assumed suitable indoors;
+Discovery supports general model queries and catalog capabilities with optional
+free-text domains/conditions (up to 200 characters), derived from source inspection.
+There is no predefined domain list. The same forbidden-term, question-text, video-ID
+and URL policy checks these terms before GitHub or Hugging Face is queried.
+The general capability `small_fast_object_tracking` covers small moving targets;
+the agent must derive any task-specific object/domain terms itself. The former
+capability spelling is accepted only as an unadvertised compatibility alias for
+saved research chains and uses the same neutral query templates.
+Popularity is not quality. Suitability does not automatically transfer across environments;
 the prompt requires documented domain fit and explicit unknowns. Domain-specific
 HF searches may return unrelated architectures and must be screened manually by
 the agent. GitHub/HF rate limits and sparse documentation are recorded as research
 limits, never treated as proof that no suitable model exists.
+These policies were developed using development-set failures. Report development
+and held-out results separately; neutral wording alone does not establish
+generalization. The failed10 subset was selected for baseline failures: compare
+it against a fresh fixed-harness run on the same questions under comparable model,
+budget and grading settings, not only against the recorded failures. This change
+does not rerun or relabel historical evaluations.
 For full-corpus research, an optional `GITHUB_TOKEN` exported in the launch shell
 lets the repository reader use authenticated GitHub API requests. Without it,
 GitHub's anonymous API allowance may be exhausted; Hugging Face research and

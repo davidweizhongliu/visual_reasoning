@@ -19,10 +19,14 @@ environment:
   conda_python: null
 smoke_test:
   # Before any Slurm submission, the adapter runs on the login host, offline, on
-  # the first frames of the interval (CPU unless the agent declares CUDA). 0 disables.
+  # the first frames of the interval (host GPU if available, else CPU). 0 disables.
   frames: 8
   # Local build/smoke failures cost no queue time; they do not use Slurm attempts.
   max_attempts_per_model: 5
+  # After a passing smoke test, run the full interval on this host (same device)
+  # for at most this many seconds; a timeout or failure falls back to Slurm.
+  # Estimates above 10x this skip the attempt. 0 always uses Slurm.
+  local_run_max_seconds: 120
 inference:
   start_frame: 0
   end_frame: null # Last source frame. Set explicitly for a smaller integration test.

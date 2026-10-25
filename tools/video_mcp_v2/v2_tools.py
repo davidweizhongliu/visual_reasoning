@@ -178,7 +178,7 @@ def register_tools(server, inspector, evidence):
     def model_repository_search(capability:str,source:str='both',limit:int=5)->dict:
         """Find pinned GitHub and/or Hugging Face model repositories using a fixed technical
         query for a capability. Capabilities include action_recognition, audio_events,
-        ball_tracking, depth, fine_grained_action, human_object_interaction,
+        small_fast_object_tracking, depth, fine_grained_action, human_object_interaction,
         object_detection, object_state, optical_flow, pose, and video_segmentation.
         Evaluation question text, video names, and arbitrary search strings are not accepted.
         """
@@ -236,8 +236,9 @@ def register_tools(server, inspector, evidence):
         sees repositories and dependency metadata but no video,
         raw evaluation prompt, dataset tree, provider credentials, or DSH state. The inference sandbox
         sees the copied video and pinned build but has no network or project filesystem.
-        Before Slurm, the adapter is smoke-tested on the login host on the first frames,
-        on CPU unless requires_cuda=true (set it only when the model cannot run on CPU).
+        Before Slurm, the adapter is smoke-tested on the login host on the first frames
+        (host GPU if available, else CPU); short full runs also finish there. Set
+        requires_cuda=true only when the model cannot run on CPU.
         Await model_builder_status, then inspect model_builder_results against source frames.
         """
         return builders.submit(video_path,capability,repository_ids,adapter_code,start_frame,

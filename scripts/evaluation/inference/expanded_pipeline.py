@@ -120,7 +120,10 @@ def make_handoff(probes,downloads,inferences,expected_models):
             if model['status']=='blocked':
                 models.append(dict(model=model['model'],repository_id=model['repository_id'],status='blocked',
                     reason=model['reason'],next_action=model.get('next_action','')))
-        status='blocked' if any(m['status']=='blocked' for m in models) else 'complete' if models else 'not_needed'
+        # Research may want an external model that no stage could supply; never call that unneeded.
+        wanted=any(p.get('status')!='use_current_tools' for p in probe['report'].get('requirement_plans',[]))
+        status=('blocked' if any(m['status']=='blocked' for m in models) else 'complete' if models
+                else 'no_model_selected' if wanted else 'not_needed')
         result.append(dict(index=probe['index'],key=key,status=status,models=models,
             source_sha256=probe['source_sha256'],trace_dir=(inference or {}).get('trace_dir'),
             requirements=probe['report']['requirements'],remaining_gaps=probe['report'].get('remaining_gaps',[])))

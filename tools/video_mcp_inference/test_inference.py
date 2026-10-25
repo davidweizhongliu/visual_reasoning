@@ -157,6 +157,28 @@ class LifecycleTests(Fixture):
             submit.assert_not_called()
             with self.assertRaisesRegex(ValueError,'pending'): self.engine.report()
 
+    def test_completed_run_is_mounted_as_hash_checked_input(self):
+        source = self.complete()
+        citation = [dict(document_id=self.doc['document_id'],quote='Use three RGB frames and source pixel output.')]
+        def built(entry, record):
+            (entry/'build').mkdir(); atomic_json(entry/'build/build_manifest.json',dict(status='complete'))
+            (entry/'smoke/results').mkdir(parents=True); atomic_json(entry/'smoke/results/manifest.json',dict(status='complete'))
+        with patch.object(self.engine.jobs,'_start_build',side_effect=built), \
+             patch.object(self.engine.jobs,'_submit_one',side_effect=lambda d,r,a,e:r.update(job_id='124',status='submitted')), \
+             patch.object(self.engine.jobs,'_slurm_state',return_value=('PENDING',None)):
+            with self.assertRaisesRegex(ValueError,'Unknown input request'):
+                self.engine.submit(self.repo['repository_id'],ADAPTER+'# dependent\n','Notes',citation,input_requests=['f'*64])
+            dependent = self.engine.submit(self.repo['repository_id'],ADAPTER+'# dependent\n','Notes',citation,
+                                           input_requests=[source])
+        plan = json.loads((self.engine.jobs.root/dependent['request_id']/'plan.json').read_text())
+        [item] = plan['input_results']
+        self.assertEqual((item['request_id'],item['output_description']),(source,'fixture values in source frames'))
+        mounts = cached_mounts(plan)
+        self.assertIn(f'/inputs/{source}/predictions.json', mounts)
+        self.assertEqual(mounts[mounts.index(f'/inputs/{source}/predictions.json')-1], item['path'])
+        Path(item['path']).write_text('{"tampered": true}')
+        with self.assertRaisesRegex(ValueError,'Input predictions changed'): cached_mounts(plan)
+
     def test_smoke_failures_use_local_allowance_not_slurm_attempts(self):
         self.smoke_status = 'failed'; self.engine.frames([0,2,4])
         def built(entry, record):

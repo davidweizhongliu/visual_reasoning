@@ -65,7 +65,7 @@ class ExternalResultsIndex:
             key = row.get('key', '')
             if not re.fullmatch('[0-9a-f]{64}', key) or key in self.rows:
                 raise ValueError('External report contains invalid or duplicate question keys')
-            if row.get('status') not in {'complete', 'blocked', 'not_needed'}:
+            if row.get('status') not in {'complete', 'blocked', 'not_needed', 'no_model_selected'}:
                 raise ValueError('External inference is unfinished for question ' + str(row.get('index')))
             self.rows[key] = row
         self.report_sha256 = file_sha256(self.path)

@@ -35,6 +35,12 @@ from research_workflow import WORKFLOW_VERSION
 from web_research import RESEARCH_POLICY_VERSION
 
 
+def runnable(candidate):
+    q = candidate.get('quality') or {}
+    return (q.get('weights_status') == 'available' and bool(q.get('weights_citations'))
+            and q.get('inference_status') == 'documented' and bool(q.get('inference_citations')))
+
+
 def select(probe, *, index=None, models=None, include_conditional=False):
     path = Path(probe).resolve()
     if path.is_dir():
@@ -71,7 +77,11 @@ def select(probe, *, index=None, models=None, include_conditional=False):
             repo = c['repository']
             if models and repo['repo_id'] not in models:
                 continue
-            if not any(quality_for(c, rid)['eligible'] for rid in c['requirement_ids']):
+            if c['decision'] == 'conditional':
+                # Inference validation tests uncertain fit; only runnability must be documented.
+                if not runnable(c):
+                    continue
+            elif not any(quality_for(c, rid)['eligible'] for rid in c['requirement_ids']):
                 raise ValueError('Selected candidate no longer passes the documented quality checks: ' + repo['repo_id'])
             candidates.append({k: c[k] for k in ['repository_id', 'repository', 'decision', 'rationale',
                 'weights_availability', 'inputs_and_outputs', 'training_domain_fit', 'integration_or_retraining']})

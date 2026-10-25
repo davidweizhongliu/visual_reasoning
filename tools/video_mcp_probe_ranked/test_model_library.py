@@ -139,6 +139,15 @@ class CacheTests(unittest.TestCase):
         next(iter(payload['documents'].values()))['content']='changed'
         with self.assertRaisesRegex(ValueError,'hash mismatch'):import_documents(payload,self.research)
 
+    def test_integration_entry_with_its_own_note_is_readable(self):
+        from model_library import public_entry
+        saved = self.library.read(self.ids[0])
+        payload = dict(saved['payload'], kind='integration', note='Previously executed; recheck fit.')
+        payload.pop('policy_versions')
+        key = self.library.publish(payload, dict(stage='inference'))
+        entry = public_entry(self.library.read(key))
+        self.assertEqual((entry['kind'], entry['note']), ('integration', 'Previously executed; recheck fit.'))
+
     def test_publication_errors_do_not_discard_validated_work(self):
         with patch.dict(os.environ,self.env):
             result=publication_audit(self.root,'probe',lambda *a:(_ for _ in ()).throw(OSError('read-only cache')))
