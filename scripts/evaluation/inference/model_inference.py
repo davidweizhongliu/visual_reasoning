@@ -27,7 +27,7 @@ from verify_profile import verify
 from model_downloads import preserve_session
 from orchestration import drive
 from json_recovery import run_with_json_recovery
-from model_library import publication_audit, publish_inference
+from model_library import publication_audit, publish_inference, publish_ratings
 
 
 def run(rows, out, settings):
@@ -114,6 +114,9 @@ def run(rows, out, settings):
             if record.get('status') in {'complete', 'blocked'}:
                 cache = publication_audit(workspace, 'inference', publish_inference, record, settings['job_root'], env=env)
                 if cache: record['research_cache'] = cache
+                # Validation verdicts become priors for later runs only (published after this stage).
+                ratings = publication_audit(workspace, 'inference_rating', publish_ratings, record, env=env)
+                if ratings: record['research_cache_ratings'] = ratings
         except Exception as exc:
             record.update(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:1500])
         finally:

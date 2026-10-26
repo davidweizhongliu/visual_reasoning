@@ -144,17 +144,103 @@ class Sam3Jobs:
                         args += ["--point", *map(str, request["point_xy"]), "--label", request["label"]]
                         for xy in request["negative_points_xy"]:
                             args += ["--negative-point", *map(str, xy)]
-                    env = dict(os.environ, SAM3_TOOL_DIR=str(self.tool_dir), SAM3_PYTHON=str(python))
-                    # Slurm exports SAM3_TOOL_DIR, so spooled jobs do not depend on the workdir.
-                    if self.queue_mode in {"dual", "triple"}:
-                        QueueRace(self, write_json).submit(entry, record, args, env)
-                    else:
-                        self._submit_one(entry, record, args, env)
+                    # Exported to the job, so spooled Slurm jobs do not depend on the workdir.
+                    self._dispatch(entry, record, args, dict(SAM3_TOOL_DIR=str(self.tool_dir), SAM3_PYTHON=str(python)))
                     write_json(record_path, record)
                 else:
                     self.requests[key]["reused_request"] = True
             self._audit()
         return self.status(key)
+
+    # --- Short GPU jobs on the submitting host -------------------------------------
+    # The same job script runs on a GPU here, bounded by a slot limit and time cap;
+    # a timeout, missing slot or resource error falls back to the Slurm submission.
+    LOCAL_FALLBACK_CODES = {124, 75}  # timeout, no local GPU slot
+    LOCAL_RESOURCE_ERROR = re.compile(r"out of memory|OutOfMemory|CUDA error|CUBLAS|cuDNN|Killed", re.I)
+
+    @staticmethod
+    def _host_has_gpu():
+        if os.environ.get("CUDA_VISIBLE_DEVICES") == "":
+            return False  # This process may use no GPU.
+        try:
+            listed = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return listed.returncode == 0 and "GPU" in listed.stdout
+
+    def _dispatch(self, entry, record, args, extra_env):
+        """Run locally when possible; otherwise (or later, on fallback) submit to Slurm."""
+        limit = int(os.environ.get("VR_LOCAL_GPU_MAX_SECONDS", "0"))  # Launchers opt in.
+        record["dispatch"] = dict(args=args, env=extra_env)  # Paths and settings only; no credentials.
+        if limit > 0 and self._host_has_gpu():
+            script = next(i for i, a in enumerate(args) if a.endswith(".sbatch"))
+            command = ["flock", "--nonblock", str(entry / "local.lock"), "bash",
+                       str(self.tool_dir / "run_local_gpu_job.sh"), str(entry),
+                       os.environ.get("VR_LOCAL_GPU_SLOTS", "2"), str(limit), *args[script:]]
+            env = {k: v for k, v in os.environ.items()
+                   if not any(s in k.upper() for s in ("TOKEN", "SECRET", "API_KEY"))}
+            env.update(extra_env)
+            with (entry / "slurm.out").open("ab") as out, (entry / "slurm.err").open("ab") as err:
+                subprocess.Popen(command, cwd=entry, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=out, stderr=err, start_new_session=True)
+            record.update(status="running_local", local_started=time.time(), local_limit_seconds=limit)
+        else:
+            self._submit_slurm_args(entry, record, args, dict(os.environ, **extra_env))
+
+    def _submit_slurm_args(self, entry, record, args, env):
+        if self.queue_mode in {"dual", "triple"}:
+            QueueRace(self, write_json).submit(entry, record, args, env)
+        else:
+            self._submit_one(entry, record, args, env)
+
+    def _local_running(self, entry, record):
+        if time.time() - record.get("local_started", 0) < 30:
+            return True  # The detached launcher may not hold its lock yet.
+        with (entry / "local.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+
+    def _advance_local(self, entry, record, result_dir):
+        """Called under submit.lock while a local run is recorded."""
+        try:
+            manifest = json.loads((result_dir / "manifest.json").read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            manifest = {}
+        if manifest.get("status") in {"complete", "failed"}:
+            # Results are read by the normal manifest path; record the outcome for operators.
+            record["status"] = "complete_local" if manifest["status"] == "complete" else "failed"
+            write_json(entry / "job.json", record)
+            return
+        if self._local_running(entry, record):
+            return
+        try:
+            code = int((entry / "local.exit").read_text().strip())
+        except (FileNotFoundError, ValueError):
+            code = None  # The launcher itself died (e.g. host reboot): use Slurm.
+        errors = (entry / "slurm.err").read_text(errors="replace")[-4000:] if (entry / "slurm.err").exists() else ""
+        record["local_result"] = dict(exit_code=code)
+        if code is None or code in self.LOCAL_FALLBACK_CODES or self.LOCAL_RESOURCE_ERROR.search(errors):
+            record["status"] = "submitting"
+            write_json(entry / "job.json", record)  # Before sbatch: never blindly retry.
+            dispatch = record["dispatch"]
+            self._submit_slurm_args(entry, record, dispatch["args"], dict(os.environ, **dispatch["env"]))
+        else:
+            record.update(status="failed", error="Local GPU run failed (exit code %s); operator logs contain details" % code)
+        write_json(entry / "job.json", record)
+
+    def _local_status(self, entry, record, result_dir):
+        """Refresh a local run under the submit lock; returns the current record."""
+        if record.get("status") != "running_local":
+            return record
+        with (entry / "submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            record = json.loads((entry / "job.json").read_text())
+            if record.get("status") == "running_local":
+                self._advance_local(entry, record, result_dir)
+        return record
 
     def _submit_one(self, directory, record, args, env):
         try:
@@ -192,6 +278,7 @@ class Sam3Jobs:
         request = self.requests[request_id]
         entry = self.root / request_id
         record = json.loads((entry / "job.json").read_text())
+        record = self._local_status(entry, record, entry / "results")
         if "candidates" in record:
             with (entry / "submit.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -233,6 +320,9 @@ class Sam3Jobs:
                     }
         elif manifest.get("status") == "failed":
             response.update(status="failed", error="SAM3 inference failed; operator logs contain details")
+        elif record.get("status") == "running_local":
+            response.update(status="running", execution="local_gpu",
+                            next_action="Running on the login-node GPU. Continue inspecting frames, then poll sam3_status with wait_seconds=30.")
         elif not record.get("job_id"):
             response.update(status=record["status"])
             if record["status"] == "queued":

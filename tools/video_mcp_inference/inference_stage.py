@@ -78,8 +78,8 @@ frames or NaN are not. Decode neighboring frames as needed for temporal context.
 Never interpolate missing measurements without labeling them as derived.
 
 Submit model_inference_submit and keep polling model_inference_status while it
-reports "building" (local setup and smoke test, usually minutes). If it fails at
-stage build or smoke, read model_inference_logs, fix the concrete error and
+reports "building" (local setup, smoke test and short full runs, usually minutes). If
+it fails at stage build, smoke or full_run, read model_inference_logs, fix the concrete error and
 resubmit in the same turn: these failures cost no queue time and have their own
 allowance (max_local_attempts_per_model). If jobs remain
 queued/running and no other integration work is ready, end your turn with a brief
@@ -213,7 +213,7 @@ class InferenceStage:
                 if status['status'] not in {'failed', 'complete'}:
                     raise ValueError('Existing job is still pending; poll ' + r['request_id'])
                 # Build/smoke failures never reached Slurm; they have their own allowance.
-                local += status['status'] == 'failed' and status.get('stage') in {'build', 'smoke'}
+                local += status['status'] == 'failed' and status.get('stage') in {'build', 'smoke', 'full_run'}
             if local >= self.settings.get('max_local_attempts', 5):
                 raise ValueError('Configured local build/smoke-test attempt limit reached; record the blocker')
             if len(attempts) - local >= self.settings['max_attempts']:

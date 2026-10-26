@@ -200,6 +200,32 @@ def create_server(workspace: Path, timeout: float = 30, max_duration: float = 60
         return content
 
     @server.tool(structured_output=False)
+    def video_periodicity(video_path: str, start_seconds: float = 0, end_seconds: float | None = None,
+                          sample_fps: float = 4, roi: list[int] | None = None,
+                          min_period_seconds: float = 1, max_period_seconds: float | None = None,
+                          phases: int = 4) -> list:
+        """Detect whether the VIEW recurs (rotating/moving camera, laps, loops) and align cycles.
+
+        Samples low-resolution frames (0.5..10 fps), removes static content, and finds
+        peaks in frame similarity versus time lag. Returns up to three period candidates
+        with a robust score and a verdict (clear/weak/none). For clear or weak periods,
+        returns a sheet with one row per cycle and one column per phase (2..8): each
+        column shows the same view on successive passes; roi crops only the tiles.
+        Use it before counting things passed or revisited repeatedly: apply ONE criterion
+        to every cycle, and check partial cycles at the clip edges. A recurring view is
+        not a recurring event; verify tiles and inspect between samples where needed.
+        The sheet has an inspection_id usable in record_observation.
+        """
+        from periodicity import inspect_periodicity
+
+        metadata, jpeg = inspect_periodicity(inspector, video_path, start_seconds, end_seconds,
+            sample_fps, roi, min_period_seconds, max_period_seconds, phases)
+        if jpeg is None:
+            return [json.dumps(metadata)]
+        metadata = evidence.register(video_path, 'video_periodicity', metadata, jpeg)
+        return [json.dumps(metadata), Image(data=jpeg, format='jpeg')]
+
+    @server.tool(structured_output=False)
     def video_motion_candidates(video_path: str, start_frame: int = 0, frame_count: int = 24,
                                 roi: list[int] | None = None, max_candidates: int = 8,
                                 min_area: int = 3, max_area: int = 300, max_step: float = 35) -> list:

@@ -29,7 +29,9 @@ to avoid repeating verified research. They are dated snapshots, not fresh web
 verification. Continue external research for missing/stale facts, different
 checkpoints or new alternatives. Never choose a model merely because it is cached.
 Reassess documented scope, domain, RGB/grayscale, input/output and target scale for
-THIS video. Previous recommendations, predictions and answers are not reusable.
+THIS video. Other questions' recommendations, predictions and answers are not
+reusable; probe_catalog.training_evidence (ratings and recommendations from completed
+earlier runs) is the exception and is described there.
 All normal quality gates and citations still apply. Code that worked previously
 is a starting recipe, not proof of compatibility or accuracy on this video.
 '''
@@ -250,6 +252,120 @@ def publish_inference(workspace, report, job_root, env=None):
         payload['dependency_resolution'] = resolution
         published.append(library.publish(payload, dict(stage='inference', request_id=request_id)))
     return published
+
+
+VERDICTS = ('useful', 'uncertain', 'unusable')
+
+
+def footage_profile(workspace):
+    """Footage type for a rating: research's domain label plus measured video format.
+
+    Deliberately excludes questions, observations and validation notes, which can
+    describe the answer; ratings only say how well a model worked on similar footage.
+    """
+    import subprocess
+    selection = read_json(Path(workspace)/'inference_selection.json')
+    domain = None
+    try:
+        rows = read_json(Path(selection['download_report']))
+        row = next(r for r in rows if r['key'] == selection['key'])
+        probes = read_json(Path(row['probe_report']))
+        probe = next(r for r in probes if r['key'] == selection['key'])
+        domain = probe['report']['video_assessment']['domain']
+    except (KeyError, StopIteration, TypeError, OSError, ValueError):
+        pass
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream=width,height,r_frame_rate', '-of', 'json', selection['source_video']],
+                           capture_output=True, text=True, timeout=60)
+    stream = (json.loads(probe.stdout or '{}').get('streams') or [{}])[0]
+    num, _, den = str(stream.get('r_frame_rate', '0/1')).partition('/')
+    fps = round(float(num) / float(den or 1), 2) if num else None
+    return dict(domain=coarse_domain(domain), width=stream.get('width'), height=stream.get('height'), fps=fps)
+
+
+def coarse_domain(label):
+    """Map research's free-text domain to a preset category, so ratings aggregate and
+    carry no video-specific details (teams, venues, events)."""
+    from research import DOMAINS
+    text = ' ' + re.sub(r'[^a-z0-9]+', ' ', str(label or '').casefold()) + ' '
+    # Longer terms first: 'beach volleyball' before 'volleyball', 'table tennis' before 'tennis'.
+    for key, term in sorted(DOMAINS.items(), key=lambda kv: -len(kv[1])):
+        if term and f' {term} ' in text:
+            return key
+    return 'other'
+
+
+def publish_ratings(workspace, report, env=None):
+    """After a completed inference stage: one verdict per validated model, for later runs.
+
+    Published only after the stage finishes, so a run never sees its own ratings.
+    """
+    library = configured(env)
+    if library is None:
+        return []
+    workspace = Path(workspace); research = read_json(workspace/'model_repositories.json')
+    footage = footage_profile(workspace)
+    published = []
+    for model in report['models']:
+        verdict = (model.get('validation') or {}).get('verdict')
+        if model.get('status') != 'inferred' or verdict not in VERDICTS:
+            continue
+        repo = research['repositories'][model['repository_id']]
+        payload = dict(kind='rating', names=[repo['repo_id']], repository=repo, repositories={},
+            documents={}, checkpoint=model['checkpoint'], capability=repo.get('capability'),
+            verdict=verdict, footage=footage,
+            # Distinguishes independent ratings; it identifies a run, not a question's content.
+            observation=hashlib.sha256(str(workspace.resolve()).encode()).hexdigest()[:16])
+        if report.get('key'):
+            # Opaque question identity: reruns of one question replace, not add to, its rating.
+            payload['question'] = hashlib.sha256(report['key'].encode()).hexdigest()[:16]
+        published.append(library.publish(payload, dict(stage='inference_rating')))
+    return published
+
+
+def training_evidence(env=None):
+    """Priors for research from completed earlier runs: recommendations and rating counts."""
+    library = configured(env)
+    if library is None or not (library.root/'entries').is_dir():
+        return None
+    # One vote per (domain, model, question): the latest rating wins, so rerunning the same
+    # questions cannot inflate a model's counts.
+    latest = {}
+    for path in sorted((library.root/'entries').glob('*.json')):
+        try:
+            value = library.read(path.stem)
+        except (ValueError, OSError, KeyError):
+            continue  # Stale or invalid entries are never evidence.
+        payload = value['payload']
+        if payload.get('kind') != 'rating':
+            continue
+        vote = (coarse_domain(payload['footage']['domain']), payload['repository']['repo_id'],
+                payload.get('question') or payload['observation'])
+        when = (payload.get('evidence_at') or value['published_at'], path.stem)
+        if vote not in latest or when > latest[vote][0]:
+            latest[vote] = (when, payload)
+    summary = {}
+    for (domain, model, _), (_, payload) in sorted(latest.items()):
+        footage = payload['footage']
+        key = (domain, model)
+        row = summary.setdefault(key, dict(domain=key[0], model=key[1], capabilities=[],
+                                           checkpoints=[], ratings={v: 0 for v in VERDICTS}, formats=[]))
+        row['ratings'][payload['verdict']] += 1
+        if payload.get('capability') and payload['capability'] not in row['capabilities']:
+            row['capabilities'].append(payload['capability'])
+        if payload['checkpoint'] not in row['checkpoints']:
+            row['checkpoints'].append(payload['checkpoint'])
+        shape = f"{footage.get('width')}x{footage.get('height')}@{footage.get('fps')}"
+        if shape not in row['formats']:
+            row['formats'].append(shape)
+    recommendations = read_json(library.root/'recommendations.json', {}).get('recommendations', [])
+    return dict(recommendations=recommendations,
+                ratings=sorted(summary.values(), key=lambda r: (r['domain'], -r['ratings']['useful'],
+                               r['ratings']['unusable'], r['model'])),
+                note=('Priors from earlier training runs: how models were rated (useful/uncertain/unusable) '
+                      'after source-frame validation on similar footage (one latest rating per training '
+                      'question; several questions may share a video), plus operator recommendations. '
+                      'They are evidence about similar videos, not this one: verify documentation and fit as usual.'))
 
 
 def import_documents(payload, research, published_at=None):

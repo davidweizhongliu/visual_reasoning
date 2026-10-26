@@ -14,7 +14,7 @@ from report_draft import ReportDraft, register_draft_tools
 from model_quality import QUALITY_POLICY_VERSION
 from research_workflow import ResearchWorkflow, register_workflow_tools, WORKFLOW_VERSION
 from candidate_queue import register_candidate_tools
-from model_library import register_probe_library, configured, GUIDANCE as CACHE_GUIDANCE
+from model_library import register_probe_library, configured, training_evidence, GUIDANCE as CACHE_GUIDANCE
 
 
 def create_server(workspace):
@@ -36,7 +36,8 @@ def create_server(workspace):
         """Read the current capability inventory and free-text domain search policy."""
         return {'current_tools': CATALOG, 'capabilities': CAPABILITIES, 'domains': DOMAINS, 'domain_search': DOMAIN_SEARCH,
                 'report_schema_version': 4, 'workflow_version': WORKFLOW_VERSION, 'max_shortlisted_models': 3, 'quality_policy_version': QUALITY_POLICY_VERSION, 'research_policy_version': RESEARCH_POLICY_VERSION,
-                'policy': 'Rank future tests per requirement. Only inspection/documentation research executes. No downloads/install/inference/answers.'}
+                'policy': 'Rank future tests per requirement. Only inspection/documentation research executes. No downloads/install/inference/answers.',
+                'training_evidence': training_evidence()}
 
     @server.tool()
     def video_info() -> dict:

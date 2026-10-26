@@ -264,6 +264,13 @@ def repair_prompt(check, remaining_seconds):
     second = check.get('second_opinion', {})
     if second.get('disagrees_with_candidate'):
         task['independent_suggestion'] = second.get('suggestion')
+    if check.get('identity_track_checks'):
+        task['identity_track_checks'] = dict(
+            note='Your ledger marks these entities different, but one of your own single-body track '
+                 'inspections spans both of their events. Inspect that track (sam3_inspect/d4rt_inspect '
+                 'at each event) and re-record each link as same, different or unresolved with the '
+                 'observation that decides it. The track may have drifted; this is not a verdict.',
+            links=check['identity_track_checks'])
     return (COUNT_REVIEW_GUIDANCE + 'Continue the same question. Resolve ONE answer-changing premise. '
         'State the uncertainty and one discriminating source frame window or track relationship. '
         'Inspect that window if useful; then record_observation, resolve_event_candidate '
@@ -347,6 +354,17 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
                 errfile.write('Logic review: ' + logic['status'] +
                               ' (' + logic['mode'] + ') ' + logic.get('review', {}).get('verdict', '') + '\n')
                 errfile.flush()
+            if proc.returncode == 0 and attempt == 0 and env.get('VR_LOGIC_REVIEW') == 'enforce':
+                from logic_review import identity_track_cues
+                try:
+                    cues = identity_track_cues(workdir, source_sha256)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    cues = []
+                    errfile.write('Identity track check skipped: ' + type(exc).__name__ + '\n')
+                if cues and not check.get('hard_errors'):
+                    check.update(identity_track_checks=cues, recovery_requested=True)
+                    errfile.write(f'Identity track check: {len(cues)} link(s) spanned by own tracks\n')
+                    errfile.flush()
             if proc.returncode == 0 and attempt == 0:
                 from second_opinion import run as independent_derivations
                 opinion = independent_derivations(workdir, source_sha256, question_from_prompt(prompt),

@@ -250,6 +250,12 @@ class ModelBuilderJobs(Sam3Jobs):
         elif smoke.get("status") == "failed":
             record.update(status="failed", stage="smoke",
                           error=smoke.get("error", "Local smoke test failed; inspect model_inference_logs"))
+        elif (ready and local.get("status") == "failed" and decision.get("exit_code") != 124
+              and not re.search(r"out of memory|OutOfMemory|CUDA error|CUBLAS|cuDNN|Killed",
+                                str(local.get("error", "")), re.I)):
+            # A code error on the full interval would fail identically on Slurm: return it now.
+            record.update(status="failed", stage="full_run", local_run=decision,
+                          error=local.get("error", "Local full run failed; inspect model_inference_logs"))
         elif ready and local.get("status") == "complete":
             # Same offline script and sandbox as Slurm, on the full interval: no job needed.
             record.update(status="complete_local", results_relative="local/results", smoke_result=smoke.get("status"),

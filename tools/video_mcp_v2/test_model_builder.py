@@ -111,7 +111,8 @@ class AdapterTests(Fixture):
 
     def submit(self,jobs,build_status=None,smoke_status='complete',local='slurm'):
         """Submit with a fake local build; build_status None leaves it running.
-        local: 'slurm' (too long for this host), 'complete', 'running' or 'failed'."""
+        local: 'slurm' (too long for this host), 'complete', 'running', 'failed' (code
+        error), 'timeout' or 'oom'."""
         repo=dict(repository_id='Q1',kind='github',repo_id='org/model',revision='a'*40,
             capability='ball_tracking',url='https://github.com/org/model',metadata={})
         def start(entry,record):
@@ -132,9 +133,12 @@ class AdapterTests(Fixture):
                     write_json(results/'manifest.json',dict(status='complete',source_sha256=plan['source_sha256'],
                         plan_sha256=plan['plan_sha256'],predictions_sha256=file_sha256(results/'predictions.json'),
                         repositories=plan['repositories'],note='local'))
-                elif local=='failed':
-                    write_json(entry/'local/results/manifest.json',dict(status='failed',stage='infer'))
-                if local=='failed':
+                elif local in {'failed','timeout','oom'}:
+                    error={'failed':'IndexError: too many indices for array','timeout':'Terminated',
+                           'oom':'torch.OutOfMemoryError: CUDA out of memory'}[local]
+                    write_json(entry/'local/results/manifest.json',dict(status='failed',stage='infer',error=error))
+                    write_json(entry/'local/decision.json',dict(mode='local',estimated_seconds=40,
+                                                                exit_code=124 if local=='timeout' else 1))
                     record['build_started']=0  # The detached process has exited.
         commands=[]
         def submit(directory,record,args,env):
@@ -159,11 +163,20 @@ class AdapterTests(Fixture):
         _,response,commands=self.submit(self.jobs('pli'),'complete',local='running')
         self.assertEqual((response['status'],commands),('building',[]))
 
-    def test_failed_local_full_run_falls_back_to_slurm(self):
-        jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',local='failed')
-        self.assertEqual(len(commands),1)
-        record=json.loads((jobs.root/response['request_id']/'job.json').read_text())
-        self.assertEqual(record['local_run']['result'],'failed')
+    def test_code_error_in_local_full_run_returns_without_slurm(self):
+        _,response,commands=self.submit(self.jobs('pli'),'complete',local='failed')
+        self.assertEqual(commands,[])  # It would fail identically after a queue wait.
+        self.assertEqual((response['status'],response['stage']),('failed','full_run'))
+        self.assertIn('IndexError',response['error'])
+
+    def test_local_timeout_or_out_of_memory_falls_back_to_slurm(self):
+        for local in ('timeout','oom'):
+            with self.subTest(local=local):
+                self.root=Path(tempfile.mkdtemp(dir=self.root))
+                jobs=self.jobs('pli');_,response,commands=self.submit(jobs,'complete',local=local)
+                self.assertEqual(len(commands),1)
+                record=json.loads((jobs.root/response['request_id']/'job.json').read_text())
+                self.assertEqual(record['local_run']['result'],'failed')
 
     def test_failed_local_build_never_submits_slurm(self):
         jobs=self.jobs();_,response,commands=self.submit(jobs,'failed')

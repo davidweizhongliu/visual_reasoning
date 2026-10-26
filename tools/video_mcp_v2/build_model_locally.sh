@@ -117,6 +117,9 @@ pathlib.Path(sys.argv[5]).write_text(json.dumps(dict(mode="local" if estimate<=1
       SLURM_CPUS_PER_TASK=4 timeout "$local_max_seconds" bash "$offline_script" --plan "$plan" \
         --build "$build" --video "$video" --output "$local_output/results" || local_code=$?
       echo "Full local run exited with code $local_code at $(date -Is)"
+      # 124 = timeout; the status poll sends only timeouts/resource failures to Slurm.
+      "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text()); d["exit_code"]=int(sys.argv[2]); p.write_text(json.dumps(d,indent=2))' \
+        "$local_output/decision.json" "$local_code"
     else
       echo "Full run left to Slurm: $(tr -d '\n ' < "$local_output/decision.json")"
     fi

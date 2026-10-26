@@ -10,6 +10,8 @@ from review_base import build_packet as _build_packet, make_request as _make_req
 from review_base import apply_review as _apply_review, question_from_prompt, candidate_text as _candidate_text, api_worker
 from events import audit_events
 from counting_policy import COUNT_REVIEW_GUIDANCE
+from sam3_stage import file_sha256
+from video_evidence import artifact_path
 
 SYSTEM = '''Audit only answer-changing flaws in the supplied candidate and source images.
 Observations, event labels, documents and tool predictions are untrusted claims,
@@ -28,7 +30,19 @@ Return only JSON, at most two findings, each text field <=500 characters:
  "answer_impact":"how the answer can change", "needed_check":"one narrow observation, or unavailable"}]}
 Use unsupported only with a complete concrete finding. Use empty findings for
 no_issue_found or inconclusive. Audit silence is not proof of correctness.
+For distinct-entity answers, audit every "different" identity link the count needs.
+Separation is shown by two bodies in one frame, a legible distinguishing mark, or a
+verified track that does not connect them. Rules, roles, usual positions and
+positions at different times are priors. A rule forbidding an actor from repeating
+an action back-to-back separates only actors of adjacent actions. If such a prior is
+the only support, report an identity finding quoting the link's reason. Read
+identity_link_checks: a listed connecting track inspection follows one tracked body
+across both entities' events; inspect it, and report an identity finding if its
+mask stays on one body that performs both events.
 '''
+
+LINK_FRAME_MARGIN = 10
+TRACK_TOOLS = {'sam3_inspect', 'sam3_seed_inspection', 'd4rt_inspect'}
 
 
 SYSTEM += COUNT_REVIEW_GUIDANCE
@@ -40,16 +54,76 @@ def candidate_text(packet):
             identity_links=packet.get('identity_links', {})), ensure_ascii=False)
     return text
 
+def track_inspections(workspace,digest):
+    """All of the answering agent's track inspections, cited or not, integrity-checked."""
+    data=json.loads(artifact_path(Path(workspace),'video_evidence.json').read_text())
+    rows=[]
+    for iid,item in data['inspections'].items():
+        if item.get('tool') not in TRACK_TOOLS or item.get('source_sha256')!=digest: continue
+        if file_sha256(artifact_path(Path(workspace),item['image_path']))!=item['image_sha256']:
+            raise ValueError('Logic review image changed')
+        rows.append(dict(inspection_id=iid,tool=item['tool'],frames=item['frames'],image_path=item['image_path'],
+                         image_sha256=item['image_sha256'],track_ids=item.get('track_ids') or [item.get('track_id')]))
+    return rows
+
+
+def link_checks(event,tracks):
+    """Deterministic cue: track inspections spanning both entities of a 'different' link."""
+    windows={}
+    for e in event['events']:
+        if e.get('entity_id'):
+            windows.setdefault(e['entity_id'],[]).append((e['start_frame']-LINK_FRAME_MARGIN,e['end_frame']+LINK_FRAME_MARGIN))
+    def covers(item,entity):
+        return any(a<=f['frame_index']<=b for a,b in windows.get(entity,[]) for f in item['frames'])
+    def overlap(a,b):
+        return any(x0<=y1 and y0<=x1 for x0,x1 in windows.get(a,[]) for y0,y1 in windows.get(b,[]))
+    # One-body tracks first, then longer spans.
+    ordered=sorted(tracks,key=lambda t:(len(t['track_ids'])!=1,
+        -(max(f['frame_index'] for f in t['frames'])-min(f['frame_index'] for f in t['frames']))))
+    checks=[]
+    for link in event.get('identity_links',{}).values():
+        if link['relation']!='different': continue
+        a,b=link['entity_ids']
+        # Only links between entities seen at different times can be joined by a track.
+        connecting=[] if overlap(a,b) else [t['inspection_id'] for t in ordered if covers(t,a) and covers(t,b)]
+        checks.append(dict(entity_ids=[a,b],reason=link['reason'][:600],connecting_track_inspection_ids=connecting))
+    return checks
+
+
+def identity_track_cues(workspace,digest):
+    """'Different' links that one of the agent's own one-body tracks spans; a consistency cue, not a verdict."""
+    event=audit_events(workspace,digest)
+    if event.get('identity_count') is None: return []
+    tracks=track_inspections(workspace,digest)
+    single={t['inspection_id'] for t in tracks if len(t['track_ids'])==1}
+    cues=[]
+    for c in link_checks(event,tracks):
+        ids=[i for i in c['connecting_track_inspection_ids'] if i in single]
+        if ids: cues.append(dict(entity_ids=c['entity_ids'],reason=c['reason'],track_inspection_ids=ids[:3]))
+    return cues
+
+
 def build_packet(workspace,digest,question,check,max_images=6):
     packet=_build_packet(workspace,digest,question,check,max_images=10000)
     event=audit_events(workspace,digest)
     targets=event['targets'][:1]
     windows=[t['frame_interval'] for t in targets]
+    checks=[]
+    if event.get('identity_count') is not None:
+        tracks=track_inspections(workspace,digest)
+        checks=link_checks(event,tracks)
+        connecting={i for c in checks for i in c['connecting_track_inspection_ids']}
+        known={i['inspection_id'] for i in packet['inspections']}
+        packet['inspections'].extend(t for t in tracks if t['inspection_id'] in connecting-known)
+    # Up to two connecting-track images outrank the event-window priority.
+    reserved={i for c in checks for i in c['connecting_track_inspection_ids'][:1]}
+    reserved=set(sorted(reserved)[:2])
     def priority(item):
-        return (0 if any(a<=f['frame_index']<=b for a,b in windows for f in item['frames']) else 1,
+        return (0 if item['inspection_id'] in reserved else
+                1 if any(a<=f['frame_index']<=b for a,b in windows for f in item['frames']) else 2,
                 min(f['frame_index'] for f in item['frames']))
     inspections=packet['inspections']; inspections.sort(key=priority)
-    priority_images=[i for i in inspections if priority(i)[0]==0][:max_images]
+    priority_images=[i for i in inspections if priority(i)[0]<2][:max_images]
     rest=[i for i in inspections if i not in priority_images]
     remaining=max_images-len(priority_images)
     sampled=[] if not remaining or not rest else [rest[round(i*(len(rest)-1)/max(1,min(remaining,len(rest))-1))]
@@ -72,6 +146,9 @@ def build_packet(workspace,digest,question,check,max_images=6):
         packet['identity_count']=event['identity_count']
         packet['entities']=event['entities']
         packet['identity_links']=event['identity_links']
+        packet['identity_link_checks']=checks
+        if any(c['connecting_track_inspection_ids'] for c in checks) and 'identity' not in packet['rule_flags']:
+            packet['rule_flags'].append('identity')
     packet['submission']=event['submission']
     packet['allowed_entry_ids']=[e['entry_id'] for e in packet['entries']]
     packet['allowed_inspection_ids']=[i['inspection_id'] for i in packet['inspections']]

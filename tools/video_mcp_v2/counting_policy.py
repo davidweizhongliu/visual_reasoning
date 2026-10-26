@@ -19,6 +19,8 @@ estimate of the total when completeness remains uncertain; it may equal the subt
 but explain why rather than choosing the smallest defensible number. Do not pad a
 count using a typical pace or sequence. Do not raise or lower it just to satisfy a
 reviewer. Preserve ambiguity variants and the uncertainty in the final estimate.
+When the camera or scene cycles (rotation, laps, loops), establish the period first
+(video_periodicity) and apply the same inclusion criterion to every cycle.
 """
 
 COUNT_REVIEW_GUIDANCE = """For numerical counts, audit omissions as well as false additions. Check
@@ -30,6 +32,8 @@ honest estimate is not defective merely because it exceeds the confirmed subtota
 nor should every uncertain candidate be added. Do not prefer the lower number.
 If no discriminating observation is available, retain the limitation and assess the
 best estimate; repeated uncertainty alone supplies no reason to change the answer.
+In cyclic footage, check that every cycle was audited with one criterion: an item
+counted in one cycle but not at the same phase of another is a likely omission.
 """
 
 COUNT_SUMMARY_GUIDANCE = """For counts, include answer_support.count_summary with included_count

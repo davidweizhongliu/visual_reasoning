@@ -103,9 +103,11 @@ def main():
             DSH_HOME=str(TOOL/'dsh_home'),VR_EXTERNAL_REPORT=str(external.path),
             DATASET=str(dataset),WORKERS=str(args.workers),TIMEOUT=str(args.timeout),TAG=tag,
             RESULTS_SUBDIR='expanded',EVAL_INDICES=','.join(str(r['index']) for r in selected))
-        for key,value in dict(VR_SAM3_QUEUE_MODE='triple',VR_D4RT_QUEUE_MODE='triple',
-            VR_EXTERNAL_WAIT_SECONDS='21600',VR_SAM3_WAIT_SECONDS='21600',VR_D4RT_WAIT_SECONDS='21600',VR_EVIDENCE_MAX_REPAIRS='0',
-            VR_LOGIC_REVIEW='shadow',VR_SECOND_OPINIONS='off').items(): env.setdefault(key,value)
+        # SAM3/D4RT run on the login-node GPU (2 slots, 10 min cap) before falling back to Slurm.
+        for key,value in dict(VR_LOCAL_GPU_MAX_SECONDS='600',VR_LOCAL_GPU_SLOTS='2',
+            VR_SAM3_QUEUE_MODE='triple',VR_D4RT_QUEUE_MODE='triple',
+            VR_EXTERNAL_WAIT_SECONDS='21600',VR_SAM3_WAIT_SECONDS='21600',VR_D4RT_WAIT_SECONDS='21600',VR_EVIDENCE_MAX_REPAIRS='1',
+            VR_LOGIC_REVIEW='enforce',VR_SECOND_OPINIONS='off').items(): env.setdefault(key,value)
         subprocess.run([env['VR_VIDEO_PYTHON'],str(ROOT/'tools/video_mcp_v2/verify_profile.py'),
             '--package',env.get('DSH_PACKAGE','@deepseek-ai/dsh@0.2.1-rc.2')],env=env,check=True)
         archive_failed(predictions,selected,out/'agent_traces'/f'deepseek_{tag}')

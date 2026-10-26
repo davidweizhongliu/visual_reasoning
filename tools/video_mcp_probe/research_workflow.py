@@ -39,6 +39,12 @@ STAGED MODEL RESEARCH (checkpoint each stage with probe_research_stage):
 1. ASSESS. Inspect the video and question, read probe_catalog, and save
 video_assessment, question_semantics, ambiguities and requirements with
 probe_report_patch. Decide what the existing tools can supply before searching.
+Read probe_catalog.training_evidence when present: models recommended, or rated
+useful/uncertain/unusable after source-frame validation, on earlier training videos
+of the same domain and similar format. Add recommended and useful-rated models for a
+matching domain to your candidate list first; prefer them over unrated or
+poorly rated alternatives when documentation and fit are otherwise comparable. Still
+verify each one's documentation and fit for this video as usual.
 If the question depends on WHO performed object events (e.g. which or how many
 players touched a ball), plan an object/ball tracker AND a person detector/tracker
 as a complementary tool: inference can feed the tracker's completed output into the

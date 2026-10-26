@@ -139,6 +139,47 @@ class CacheTests(unittest.TestCase):
         next(iter(payload['documents'].values()))['content']='changed'
         with self.assertRaisesRegex(ValueError,'hash mismatch'):import_documents(payload,self.research)
 
+    def test_ratings_aggregate_by_coarse_domain_without_video_details(self):
+        from model_library import coarse_domain, training_evidence
+        self.assertEqual(coarse_domain('Indoor professional volleyball broadcast, Japan vs Germany, VNL'), 'indoor_volleyball')
+        self.assertEqual(coarse_domain('beach volleyball, sunny'), 'beach_volleyball')
+        self.assertEqual(coarse_domain('table tennis rally'), 'table_tennis')
+        self.assertEqual(coarse_domain('underwater microscopy'), 'other')
+        saved = self.library.read(self.ids[0])['payload']
+        def rate(verdict, label, observation):
+            payload = dict(kind='rating', names=[saved['repository']['repo_id']], repository=saved['repository'],
+                           repositories={}, documents={}, checkpoint='ckpt', capability='ball_tracking',
+                           verdict=verdict, footage=dict(domain=label, width=640, height=360, fps=25.0),
+                           observation=observation)
+            self.library.publish(payload, dict(stage='inference_rating'))
+        rate('useful', 'indoor_volleyball', 'a'); rate('useful', 'indoor_volleyball', 'b')
+        rate('uncertain', 'tennis', 'c')
+        write_json(self.library.root/'recommendations.json', dict(recommendations=[dict(domain='indoor_volleyball')]))
+        evidence = training_evidence(self.env)
+        rows = {r['domain']: r for r in evidence['ratings']}
+        self.assertEqual(rows['indoor_volleyball']['ratings'], dict(useful=2, uncertain=0, unusable=0))
+        self.assertEqual(rows['tennis']['ratings']['uncertain'], 1)
+        self.assertEqual(evidence['recommendations'], [dict(domain='indoor_volleyball')])
+        self.assertNotIn('observation', json.dumps(evidence))  # Run identities are not exposed.
+
+    def test_reruns_of_one_question_count_once_latest_wins(self):
+        from model_library import training_evidence
+        saved = self.library.read(self.ids[0])['payload']
+        def rate(verdict, observation, question, at):
+            payload = dict(kind='rating', names=[saved['repository']['repo_id']], repository=saved['repository'],
+                           repositories={}, documents={}, checkpoint='ckpt', capability='ball_tracking',
+                           verdict=verdict, footage=dict(domain='indoor volleyball', width=640, height=360, fps=25.0),
+                           observation=observation, question=question, evidence_at=at)
+            self.library.publish(payload, dict(stage='inference_rating'))
+        now = datetime.now(timezone.utc)
+        rate('useful', 'run1', 'q1', (now-timedelta(days=2)).isoformat())
+        rate('useful', 'run2', 'q1', (now-timedelta(days=1)).isoformat())
+        rate('uncertain', 'run3', 'q1', now.isoformat())   # Latest rerun of q1 replaces the two above.
+        rate('useful', 'run3', 'q2', now.isoformat())
+        rows = {r['domain']: r for r in training_evidence(self.env)['ratings']}
+        self.assertEqual(rows['indoor_volleyball']['ratings'], dict(useful=1, uncertain=1, unusable=0))
+        self.assertNotIn('q1', json.dumps(training_evidence(self.env)))
+
     def test_integration_entry_with_its_own_note_is_readable(self):
         from model_library import public_entry
         saved = self.library.read(self.ids[0])
