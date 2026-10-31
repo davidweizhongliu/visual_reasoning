@@ -11,6 +11,8 @@ from storage import ModelStore, atomic_json, digest
 def verify_files(model, settings):
     store = ModelStore(settings['download'])
     files = model.get('files', [])
+    if model.get('status') == 'complete' and model.get('code_only') and not files:
+        return files  # Documented as needing no downloaded weights; the adapter builds from source.
     if model.get('status') != 'complete' or not files or not any(f.get('role') == 'weights' for f in files):
         raise ValueError('Only completely downloaded models with weights can run inference')
     names = set()

@@ -21,7 +21,7 @@ def _descriptors(inspector, video, start, end, fps):
     """Low-resolution, mean-removed RGB thumbnails at a fixed sampling rate."""
     width, height = THUMB
     raw = inspector._run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                          '-noautorotate', '-ss', f'{start:.6f}', '-to', f'{end:.6f}', '-i', video['path'],
+                          '-noautorotate', '-ss', f'{start:.6f}', '-to', f'{end:.6f}', '-i', video['decode_path'],
                           '-map', '0:v:0', '-vf', f'fps={fps},scale={width}:{height}:flags=area',
                           '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
     frames = np.frombuffer(raw, np.uint8).reshape(-1, height, width, 3).astype(np.float32)
@@ -77,7 +77,7 @@ def _decode(inspector, video, indices, roi, tile_width):
     with tempfile.TemporaryDirectory(prefix='video-mcp-') as tmp:
         select = '+'.join(f'eq(n\\,{i})' for i in indices)
         inspector._run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                        '-noautorotate', '-i', video['path'], '-map', '0:v:0', '-vf', f'select={select}',
+                        '-noautorotate', '-i', video['decode_path'], '-map', '0:v:0', '-vf', f'select={select}',
                         '-vsync', '0', '-frames:v', str(len(indices)), str(Path(tmp) / '%03d.png')])
         files = sorted(Path(tmp).glob('*.png'))
         if len(files) != len(indices):

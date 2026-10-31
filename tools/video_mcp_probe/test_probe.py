@@ -49,7 +49,7 @@ class ProbeTests(Fixture):
                 depends_on=[], current_tools=['source_inspection'], adequacy='sufficient',
                 adequacy_reason='Changes are visibly distinguishable', inspection_ids=refs,
                 failure_modes=['Sparse sampling misses changes'], validation_test='Inspect continuous frames',
-                capability='object_state')],
+                capabilities=['object_state'], combination='')],
             'external_candidates': [], 'research_summary': 'Existing tools likely adequate; no external model needed.',
             'remaining_gaps': [], 'proposed_workflow': ['Inspect successive frames and associate stable identities.'],
             'feasibility': 'likely_with_current_tools'}
@@ -63,6 +63,17 @@ class ProbeTests(Fixture):
             invalid = deepcopy(self.payload); invalid[field] = 4
             with self.assertRaises(ValidationError):
                 ProbeReport.model_validate(invalid)
+
+    def test_patching_a_missing_parent_explains_instead_of_key_error(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as fresh:
+            draft = ReportDraft(fresh, ProbeReport, save_report)
+            with self.assertRaisesRegex(ValueError, "does not exist in the draft yet"):
+                draft.patch(['video_assessment', 'summary'], 'x')
+            with self.assertRaisesRegex(ValueError, "not in the draft yet"):
+                draft.read(['requirements', 0])
+            draft.patch(['video_assessment'], {})
+            self.assertEqual(draft.patch(['video_assessment', 'summary'], 'x')['status'], 'draft_saved')
 
     def test_incremental_draft_repair_preserves_remainder_and_runs_full_gate(self):
         draft = ReportDraft(self.root, ProbeReport, save_report)
@@ -187,6 +198,8 @@ class ProbeTests(Fixture):
                 rationale='Beach documentation cannot establish indoor fit',
                 inspection_ids=self.payload['requirements'][0]['inspection_ids'], citations=candidate['citations'])],
             weights_status='unknown', weights_citations=[], inference_status='unknown', inference_citations=[],
+            license_status='unknown', license_name='Not read', license_citations=[],
+            profile=[dict(aspect='use_case', statement='Ball tracking trained on beach volleyball footage.', citation=candidate['citations'][0] | dict(supports='Training domain'))],
             comparisons=[], recent_alternatives_review='No recommendation; no evidence of indoor fit.',
             research_limitations=['No reported benchmark or release information'])
         self.payload['external_candidates'] = [candidate]
@@ -199,7 +212,8 @@ class ProbeTests(Fixture):
 
     def test_weight_download_and_arbitrary_file_read_rejected(self):
         repo, _ = self.seed_document(); browser = ProbeResearch(self.root)
-        for path in ('model.safetensors', 'weights.pth.tar', 'archive.zip', '../README.md', 'answers.json'):
+        for path in ('model.safetensors', 'weights.pth.tar', 'archive.zip', '../README.md', 'answer_key.json',
+                     'data/ground_truth.json', 'notebook.ipynb'):
             with self.assertRaises(ValueError):
                 browser.read(repo['repository_id'], path)
 

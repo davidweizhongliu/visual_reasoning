@@ -1,0 +1,49 @@
+# Retry malformed provider output inside the current model step, before tool execution.
+# Keep the provider's existing transient-error codes and default five-retry ceiling.
+- id: llm-deepseek
+  config:
+    retryPolicy:
+      mode: normal
+      maxRetries: 5
+      retryableCodes:
+        - EMPTY_RESPONSE
+        - RATE_LIMIT
+        - SERVER
+        - TIMEOUT
+        - TRANSPORT
+        - MALFORMED_RESPONSE
+
+# The launcher supplies a checkout-specific path; no credentials are stored here.
+- insert:
+    - id: mcp-video
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: video
+        transport: stdio
+        command: !!js "process.env.VR_VIDEO_PYTHON || (process.env.VR_VIDEO_TOOL_DIR + '/.venv/bin/python')"
+        args: !!js "[process.env.VR_VIDEO_TOOL_DIR + '/server.py', '--workspace', process.cwd()]"
+        cwd: !!js process.cwd()
+        toolCallTimeoutMs: !!js "Math.max(120000, (Math.max(Number(process.env.VR_SAM3_WAIT_SECONDS || 0), Number(process.env.VR_D4RT_WAIT_SECONDS || 0), Number(process.env.VR_EXTERNAL_WAIT_SECONDS || 0)) + 300) * 1000)"
+        failOnStartupError: true
+
+# Ablation profile: as deepseek.patch.yml, but the agent keeps its shell and file tools
+# (bash, jobs, fs, fs-search, working-directory) next to the video tools. Web, plugins,
+# skills, workflows and sub-agents stay off.
+- id: tool-web
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true

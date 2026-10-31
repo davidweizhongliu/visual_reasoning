@@ -237,6 +237,15 @@ def check_evidence(workspace, source_sha256, raw, claim_review_context=None):
                            if r['status'] not in TERMINAL_JOBS]
                 if pending:
                     check['hard_errors'].append('Await ' + status_tool + ' for: ' + ', '.join(pending))
+        try:
+            from actor_actions import unreviewed
+            for analysis_id, left in unreviewed(workspace).items():
+                check['hard_errors'].append(
+                    f'Review every external_model_actor_series candidate before answering: {", ".join(left[:12])} '
+                    f'(analysis {analysis_id}) - view each with external_model_actor_sheet and record a verdict '
+                    'with external_model_actor_review (unclear is allowed).')
+        except (OSError, ValueError, KeyError) as exc:
+            check['hard_errors'].append('Invalid actor-series state: ' + str(exc))
         if event['submission'] and event['submission']['answer'] != check.get('answer'):
             check['hard_errors'].append('Final ANSWER must equal submit_evidence_answer output')
         if event['gaps']:
@@ -271,6 +280,18 @@ def repair_prompt(check, remaining_seconds):
                  'at each event) and re-record each link as same, different or unresolved with the '
                  'observation that decides it. The track may have drifted; this is not a verdict.',
             links=check['identity_track_checks'])
+    if check.get('identity_track_gaps'):
+        task['identity_track_gaps'] = dict(
+            note='Your ledger marks these entities different, but they appear only at different times '
+                 'and no single-body track of yours spans both events. Keep "different" only where a '
+                 'directly observed distinguishing feature (e.g. distinct colour, pattern, size or a '
+                 'legible number) separates them. Otherwise, for the answer-changing link(s), seed one '
+                 'track (sam3_submit point_xy at one entity\'s event frame, or d4rt_submit), inspect it '
+                 'at the other entity\'s event, and re-record the link as same, different or unresolved. '
+                 'Roles, rules and usual positions are not distinguishing features. If no track can be '
+                 'made or it fails, record the link unresolved and keep your estimated total: an '
+                 'unresolved identity widens the uncertainty, it is not evidence of fewer entities.',
+            links=check['identity_track_gaps'][:3])
     return (COUNT_REVIEW_GUIDANCE + 'Continue the same question. Resolve ONE answer-changing premise. '
         'State the uncertainty and one discriminating source frame window or track relationship. '
         'Inspect that window if useful; then record_observation, resolve_event_candidate '
@@ -355,16 +376,20 @@ def run_repair_loop(base_cmd, prompt, workdir, trace_dir, env, timeout, video_pa
                               ' (' + logic['mode'] + ') ' + logic.get('review', {}).get('verdict', '') + '\n')
                 errfile.flush()
             if proc.returncode == 0 and attempt == 0 and env.get('VR_LOGIC_REVIEW') == 'enforce':
-                from logic_review import identity_track_cues
+                from logic_review import identity_track_cues, identity_track_gaps
                 try:
                     cues = identity_track_cues(workdir, source_sha256)
+                    gaps = identity_track_gaps(workdir, source_sha256)
                 except (OSError, ValueError, KeyError, TypeError) as exc:
-                    cues = []
+                    cues, gaps = [], []
                     errfile.write('Identity track check skipped: ' + type(exc).__name__ + '\n')
                 if cues and not check.get('hard_errors'):
                     check.update(identity_track_checks=cues, recovery_requested=True)
                     errfile.write(f'Identity track check: {len(cues)} link(s) spanned by own tracks\n')
-                    errfile.flush()
+                if gaps and not check.get('hard_errors'):
+                    check.update(identity_track_gaps=gaps, recovery_requested=True)
+                    errfile.write(f'Identity track check: {len(gaps)} time-separated link(s) without a track\n')
+                errfile.flush()
             if proc.returncode == 0 and attempt == 0:
                 from second_opinion import run as independent_derivations
                 opinion = independent_derivations(workdir, source_sha256, question_from_prompt(prompt),

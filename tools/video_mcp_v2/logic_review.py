@@ -85,8 +85,10 @@ def link_checks(event,tracks):
         if link['relation']!='different': continue
         a,b=link['entity_ids']
         # Only links between entities seen at different times can be joined by a track.
-        connecting=[] if overlap(a,b) else [t['inspection_id'] for t in ordered if covers(t,a) and covers(t,b)]
-        checks.append(dict(entity_ids=[a,b],reason=link['reason'][:600],connecting_track_inspection_ids=connecting))
+        separated=bool(windows.get(a) and windows.get(b)) and not overlap(a,b)
+        connecting=[t['inspection_id'] for t in ordered if covers(t,a) and covers(t,b)] if separated else []
+        checks.append(dict(entity_ids=[a,b],reason=link['reason'][:600],time_separated=separated,
+                           connecting_track_inspection_ids=connecting))
     return checks
 
 
@@ -101,6 +103,23 @@ def identity_track_cues(workspace,digest):
         ids=[i for i in c['connecting_track_inspection_ids'] if i in single]
         if ids: cues.append(dict(entity_ids=c['entity_ids'],reason=c['reason'],track_inspection_ids=ids[:3]))
     return cues
+
+
+def identity_track_gaps(workspace,digest):
+    """'Different' links between entities seen only at different times that no one-body
+    track of the agent's spans: their separation rests on judgement across a time gap."""
+    event=audit_events(workspace,digest)
+    if event.get('identity_count') is None: return []
+    tracks=track_inspections(workspace,digest)
+    single={t['inspection_id'] for t in tracks if len(t['track_ids'])==1}
+    windows={}
+    for e in event['events']:
+        if e.get('entity_id'):
+            windows.setdefault(e['entity_id'],[]).append([e['start_frame'],e['end_frame']])
+    return [dict(entity_ids=c['entity_ids'],reason=c['reason'],
+                 event_frames={k:windows[k] for k in c['entity_ids']})
+            for c in link_checks(event,tracks)
+            if c['time_separated'] and not single & set(c['connecting_track_inspection_ids'])]
 
 
 def build_packet(workspace,digest,question,check,max_images=6):

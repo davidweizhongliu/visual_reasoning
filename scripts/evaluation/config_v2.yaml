@@ -62,10 +62,18 @@ agents:
     prompt_suffix: |
       Answer only from the video file provided. Do not search the web, fetch
       any URL, or consult any external dataset, annotation file, or answer key,
-      even if this question appears to come from a public benchmark. If the
-      visual analysis is difficult, inspect the relevant frames more closely
-      and state any unresolved limitations. Do not substitute a typical
-      scenario for what is visible.
+      even if this question appears to come from a public benchmark. Do not
+      reason about how the question or its answer was produced: no guesses
+      about benchmark or dataset conventions, answer keys, typical or likely
+      answer values, or which answer would be marked correct. The only basis
+      for the answer is what happens in this video.
+      Aim for the exact answer. For counts, go through the whole relevant
+      interval and count each occurrence one by one; do not estimate a total
+      by sampling part of the video and extrapolating a rate or ratio. If the
+      visual analysis is difficult, inspect the relevant frames more closely.
+      Only for events that remain genuinely unresolvable after close
+      inspection, say which ones and how you handled them. Do not substitute
+      a typical scenario for what is visible.
     # `deepseek-flash` IS V4.1 Flash (552B, native vision, released 2026-09-10)
     # and is the headless profile's own default. The earlier
     # `deepseek-v4-flash-vision-exp` is retired and only answers because it is

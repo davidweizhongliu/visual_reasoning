@@ -39,8 +39,13 @@ class CountEstimateTests(Fixture):
         self.assertEqual(out['answer'],'1')
         self.assertEqual(out['submission']['unresolved_event_ids'],['maybe'])
 
-    def test_coverage_gap_can_exceed_number_of_recorded_candidates(self):
+    def test_estimate_adds_only_occurrences_marked_uncertain(self):
+        # An unrecorded enumeration or an extrapolated rate cannot be added on top of the ledger.
         obs=self.observation()
+        with self.assertRaisesRegex(ValueError,'marked uncertain in the ledger'):
+            self.estimate(included=0,total=3,observation_ids=[obs])
+        for name in ('hidden1','hidden2','hidden3'):
+            self.event(name,'uncertain')
         out=self.estimate(included=0,total=3,observation_ids=[obs])
         self.assertEqual(out['answer'],'3')
         self.assertEqual(out['submission']['included_count'],0)
@@ -73,7 +78,7 @@ class CountEstimateTests(Fixture):
             self.events.submit('clip.mp4','Count','Coverage','count',count_summary=summary(1,2))
 
     def test_estimate_change_requires_explanation(self):
-        self.event();self.estimate()
+        self.event();self.event('maybe1','uncertain');self.event('maybe2','uncertain');self.estimate()
         with self.assertRaisesRegex(ValueError,'revision_reason'):
             self.estimate(total=3)
         out=self.estimate(total=3,revision_reason='Reinterpreted an occluded interval as another completion.')

@@ -1,12 +1,14 @@
 """Question-scoped external-model outputs with immutable provenance and source inspection."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 
 import shared
 from model_builder_worker import validate_predictions
+from prediction_overlay import compact_predictions, render_overlay_video, render_predictions
 from sam3_stage import file_sha256
 from sam3_jobs import write_json
 from video import VideoInspector
@@ -16,8 +18,10 @@ GUIDANCE = '''External model measurements from the completed research/acquisitio
 stages are available through external_model_catalog, external_model_query and
 external_model_inspect. Read the catalog before choosing tools. It identifies the
 exact model/checkpoint, its output fields, frame coverage, sampled validation and
-limitations. Query predictions to locate useful windows, then inspect them beside
-clean source frames. external_model_inspect registers ordinary inspection IDs for
+limitations. Query predictions to locate useful windows, then inspect them:
+external_model_inspect shows each frame clean beside the same frame with the
+predictions drawn on it (boxes, points, skeletons, lines; one colour per model track
+id, which may switch between bodies). It registers ordinary inspection IDs for
 record_observation and the event ledger. State what the model predicts separately
 from what the source pixels establish. Previous useful/uncertain/unusable ratings
 are fallible assessments; uncertain predictions may still guide inspection, while
@@ -27,13 +31,29 @@ an event did or did not occur. These are additional measurements, not answer key
 Use the normal inclusion/boundary rules and best-supported reasoning, including
 explicit uncertainty when appropriate. External-model use is optional; no lower
 count, exclusion or abstention is required by a model's validation status.
-For additional coverage or denser sampling, external_model_submit reruns an already
-prepared model on a source-frame interval. It reuses the exact checkpoint, adapter
-and installed environment, with offline inference on Slurm. Read the returned
+Stored predictions may cover only the short validation window run during
+integration (each catalog entry's coverage). To measure the span the question needs,
+or to sample more densely, external_model_submit runs an already prepared model on a
+source-frame interval and frame_step you choose. It reuses the exact checkpoint, adapter
+and installed environment (host GPU first, else Slurm). Read the returned
 request status; external_model_status can wait without repeated API calls. Wait
 for every requested job to finish or fail before answering. Completed reruns return
 a new model_id for the same query/inspect tools; inspect their actual frames before
 using them as evidence. Reruns do not discover models or change adapter code.
+To count actions by one person (strikes, throws, touches, steps) when a pose model
+(COCO skeletons) is listed, start with external_model_actor_series: give a point on the
+person at a frame where they stand apart, and it tracks them with SAM3, binds each frame's
+skeleton to them (pose ids that switch between bodies, merged boxes and missed wrists are
+handled: misses become gap candidates) and plots wrist reach over the whole interval with
+peak and gap candidates. A validation note about merged boxes or low scores does not make
+this route unusable. View every candidate with external_model_actor_sheet and give it a
+verdict with external_model_actor_review; a candidate can hold several actions or none.
+Track the other people involved with SAM3 too and pass them as other_tracks, so each
+person is tinted in their own colour under the white skeletons; external_model_identity_view
+shows any window that way. Whose limb moves is read from the tint under it: another person
+acting at the same moment does not make an action theirs, and a long stretch summarised as
+"guarding" or "turned away" still needs each candidate inside it checked.
+Frame-by-frame inspection checks candidates; it does not replace reviewing them.
 '''
 
 
@@ -152,6 +172,15 @@ class ExternalResultsIndex:
         return manifest
 
 
+def coverage(model, frames):
+    """Which source frames a stored result covers, stated so a partial window is not mistaken for the video."""
+    if 'start_frame' not in model: return {}
+    span = (model['start_frame'], model['end_frame'], model['frame_step'])
+    whole = span[0] == 0 and span[1] == frames - 1 and span[2] == 1
+    return dict(coverage=f"frames {span[0]}-{span[1]} every {span[2]} of {frames} source frames"
+                + ('' if whole else '; other frames have no predictions until external_model_submit runs them'))
+
+
 class ExternalModels:
     def __init__(self, workspace):
         self.workspace = Path(workspace)
@@ -172,11 +201,14 @@ class ExternalModels:
             recipes = read_json(recipe_path)['recipes']
         requests_path = self.workspace/'model_builder_requests.json'
         requests = read_json(requests_path)['requests'] if requests_path.exists() else []
-        return dict(status=manifest['status'], models=[dict(m,rerun_available=m.get('prepared_model_id',m.get('model_id')) in recipes) for m in manifest['models']],
+        frames = self.inspector.info(video_path)['frame_count']
+        return dict(status=manifest['status'], models=[dict(m,rerun_available=m.get('prepared_model_id',m.get('model_id')) in recipes,
+                **coverage(m, frames)) for m in manifest['models']],
             rerun_requests=[dict(request_id=r['request_id'],status=r['status'],model_id=r['prepared_model_id'],
                 **{k:r['parameters'][k] for k in ('start_frame','end_frame','frame_step')})
                 for r in requests if r.get('prepared_model_id')],
-            requirements=manifest['requirements'], remaining_gaps=manifest['remaining_gaps'], guidance=GUIDANCE)
+            requirements=manifest['requirements'], remaining_gaps=manifest['remaining_gaps'],
+            guidance='' if os.environ.get('VR_MINIMAL_GUIDANCE') == '1' else GUIDANCE)
 
     def result(self, video_path, model_id):
         manifest = self.manifest(video_path)
@@ -204,25 +236,36 @@ class ExternalModels:
             next_offset=offset+len(page) if offset+len(page) < len(records) else None,
             note='Model predictions only. Querying numbers creates no source observation or event.')
 
-    def inspect(self, video_path, model_id, frame_indices, roi=None):
+    def skeletons(self, video_path, model_id):
+        """COCO-17 skeletons per frame (adapter overlay, else derived from keypoint fields)."""
+        from prediction_overlay import overlay_for
+        model, value = self.result(video_path, model_id)
+        video = self.inspector._load(video_path)
+        found = {}
+        for record in value['records']:
+            items, _, _ = overlay_for(record, video['width'], video['height'])
+            people = [i['points'] for i in items if i['kind'] == 'keypoints' and len(i['points']) == 17]
+            found[record['frame_index']] = people
+        if not any(found.values()):
+            raise ValueError('This model has no 17-keypoint (COCO) skeletons; actor series needs a pose model')
+        return found
+
+    def inspect(self, video_path, model_id, frame_indices, roi=None, zoom=2):
         if not 1 <= len(frame_indices) <= 8 or len(set(frame_indices)) != len(frame_indices):
             raise ValueError('Use 1..8 distinct source-frame indices')
         model, value = self.result(video_path, model_id)
         records = {r['frame_index']:r for r in value['records']}
         if any(i not in records for i in frame_indices): raise ValueError('Requested frame has no inference record; no interpolation is performed')
-        pages = []; refs = []
-        for metadata, jpeg in self.inspector.inspect_frames(video_path, frame_indices=frame_indices, roi=roi):
-            rows = [records[f['frame_index']] for f in metadata['frames']]
-            if len(json.dumps(rows)) > 24000: raise ValueError('Inspect fewer frames to bound prediction text')
-            metadata.update(results_path=model['results_path'], predictions=rows, model_id=model_id,
-                output_description=value['output_description'], validation=model['validation'])
-            metadata = self.evidence.register(video_path, 'external_model_inspect', metadata, jpeg)
-            with self.evidence.transaction() as ledger:
-                ledger['inspections'][metadata['inspection_id']]['external_model'] = dict(model_id=model_id,
-                    predictions_sha256=model['files_sha256']['predictions.json'], plan_sha256=model['plan_sha256'])
-            refs.append(metadata['inspection_id']); pages.append((metadata, jpeg))
-        self.evidence.mark_batch(video_path, refs)
-        return pages
+        rows = compact_predictions([records[i] for i in sorted(frame_indices)])
+        metadata, jpeg = render_predictions(self.inspector, video_path, records, frame_indices, roi, zoom)
+        metadata.update(results_path=model['results_path'], predictions=rows, model_id=model_id,
+            output_description=value['output_description'], validation=model['validation'])
+        metadata = self.evidence.register(video_path, 'external_model_inspect', metadata, jpeg)
+        with self.evidence.transaction() as ledger:
+            ledger['inspections'][metadata['inspection_id']]['external_model'] = dict(model_id=model_id,
+                predictions_sha256=model['files_sha256']['predictions.json'], plan_sha256=model['plan_sha256'])
+        self.evidence.mark_batch(video_path, [metadata['inspection_id']])
+        return [(metadata, jpeg)]
 
 
 def audit_external(workspace, source_hash, require_terminal=True):
@@ -266,11 +309,41 @@ def preserve_external(workspace, trace):
     for name in ('external_model_recipes.json','model_builder_requests.json'):
         extra = workspace/name
         if extra.is_file(): shutil.copy2(extra,trace/name)
+    video = next((p for p in sorted(workspace.iterdir()) if p.is_file() and not p.is_symlink()
+                  and p.suffix.lower() in {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v'}
+                  and file_sha256(p) == manifest['source_sha256']), None)
+    saved = []
     for model in manifest['models']:
         if not model.get('results_path'): continue
+        # One folder per model run: raw outputs and drawn overlays kept apart.
+        folder = trace/'external_models'/(re.sub(r'[^A-Za-z0-9._-]+', '_', model['model'])[:60] + '__' + model['model_id'])
+        raw = folder/'raw'; raw.mkdir(parents=True, exist_ok=True)
         for name in model['files_sha256']:
-            relative = Path(model['results_path']) / name
-            destination = trace / relative; destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(artifact_path(workspace, relative), destination)
+            shutil.copy2(artifact_path(workspace, Path(model['results_path']) / name), raw / name)
+        write_json(raw/'model.json', {k: model.get(k) for k in ('model_id', 'model', 'checkpoint', 'status', 'validation',
+            'start_frame', 'end_frame', 'frame_step', 'record_count', 'prepared_model_id', 'output_description')})
+        saved.append(dict(model_id=model['model_id'], folder=str(folder.relative_to(trace)),
+                          overlays=preserve_overlays(workspace, video, raw/'predictions.json', folder/'overlays')))
     return dict(**audit, models_available=[m['model'] for m in manifest['models'] if m['status']=='available'],
-                question_key=manifest['question_key'], source_report_sha256=manifest['source_report_sha256'])
+                question_key=manifest['question_key'], source_report_sha256=manifest['source_report_sha256'],
+                saved=saved)
+
+
+def preserve_overlays(workspace, video, predictions, folder):
+    """Overlay video of every processed frame plus clean/overlay sheets; failures never lose the trace."""
+    if video is None: return dict(status='skipped', reason='Source video not found in the workspace')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        inspector = VideoInspector(workspace, timeout=900)
+        records = {r['frame_index']: r for r in read_json(predictions)['records']}
+        info = render_overlay_video(inspector, video.name, records, folder/'overlay.mp4')
+        indices = sorted(records)
+        picks = sorted({indices[round(i*(len(indices)-1)/31)] for i in range(min(32, len(indices)))})
+        for number, offset in enumerate(range(0, len(picks), 8), 1):
+            _, jpeg = render_predictions(inspector, video.name, records, picks[offset:offset+8])
+            (folder/f'sheet_{number:02d}.jpg').write_bytes(jpeg)
+        info.update(status='complete', sheets=sorted(p.name for p in folder.glob('sheet_*.jpg')))
+    except Exception as exc:
+        info = dict(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:500])
+    write_json(folder/'overlay_info.json', info)
+    return info['status']

@@ -109,6 +109,8 @@ VIDEO = os.environ.get("VIDEO")
 TASKS_RAW = os.environ.get("TASKS", "")
 TASKS = {name.strip() for name in TASKS_RAW.split(",") if name.strip()}
 QGREP = os.environ.get("QGREP")
+# Optional comma-separated 1-based dataset indices (INDICES=348,349), numbered like INDEX below.
+INDICES = {int(i) for i in os.environ.get("INDICES", "").split(",") if i.strip()}
 LIMIT = int(os.environ.get("LIMIT", 0))
 
 # "detailed" asks gpt-6-astra for full reasoning summaries; "auto" and "none"
@@ -145,6 +147,11 @@ if VIDEO:
     questions = [q for q in questions if q["video_path"] == VIDEO]
 if QGREP:
     questions = [q for q in questions if QGREP.lower() in q["question"].lower()]
+if INDICES:
+    missing = sorted(INDICES - {INDEX[key(q)] for q in questions})
+    if missing:
+        raise SystemExit("INDICES not in the dataset or video missing: " + ", ".join(map(str, missing)))
+    questions = [q for q in questions if INDEX[key(q)] in INDICES]
 if LIMIT:
     questions = questions[:LIMIT]
 
@@ -187,6 +194,13 @@ ANSWER_LINE = re.compile(r"^[ \t>*-]*ANSWER:\s*(.+?)\s*$", re.M)
 
 
 PROMPT_SUFFIX = (config["agents"][AGENT].get("prompt_suffix") or "").strip()
+# VR_PROMPT_EXTRA_FILE names a text file whose contents go after the suffix and before the
+# answer contract: an environment description (Video-Index toolbox) or an ablation prompt.
+# Unset, the prompt is unchanged.
+PROMPT_EXTRA = ""
+if os.environ.get("VR_PROMPT_EXTRA_FILE"):
+    with open(os.environ["VR_PROMPT_EXTRA_FILE"]) as f:
+        PROMPT_EXTRA = f.read().strip()
 
 
 def build_prompt(q, video_name):
@@ -224,6 +238,9 @@ def build_prompt(q, video_name):
             "End your reply with a final line in exactly this form, nothing after it:\n"
             "ANSWER: <your answer>"
         )
+    if PROMPT_EXTRA:
+        marker = "End your reply with a final line in exactly this form, nothing after it:"
+        prompt = prompt.replace(marker, f"{PROMPT_EXTRA}\n\n{marker}", 1)
     return prompt
 
 

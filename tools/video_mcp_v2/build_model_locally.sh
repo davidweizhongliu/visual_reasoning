@@ -92,24 +92,68 @@ mkdir -p "$smoke"
 if (( smoke_frames > 0 )); then
   echo "Smoke test on $smoke_frames frame(s) started at $(date -Is)"
   smoke_code=0
-  smoke_started=$SECONDS
+  smoke_started=$(date +%s.%N)
   SLURM_CPUS_PER_TASK=4 bash "$offline_script" --plan "$plan" --build "$build" --video "$video" \
     --output "$smoke/results" --smoke-frames "$smoke_frames" || smoke_code=$?
-  smoke_seconds=$((SECONDS - smoke_started))
+  smoke_seconds=$(awk -v a="$smoke_started" -v b="$(date +%s.%N)" 'BEGIN{printf "%.2f", b-a}')
   echo "Smoke test exited with code $smoke_code at $(date -Is) after ${smoke_seconds}s"
   # The offline script records its own failures; cover an early exit before its trap.
   "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True,exist_ok=True); p.is_file() or p.write_text(json.dumps({"status":"failed","stage":"smoke","error":"Smoke test exited without a manifest; inspect model_inference_logs"},indent=2))' "$smoke/results/manifest.json"
   if [[ -n "$local_output" ]] && (( smoke_code == 0 && local_max_seconds > 0 )); then
     mkdir -p "$local_output"
-    # Extrapolating the smoke run (model loading included) overestimates, so it only
-    # skips clearly hopeless attempts; the timeout below enforces the actual limit.
+    # A second, 2-frame timing run separates fixed start-up (environment, model load)
+    # from per-frame cost; scaling the whole smoke time hugely overestimated long clips.
+    timing_frames=2; timing_seconds=""
+    if (( smoke_frames > timing_frames )); then
+      timing_started=$(date +%s.%N)
+      if SLURM_CPUS_PER_TASK=4 bash "$offline_script" --plan "$plan" --build "$build" --video "$video" \
+           --output "$local_output/timing" --smoke-frames "$timing_frames" > /dev/null 2>&1; then
+        timing_seconds=$(awk -v a="$timing_started" -v b="$(date +%s.%N)" 'BEGIN{printf "%.2f", b-a}')
+      fi
+    fi
+    # The host GPU is shared: when little memory is free, wait for it (up to
+    # VR_LOCAL_GPU_WAIT_SECONDS, default 21600) before leaving the run to Slurm, whose
+    # queues are far slower. The interim decision.json shows the wait in status.
+    free_gpu_mib=""
+    # An explicitly empty CUDA_VISIBLE_DEVICES means a CPU run; unset means device 0.
+    if [[ "${CUDA_VISIBLE_DEVICES-unset}" != "" ]] && command -v nvidia-smi > /dev/null; then
+      device="${CUDA_VISIBLE_DEVICES:-0}"; min_free_mib="${VR_LOCAL_MIN_FREE_GPU_MIB:-20000}"
+      wait_limit="${VR_LOCAL_GPU_WAIT_SECONDS:-21600}"; wait_started=$SECONDS
+      while :; do
+        free_gpu_mib=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i "${device%%,*}" 2>/dev/null | head -1 | tr -d ' ')
+        [[ "$free_gpu_mib" =~ ^[0-9]+$ ]] || { free_gpu_mib=""; break; }
+        (( free_gpu_mib >= min_free_mib )) && break
+        (( SECONDS - wait_started >= wait_limit )) && break
+        printf '{"mode": "waiting_for_gpu", "free_gpu_mib": %s, "needed_mib": %s, "waited_seconds": %s, "wait_limit_seconds": %s}\n' \
+          "$free_gpu_mib" "$min_free_mib" "$((SECONDS - wait_started))" "$wait_limit" > "$local_output/decision.json"
+        sleep 15
+      done
+      (( SECONDS - wait_started > 0 )) && echo "Waited $((SECONDS - wait_started))s for host GPU memory (${free_gpu_mib:-?} MiB free now)"
+    fi
     "$VR_BUILDER_RUNNER_PYTHON" -c 'import json,pathlib,sys
-plan=json.loads(pathlib.Path(sys.argv[1]).read_text()); smoke=int(sys.argv[2]); seconds=max(int(sys.argv[3]),1); limit=int(sys.argv[4])
+plan=json.loads(pathlib.Path(sys.argv[1]).read_text()); smoke=int(sys.argv[2]); seconds=max(float(sys.argv[3]),0.01)
+limit=int(sys.argv[4]); small=float(sys.argv[6]) if sys.argv[6] else None; free=int(sys.argv[7]) if sys.argv[7] else None
+min_free=int(sys.argv[8])
 frames=(plan["end_frame"]-plan["start_frame"])//plan["frame_step"]+1; tested=min(smoke,frames)
-estimate=round(seconds*frames/tested)
-pathlib.Path(sys.argv[5]).write_text(json.dumps(dict(mode="local" if estimate<=10*limit else "slurm",
-  estimated_seconds=estimate,frames=frames,smoke_frames=tested,smoke_seconds=seconds,limit_seconds=limit),indent=2))' \
-      "$plan" "$smoke_frames" "$smoke_seconds" "$local_max_seconds" "$local_output/decision.json"
+if small is not None and tested > 2:
+    per_frame=max((seconds-small)/(tested-2), 0.0); startup=max(small-2*per_frame, 0.0)
+    estimate=round(startup+per_frame*frames); method="two_point"
+else:
+    per_frame=startup=None; estimate=round(seconds*frames/tested); method="proportional"
+# The timeout enforces the real limit and a timeout falls back to Slurm, so try locally even when
+# the estimate is long: it assumes every frame costs the same, which overestimates adapters that
+# sample frames internally by orders of magnitude (a 2-minute run estimated at 87 minutes).
+mode="local"; reason=None
+if estimate>1.5*limit:
+    reason="estimate exceeds the local limit; trying locally under the timeout before Slurm"
+if free is not None and free<min_free:
+    mode, reason = "slurm", f"host GPU has {free} MiB free (< {min_free})"
+pathlib.Path(sys.argv[5]).write_text(json.dumps(dict(mode=mode, reason=reason, estimate_method=method,
+  estimated_seconds=estimate, startup_seconds=startup and round(startup,2), per_frame_seconds=per_frame and round(per_frame,4),
+  frames=frames, smoke_frames=tested, smoke_seconds=seconds, timing_2frame_seconds=small, free_gpu_mib=free,
+  limit_seconds=limit), indent=2))' \
+      "$plan" "$smoke_frames" "$smoke_seconds" "$local_max_seconds" "$local_output/decision.json" \
+      "$timing_seconds" "$free_gpu_mib" "${VR_LOCAL_MIN_FREE_GPU_MIB:-20000}"
     if grep -q '"mode": "local"' "$local_output/decision.json"; then
       echo "Full local run started at $(date -Is): $(tr -d '\n ' < "$local_output/decision.json")"
       local_code=0

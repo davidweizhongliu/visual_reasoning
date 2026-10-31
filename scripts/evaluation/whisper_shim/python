@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Video-Index speech toolbox for the agent's own shell only: the harness's tools run the venv Python
+# by absolute path, so this wrapper (first on PATH) never reaches them. Same packages and offline
+# Whisper models as run_deepseek_bare_sample.sh --whisper.
+export PYTHONPATH="/scratch/gpfs/KARTHIKN/dl3533/pylibs/whisper${PYTHONPATH:+:$PYTHONPATH}" \
+       HF_HOME=/scratch/gpfs/KARTHIKN/dl3533/hf_cache HF_HUB_OFFLINE=1
+exec /usr/licensed/anaconda3/2026.7.1/bin/python3 "$@"

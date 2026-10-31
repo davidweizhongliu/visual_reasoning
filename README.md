@@ -126,16 +126,18 @@ bash scripts/evaluation/run_deepseek_failed10_expanded.sh --dry-run
 # Fresh discovery through final VideoQA and strict/MRA grading, three workers.
 bash scripts/evaluation/run_deepseek_failed10_expanded.sh \
   --tag failed10_cached_01 \
-  --research-cache scripts/evaluation/results/research_cache/failed10
+  --research-cache scripts/evaluation/results/research_cache/training
 ```
 
 Resume with the same command/tag; use a new tag for an independent repeat of these
 same ten questions. `--workers`, `--config`, and `--research-cache` are supported. The default tag is
 `failed10_cached_01`; pipeline logs are under
 `scripts/evaluation/results/expanded_pipeline/<tag>/`, and final
-predictions are under `results/expanded/agent_predictions_deepseek_<tag>.*`.
-The ten-question launcher defaults to a shared cache at
-`scripts/evaluation/results/research_cache/failed10/`. The general pipeline enables
+predictions, grades and run state are under `results/expanded/agent_traces/deepseek_<tag>/`
+(`agent_predictions_deepseek_<tag>.*`, beside the per-question traces).
+The ten-question launcher defaults to the shared training cache at
+`scripts/evaluation/results/research_cache/training/` (the separate Oct 24 `failed10/`
+cache was merged into it and removed on Oct 27). The general pipeline enables
 it only when passed `--research-cache PATH`; relative paths resolve from the shell's
 working directory. Resume with the same tag **and cache path**. To repeat with an
 empty research library, choose both a new tag and a new cache directory. The cache
@@ -210,7 +212,7 @@ For `volleyball_all4_02`, the relevant paths under `scripts/evaluation/results/`
 | Download report and traces | `model_downloads/volleyball_all4_02_downloads/` |
 | Inference report and traces | `model_inference/volleyball_all4_02_inference/` |
 | Final-answer traces | `expanded/agent_traces/deepseek_volleyball_all4_02/` |
-| Predictions | `expanded/agent_predictions_deepseek_volleyball_all4_02.json` and `.jsonl` |
+| Predictions | `expanded/agent_traces/deepseek_volleyball_all4_02/agent_predictions_deepseek_volleyball_all4_02.json` and `.jsonl` |
 
 Agent reasoning/tool progress is in each stage's trace `stderr.txt`, rather than
 the top-level pipeline directory. To watch research progress:
@@ -224,11 +226,11 @@ Both graders run automatically after answering. To rerun them manually:
 ```bash
 # Strict grading
 tools/video_mcp_v2/.venv/bin/python scripts/evaluation/grading/grade.py \
-  scripts/evaluation/results/expanded/agent_predictions_deepseek_volleyball_all4_02.jsonl
+  scripts/evaluation/results/expanded/agent_traces/deepseek_volleyball_all4_02/agent_predictions_deepseek_volleyball_all4_02.jsonl
 
 # MRA grading
 tools/video_mcp_v2/.venv/bin/python scripts/evaluation/grading/grade_lmms_eval.py \
-  scripts/evaluation/results/expanded/agent_predictions_deepseek_volleyball_all4_02.jsonl
+  scripts/evaluation/results/expanded/agent_traces/deepseek_volleyball_all4_02/agent_predictions_deepseek_volleyball_all4_02.jsonl
 ```
 
 For reusing particular completed stages or running final answering alone, see the

@@ -30,7 +30,7 @@ from storage import atomic_json, config, digest, ModelStore
 from verify_profile import verify
 from json_recovery import run_with_json_recovery
 from model_library import publication_audit, publish_downloads
-from model_quality import QUALITY_POLICY_VERSION, quality_for
+from model_quality import QUALITY_POLICY_VERSION, license_permits_use, quality_for
 from research_workflow import WORKFLOW_VERSION
 from web_research import RESEARCH_POLICY_VERSION
 
@@ -38,7 +38,8 @@ from web_research import RESEARCH_POLICY_VERSION
 def runnable(candidate):
     q = candidate.get('quality') or {}
     return (q.get('weights_status') == 'available' and bool(q.get('weights_citations'))
-            and q.get('inference_status') == 'documented' and bool(q.get('inference_citations')))
+            and q.get('inference_status') == 'documented' and bool(q.get('inference_citations'))
+            and license_permits_use(q))
 
 
 def select(probe, *, index=None, models=None, include_conditional=False):
@@ -140,7 +141,8 @@ def run(rows, out, settings, workers, timeout):
     for record in saved:
         if record.get('status') == 'complete':
             files = [f for model in record['models'] for f in model.get('files', [])]
-            if files and all(Path(f['local_path']).is_file() and digest(f['local_path']) == f['sha256'] for f in files):
+            weightless = all(m.get('code_only') for m in record['models'] if m.get('status') == 'complete')
+            if (files or weightless) and all(Path(f['local_path']).is_file() and digest(f['local_path']) == f['sha256'] for f in files):
                 completed.add(record['key'])
     pending = [r for r in rows if r['key'] not in completed]
     if not pending:
@@ -258,7 +260,8 @@ def main():
     tag = args.tag or 'model_downloads_' + datetime.now(ZoneInfo('America/New_York')).strftime('%Y%m%d_%H%M%S')
     if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*', tag):
         raise ValueError('TAG must be a safe directory name')
-    out = ROOT / 'scripts/evaluation/results/model_downloads' / tag
+    # VR_STAGE_OUT: an orchestrator's folder for this stage (default results/model_downloads/<TAG>).
+    out = Path(os.environ['VR_STAGE_OUT']) if os.environ.get('VR_STAGE_OUT') else ROOT / 'scripts/evaluation/results/model_downloads' / tag
     print(json.dumps(dict(storage=ModelStore(settings).status(), workers=workers, timeout_seconds=timeout,
         output=str(out / 'downloads.json'), selected=[dict(index=r['index'], models=[
             c['repository']['repo_id'] for c in r['candidates']]) for r in rows]), indent=2))

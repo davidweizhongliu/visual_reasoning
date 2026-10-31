@@ -60,6 +60,15 @@ with open(os.path.join(EVAL_DIR, "config_v2.yaml")) as f:
 #   DATASET=.../datasets/vstat TAG=full  ->  agent_predictions_astra_full.jsonl
 DATASET = os.environ.get("DATASET", config["agent_dataset"])
 VIDEO_TOOLS = os.environ.get("AGENT") == "deepseek" and os.environ.get("DEEPSEEK_VIDEO_TOOLS") == "1"
+# Ablation profile: the normal question prompt and the same tools, without workflow guidance,
+# evidence gate, reviewer or repair turns; the agent's own ANSWER line is scored.
+MINIMAL_GUIDANCE = os.environ.get("VR_MINIMAL_GUIDANCE") == "1"
+# Ledger profile: a blind visual pass first (DeepSeek's own shell and image tools, the bare
+# baseline's no-web patch, no video tools or external outputs) writes an itemized evidence
+# ledger; the tool-equipped pass then builds its own ledger from the tools, resolves every
+# disagreement against the original frames, and answers from the verified items.
+LEDGER = VIDEO_TOOLS and os.environ.get("VR_LEDGER") == "1"
+LEDGER_VISUAL_TIMEOUT = int(os.environ.get("VR_LEDGER_VISUAL_TIMEOUT", "1800"))
 TAG = os.environ.get("TAG", "video_tools_autonomous" if VIDEO_TOOLS else "")
 if VIDEO_TOOLS and not TAG:
     raise SystemExit("Set a nonempty TAG for video-tool evaluations to keep baseline results separate")
@@ -99,6 +108,12 @@ if RESULTS_SUBDIR:
 else:
     OUT = flat_out
 TRACE_DIR = os.path.join(trace_root, SLUG)
+if os.environ.get("VR_STAGE_OUT"):
+    # An orchestrator (expanded_pipeline.py --root) chose this run's folder.
+    TRACE_DIR = os.environ["VR_STAGE_OUT"]
+if os.environ.get("PREDICTIONS_IN_TRACE_DIR") == "1":
+    # One folder per run: predictions and grades live beside the run's traces.
+    OUT = os.path.join(TRACE_DIR, os.path.basename(flat_out))
 
 # Optional: restrict to one video (VIDEO=carousel-0003-pt2.mp4), a comma-separated
 # set of source tasks (TASKS="book,lego"), questions containing a substring
@@ -202,6 +217,12 @@ ANSWER_LINE = re.compile(r"^[ \t>*-]*ANSWER:\s*(.+?)\s*$", re.M)
 
 
 PROMPT_SUFFIX = (config["agents"][AGENT].get("prompt_suffix") or "").strip()
+# VR_PROMPT_EXTRA_FILE: a text file placed before the answer contract (after the tool text), e.g. the
+# Video-Index environment line. Unset, the prompt is unchanged.
+PROMPT_EXTRA = ""
+if os.environ.get("VR_PROMPT_EXTRA_FILE"):
+    with open(os.environ["VR_PROMPT_EXTRA_FILE"]) as f:
+        PROMPT_EXTRA = f.read().strip()
 
 
 def build_prompt(q, video_name):
@@ -593,6 +614,10 @@ def add_video_tools_prompt(prompt):
     )
     # A replica may supply its own introduction; existing harnesses retain theirs.
     evidence = getattr(tracking_workflow, "VIDEO_TOOLS_INTRO", evidence) + tracking_workflow.TRACKING_GUIDANCE
+    if MINIMAL_GUIDANCE:
+        evidence = ("Video tools (mcp__video__*) are available: frame and sequence inspection, dense scans, "
+                    "SAM3 segmentation/tracking, D4RT point tracking, audio proposals, and outputs of "
+                    "external models prepared for this video (external_model_catalog). Use any of them.")
     marker = "End your reply with a final line in exactly this form, nothing after it:"
     if marker not in prompt:
         raise ValueError("answer contract marker missing from prompt")
@@ -658,7 +683,7 @@ def stop_deepseek_process(proc):
         pass
 
 
-def run_deepseek(prompt, workdir, trace_path, video_name=None):
+def run_deepseek(prompt, workdir, trace_path, video_name=None, tools=None, patch=None, timeout=None):
     """DeepSeek Harness headless. stdout is the final message and stderr is
     diagnostics, but neither is the real record: the authoritative transcript is
     a zstd-compressed JSONL session log under DSH_HOME, carrying every reasoning
@@ -667,7 +692,13 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
 
     The full durable session log is decompressed next to the trace. Unlike
     bounded --json projections, it preserves complete tool payloads and reasoning.
+
+    tools/patch/timeout default to this run's VIDEO_TOOLS, DSH_PATCH and TIMEOUT; the
+    ledger profile's visual pass overrides them to run as the bare baseline.
     """
+    tools = VIDEO_TOOLS if tools is None else tools
+    patch = DSH_PATCH if patch is None else patch
+    timeout = TIMEOUT if timeout is None else timeout
     env = dict(os.environ)
     if DSH_HOME:
         env["DSH_HOME"] = DSH_HOME
@@ -686,9 +717,9 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
     })
 
     cmd = [CLI, "-y", DSH_PACKAGE, "--profile", "headless"]
-    if DSH_PATCH:
-        cmd += ["--patch", DSH_PATCH]
-    if VIDEO_TOOLS:
+    if patch:
+        cmd += ["--patch", patch]
+    if tools:
         python = os.environ.get("VR_VIDEO_PYTHON", os.path.join(DSH_VIDEO_TOOL_DIR, ".venv/bin/python"))
         if not os.path.isfile(python):
             raise RuntimeError("Video MCP environment is missing; see tools/video_mcp/README.md")
@@ -698,11 +729,11 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
     trace_dir = os.path.dirname(trace_path)
     stdout_path = os.path.join(trace_dir, "stdout.txt")
     stderr_path = os.path.join(trace_dir, "stderr.txt")
-    if VIDEO_TOOLS:
+    if tools:
         from evidence_repair import run_repair_loop
         if video_name is None:
             raise ValueError("Evidence repair requires the copied source video name")
-        raw, meta = run_repair_loop(cmd, prompt, workdir, trace_dir, env, TIMEOUT, video_name,
+        raw, meta = run_repair_loop(cmd, prompt, workdir, trace_dir, env, timeout, video_name,
                                     find_dsh_session, stop_deepseek_process, EVIDENCE_MAX_REPAIRS)
     else:
         cmd.append(prompt)
@@ -720,7 +751,7 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
             )
             # Watchdog rather than a deadline checked on output: a silently hung
             # run produces nothing to check against.
-            timer = threading.Timer(TIMEOUT, stop_deepseek_process, args=(proc,))
+            timer = threading.Timer(timeout, stop_deepseek_process, args=(proc,))
             timer.start()
             try:
                 stdout, _ = proc.communicate()
@@ -735,7 +766,7 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
         # already emitted, mark the timeout, and apply the unresolved-SAM3 guard below.
         killed = proc.returncode is not None and proc.returncode < 0
         if killed and not ANSWER_LINE.search(stdout or ""):
-            raise TimeoutError(f"killed after {TIMEOUT}s, no answer on stdout")
+            raise TimeoutError(f"killed after {timeout}s, no answer on stdout")
         if killed:
             meta["timed_out"] = True
         # A killed process exits non-zero (-9), so the generic failure check below
@@ -779,7 +810,7 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
         # Attested by the transcript rather than by what we asked for.
         "model_served": sorted(models) or None,
         "harness_package": DSH_PACKAGE,
-        "external_video_tools": VIDEO_TOOLS,
+        "external_video_tools": tools,
         "trace_complete": bool(session),
     })
     # Flash-series rates from config, not Astra's. Cache hits are ~50x cheaper
@@ -803,6 +834,104 @@ RUNNERS = {"fable": run_claude, "astra": run_codex, "deepseek": run_deepseek}
 write_lock = threading.Lock()
 out_file = open(OUT, "a")
 counter = {"n": 0}
+
+
+LEDGER_FORMAT = (
+    'a JSON object {"answer": <your answer>, "items": [...], "excluded": [...], "coverage": [...]}. '
+    '"items" lists every piece of evidence the answer rests on: for a count, one item per counted '
+    'occurrence; otherwise one item per observation that decides the answer. Each item has "id", '
+    '"start_s", "end_s", "what" (the occurrence), "who" (which person or object, by visible appearance '
+    'and position), "frames_checked" (timestamps actually viewed) and "confidence" (high, medium or '
+    'low). "excluded" lists candidate occurrences that were examined and rejected, with the reason. '
+    '"coverage" lists the time ranges inspected and the frame spacing used.'
+)
+VISUAL_LEDGER_GUIDANCE = (
+    "Before your final line, write evidence_ledger.json in your working directory: "
+    + LEDGER_FORMAT + " Your answer must be what the items support."
+)
+LEDGER_RECONCILE_GUIDANCE = (
+    "visual_ledger.json in your working directory is an evidence ledger from an independent pass "
+    "that watched this video without these tools, in this format: " + LEDGER_FORMAT + " It may be "
+    "badly wrong: missed or invented items, wrong identities, gaps between the frames it sampled. "
+    "Do not anchor on its answer.\n"
+    "1. From the tool outputs, write tool_ledger.json in the same format. First check each tool's "
+    "output on this video for signs of failure (no or few detections where the objects are visible, "
+    "frequent identity switches, tracks covering little of the video). Output from a failing tool is "
+    "not evidence, and agreement with the visual ledger does not make it reliable.\n"
+    "2. Match items between the two ledgers by time and identity.\n"
+    "3. Resolve every unmatched item, and every matched item whose identity or details disagree, by "
+    "viewing the original frames (and the tool's overlay where there is one) around that time. Where "
+    "the ledgers disagree on many items, also inspect stretches of video that neither covered closely.\n"
+    "4. Write final_ledger.json in the same format with only verified items, each noting which "
+    "ledger(s) had it and the frames you checked. Answer from final_ledger.json, not from either "
+    "ledger's answer."
+)
+LEDGER_MISSING_GUIDANCE = (
+    "An independent pass without these tools did not produce an evidence ledger for this video. "
+    "From the tool outputs, write tool_ledger.json in this format: " + LEDGER_FORMAT + " First check "
+    "each tool's output on this video for signs of failure (no or few detections where the objects "
+    "are visible, frequent identity switches, tracks covering little of the video); output from a "
+    "failing tool is not evidence. Verify every item against the original frames, write the verified "
+    "items to final_ledger.json in the same format, and answer from final_ledger.json."
+)
+LEDGER_FILES = ("tool_ledger.json", "final_ledger.json")
+LEDGER_MAX_BYTES = 1_000_000
+
+
+def add_before_contract(prompt, text):
+    marker = "End your reply with a final line in exactly this form, nothing after it:"
+    if marker not in prompt:
+        raise ValueError("answer contract marker missing from prompt")
+    return prompt.replace(marker, f"{text}\n\n{marker}", 1)
+
+
+def read_ledger(path):
+    """A ledger the agent wrote, as text, or None; it stays the agent's own (unvalidated) claim."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > LEDGER_MAX_BYTES:
+        return None
+    return path.read_text(errors="replace")
+
+
+def run_visual_ledger(q, video_name, source_video, trace_dir):
+    """Ledger profile, first pass: the bare baseline's agent (shell and image tools, no web,
+    no video tools, no external outputs) in its own workspace, asked for an evidence ledger.
+    Its trace goes under <trace_dir>/visual_pass/; returns the ledger text and a summary."""
+    visual_dir = os.path.join(trace_dir, "visual_pass")
+    os.makedirs(visual_dir, exist_ok=True)
+    workdir = os.path.join(TMP_DIR, f"{AGENT}_visual_{uuid.uuid4().hex}")
+    os.makedirs(workdir)
+    summary, ledger, events = {}, None, []
+    trace_jsonl = os.path.join(visual_dir, "events.jsonl")
+    started = time.monotonic()
+    try:
+        shutil.copy2(source_video, os.path.join(workdir, video_name))
+        prompt = add_before_contract(build_prompt(q, video_name), VISUAL_LEDGER_GUIDANCE)
+        Path(visual_dir, "initial_prompt.txt").write_text(prompt + "\n")
+        events, raw, run_meta = run_deepseek(prompt, workdir, trace_jsonl, tools=False,
+                                             patch=os.path.join(EVAL_DIR, "dsh_noweb.yml"),
+                                             timeout=LEDGER_VISUAL_TIMEOUT)
+        matches = ANSWER_LINE.findall(raw)
+        summary.update(answer=matches[-1].strip() if matches else None,
+                       **{k: run_meta.get(k) for k in ("usage", "images_viewed", "cost_usd_offpeak",
+                                                       "cost_usd_peak", "trace_session", "timed_out")})
+        ledger = read_ledger(Path(workdir) / "evidence_ledger.json")
+        if ledger is None:
+            summary["error"] = "no evidence_ledger.json written"
+        else:
+            Path(visual_dir, "evidence_ledger.json").write_text(ledger)
+    except Exception as e:
+        summary["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    summary["wall_seconds"] = round(time.monotonic() - started, 1)
+    header = (f"{AGENT} / {MODEL} | {video_name} | {q['source_task']} | ledger visual pass\n"
+              f"Q: {q['question']}\n"
+              f"gold: {q['answer']!r}"
+              + (f"\nERROR: {summary['error']}" if summary.get("error") else ""))
+    with open(os.path.join(visual_dir, "transcript.txt"), "w") as f:
+        f.write(render_trace(events, header))
+    return ledger, summary
 
 
 def evaluate(q):
@@ -832,6 +961,15 @@ def evaluate(q):
         prompt = add_staged_results_prompt(build_prompt(q, video_name), staged)
         if VIDEO_TOOLS:
             prompt = add_video_tools_prompt(prompt)
+        if PROMPT_EXTRA:
+            prompt = add_before_contract(prompt, PROMPT_EXTRA)
+        if LEDGER:
+            ledger, meta["visual_pass"] = run_visual_ledger(q, video_name, source_video, trace_dir)
+            if ledger is None:
+                prompt = add_before_contract(prompt, LEDGER_MISSING_GUIDANCE)
+            else:
+                (Path(workdir) / "visual_ledger.json").write_text(ledger)
+                prompt = add_before_contract(prompt, LEDGER_RECONCILE_GUIDANCE)
         (Path(trace_dir) / 'initial_prompt.txt').write_text(prompt + '\n')
         if VIDEO_TOOLS:
             events, raw, run_meta = run_deepseek(prompt, workdir, trace_jsonl, video_name)
@@ -896,6 +1034,12 @@ def evaluate(q):
                 meta['harness_v2'] = preserve_v2(workdir, trace_dir)
             except (OSError, ValueError, KeyError) as exc:
                 meta['video_evidence_log_error'] = 'V2 preservation failed: ' + str(exc)
+        if LEDGER:
+            for name in LEDGER_FILES:
+                ledger = read_ledger(Path(workdir) / name)
+                if ledger is not None:
+                    (Path(trace_dir) / name).write_text(ledger)
+            meta["ledgers_written"] = [n for n in LEDGER_FILES if (Path(trace_dir) / n).is_file()]
         shutil.rmtree(workdir, ignore_errors=True)
 
     if SAM3_WAIT_SECONDS:
@@ -907,8 +1051,9 @@ def evaluate(q):
                               + ", ".join(unresolved) if unresolved else
                               "SAM3AuditError: unable to verify the SAM3 request audit")
 
-    if VIDEO_TOOLS and (meta.get("evidence_gate", {}).get("status") not in {"accepted", "accepted_with_uncertainty"}
-                        or meta.get("video_evidence_log_error")):
+    if VIDEO_TOOLS and not MINIMAL_GUIDANCE and (
+            meta.get("evidence_gate", {}).get("status") not in {"accepted", "accepted_with_uncertainty"}
+            or meta.get("video_evidence_log_error")):
         meta["evidence_unresolved"] = True
         error = error or ("EvidenceUnresolved: " + json.dumps(meta.get("evidence_gate", {})))
 

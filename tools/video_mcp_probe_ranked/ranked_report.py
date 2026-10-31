@@ -45,6 +45,9 @@ with the chosen tool; it is not another fallback. Record unresolved_gaps explici
 comparison_summary must justify the testing order or the decision not to select a
 candidate. Missing documentation is uncertainty, not evidence that retraining is
 necessary or that the model will fail. No downloads, installs or inference occur.
+cache_check records, for this task, what model_library_capability returned for each
+of its capabilities and what you decided (verified as a candidate, kept as a
+complement, or not used and why), including for use_current_tools tasks.
 '''
 
 
@@ -75,6 +78,7 @@ class RequirementPlan(StrictModel):
     complementary_tools: list[ComplementaryTool]
     comparison_summary: str = Field(min_length=1)
     unresolved_gaps: list[str]
+    cache_check: str = ''
 
 
 class ProbeReport(BaseReport):
@@ -86,6 +90,12 @@ def validate_plans(report):
     plan_ids = [p.requirement_id for p in report.requirement_plans]
     if len(plan_ids) != len(set(plan_ids)) or set(plan_ids) != set(requirements):
         raise ValueError('Provide exactly one testing plan for every requirement')
+    from model_library import configured
+    if configured() is not None:
+        missing = [p.requirement_id for p in report.requirement_plans if not p.cache_check.strip()]
+        if missing:
+            raise ValueError('Record each task\'s model_library_capability result and decision in cache_check: '
+                             + ', '.join(missing))
     candidates = {c.repository_id: c for c in report.external_candidates}
     if len(candidates) != len(report.external_candidates):
         raise ValueError('Candidate repository IDs must be unique')

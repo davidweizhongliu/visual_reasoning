@@ -13,6 +13,9 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+# Finished jobs would start a background env-store linker inside each test's temporary folder.
+os.environ['VR_MODEL_BUILDER_ENV_STORE'] = 'off'
+
 from model_builder_jobs import ModelBuilderJobs, validate_adapter
 from model_builder_worker import infer, sha256, write_json
 from repository_browser import RepositoryBrowser

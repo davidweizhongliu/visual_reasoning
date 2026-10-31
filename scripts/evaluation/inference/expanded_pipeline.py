@@ -150,12 +150,18 @@ def execute(args, cfg, selected, out):
     env.pop('VR_RESEARCH_CACHE', None)
     if cfg.get('research_cache'):
         env['VR_RESEARCH_CACHE'] = cfg['research_cache']
-    for key in ('VIDEO','TASKS','QGREP','LIMIT','RECOVER_TRACE','EVAL_INDICES','VR_EXTERNAL_REPORT','DRY_RUN'):
+    for key in ('VIDEO','TASKS','QGREP','LIMIT','RECOVER_TRACE','EVAL_INDICES','VR_EXTERNAL_REPORT','DRY_RUN','VR_STAGE_OUT'):
         env.pop(key,None)
     env.update(DATASET=cfg['dataset'],WORKERS=str(cfg['workers']),
                EXPANDED_INDICES=','.join(str(r['index']) for r in selected))
 
+    # --root keeps every stage in one folder: research/, downloads/, inference/, answer/.
+    root=getattr(args,'root',None)
+    stage_dir=lambda name:out/name if root else None
+
     def command(name,argv,extra_env=None):
+        folder=dict(probe='research',download='downloads',inference='inference',answer='answer').get(name)
+        if root and folder:extra_env=dict(extra_env or {},VR_STAGE_OUT=str(stage_dir(folder)))
         state['stages'][name]=dict(status='running',command=[str(s) for s in argv],started_at=datetime.now(timezone.utc).isoformat())
         write_json(run_path,state);print(name+': running',flush=True)
         log=out/(name+'.log')
@@ -167,7 +173,7 @@ def execute(args, cfg, selected, out):
         return code
 
     keys={r['key'] for r in selected}
-    probe=report_path(args.probe,'reports.json') if args.probe else EVAL/'results/requirements_probe'/f'{args.tag}_probe'/'reports.json'
+    probe=report_path(args.probe,'reports.json') if args.probe else (stage_dir('research') or EVAL/'results/requirements_probe'/f'{args.tag}_probe')/'reports.json'
     if not args.probe:
         if command('probe',[PYTHON,EVAL/'inference/expanded_probe.py'],
                    dict(TAG=f'{args.tag}_probe',TIMEOUT=str(cfg['timeouts']['probe']))):
@@ -191,7 +197,7 @@ def execute(args, cfg, selected, out):
         if str(exc).startswith('No selected shortlisted models.'):chosen=[]
         else:raise
     expected={r['key']:{c['repository_id'] for c in r['candidates']} for r in chosen}
-    download=report_path(args.downloads,'downloads.json') if args.downloads else EVAL/'results/model_downloads'/f'{args.tag}_downloads'/'downloads.json'
+    download=report_path(args.downloads,'downloads.json') if args.downloads else (stage_dir('downloads') or EVAL/'results/model_downloads'/f'{args.tag}_downloads')/'downloads.json'
     if chosen and not args.downloads:
         command('download',[PYTHON,EVAL/'inference/model_downloads.py','--probe',projection,
             '--config',cfg['download_config'],'--workers',cfg['workers'],'--timeout',cfg['timeouts']['download'],
@@ -202,7 +208,7 @@ def execute(args, cfg, selected, out):
     inputs=out/'inference_inputs.json'
     if inputs.exists() and read_rows(inputs)!=prepared:raise ValueError('Acquisition results changed; use a new pipeline tag')
     write_json(inputs,prepared)
-    inference=report_path(args.inference,'inference.json') if args.inference else EVAL/'results/model_inference'/f'{args.tag}_inference'/'inference.json'
+    inference=report_path(args.inference,'inference.json') if args.inference else (stage_dir('inference') or EVAL/'results/model_inference'/f'{args.tag}_inference')/'inference.json'
     if prepared and not args.inference:
         # Resolve configuration paths before writing a per-run snapshot.
         original=Path(cfg['inference_config']); raw=yaml.safe_load(original.read_text())
@@ -219,7 +225,7 @@ def execute(args, cfg, selected, out):
     if command('answer',[PYTHON,EVAL/'inference/expanded_evaluation.py','--inference',handoff,
         '--dataset',cfg['dataset'],'--workers',cfg['workers'],'--timeout',cfg['timeouts']['answer'],'--tag',args.tag]):
         raise ValueError('Answering needs attention; see answer.log and saved traces')
-    predictions=EVAL/'results/expanded'/f'agent_predictions_deepseek_{args.tag}.jsonl'
+    predictions=(stage_dir('answer') or EVAL/'results/expanded/agent_traces'/f'deepseek_{args.tag}')/f'agent_predictions_deepseek_{args.tag}.jsonl'
     for label,script in [('strict','grade.py'),('mra','grade_lmms_eval.py')]:
         if cfg['grading'].get(label,False):
             if command('grade_'+label,[PYTHON,EVAL/'grading'/script,predictions]):raise ValueError('Grading failed: '+label)
@@ -238,6 +244,7 @@ def main():
     p.add_argument('--downloads',type=Path,help='Reuse completed download directory/report')
     p.add_argument('--inference',type=Path,help='Reuse completed inference directory/report')
     p.add_argument('--tag',default=os.environ.get('TAG'))
+    p.add_argument('--root',type=Path,help='Keep the run state and every stage in this folder (default: results/<stage>/<TAG> per stage)')
     p.add_argument('--dry-run',action='store_true')
     args=p.parse_args();cfg=settings(args.config)
     if args.research_cache: cfg['research_cache']=str(args.research_cache.expanduser().resolve())
@@ -254,7 +261,7 @@ def main():
         covered={r['key'] for r in read_rows(report_path(args.probe,'reports.json'))}
         selected=[r for r in selected if r['key'] in covered]
     if not selected:raise ValueError('No matching questions')
-    out=EVAL/'results/expanded_pipeline'/args.tag
+    out=args.root.expanduser().resolve() if args.root else EVAL/'results/expanded_pipeline'/args.tag
     print(json.dumps(dict(tag=args.tag,questions=len(selected),indices=[r['index'] for r in selected],
         workers=cfg['workers'],research_cache=cfg.get('research_cache'),stages=['probe','download','inference','answer','grading'],
         reused=[k for k in ('probe','downloads','inference') if getattr(args,k)],output=str(out)),indent=2),flush=True)

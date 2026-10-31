@@ -25,6 +25,20 @@ FORBIDDEN = re.compile(r'(?<![a-z0-9])(?:fable(?:_test_data)?|vstat[a-z_]*|answe
                        r'ground[-_ ]?truth|qa[-_ ]?annotations?)(?![a-z0-9])', re.I)
 DATASET = re.compile(r'(?<![a-z0-9])(?:datasets?|annotations?|labels|answer[-_ ]?keys?|'
                      r'ground[-_ ]?truth|test[-_ ]?data|qa[-_ ]?pairs)(?![a-z0-9])', re.I)
+# Search queries: models are routinely described by their training data ("COCO dataset",
+# "keypoint annotations"), so only answer-key style terms block a query; dataset pages and
+# cards found by a search are still filtered by title, URL and content.
+QUERY_DATASET = re.compile(r'(?<![a-z0-9])(?:answer[-_ ]?keys?|ground[-_ ]?truth|test[-_ ]?data|'
+                           r'qa[-_ ]?pairs)(?![a-z0-9])', re.I)
+# Extensionless repository files that are documentation or build text, never data.
+READABLE_NAMES = re.compile(r'^(?:license|licence|copying|notice|dockerfile|makefile|readme|citation|'
+                            r'authors|changelog|model_card|requirements)(?:[._-][a-z0-9._-]*)?$|^\.git(?:modules|attributes)$', re.I)
+
+
+def arxiv_key(url):
+    """One identity for the abs/pdf/html/versioned forms of an arXiv paper, else the URL itself."""
+    m = re.match(r'https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/?$', url, re.I)
+    return 'arxiv:' + m.group(1) if m else url
 VIDEO_ID = re.compile(r'\b[a-z][a-z_-]*[-_]\d{3,}[-_]pt\d+\b', re.I)
 BLOCKED_URL_PREFIXES = ('https://vision-x-nyu.github.io/vstat-site',
     'https://github.com/vision-x-nyu/vstat',
@@ -35,6 +49,10 @@ BLOCKED_URL_PREFIXES = ('https://vision-x-nyu.github.io/vstat-site',
 BLOCKED_EXTENSIONS = {'.csv', '.tsv', '.jsonl', '.parquet', '.arrow', '.zip', '.tar', '.gz',
     '.7z', '.pt', '.pth', '.ckpt', '.safetensors', '.onnx', '.bin', '.npz', '.npy',
     '.mp4', '.webm', '.mov', '.avi', '.mp3', '.wav'}
+# Source files of an opened, pinned model repository. A word like "dataset" in their path names
+# the repository's own data-loading code (e.g. src/dataloaders/dataset_loader.py), not benchmark
+# data, so only the evaluation-specific checks apply to them; .md/.txt/.rst keep the dataset rule.
+CODE_SUFFIXES = {'.py', '.yaml', '.yml', '.toml', '.cfg', '.sh'}
 BLOCKED_HOSTS = {'kaggle.com', 'www.kaggle.com', 'datasetsearch.research.google.com',
     'universe.roboflow.com',
     'r.jina.ai', 'webcache.googleusercontent.com', 'web.archive.org', 'translate.google.com',
@@ -82,16 +100,21 @@ class ResearchPolicy:
         if dataset_title and DATASET.search(value):
             raise ResearchBlocked('Dataset/annotation pages and searches are blocked')
 
+    def check_repository_path(self, path):
+        self.check_text(path, dataset_title=Path(normalized(path)).suffix not in CODE_SUFFIXES)
+
     def query(self, query):
         if not isinstance(query, str) or not 3 <= len(query.strip()) <= 400:
             raise ValueError('Use a model-research query of 3..400 characters')
-        self.check_text(query, dataset_title=True)
+        self.check_text(query)
+        if QUERY_DATASET.search(normalized(query)):
+            raise ResearchBlocked('Answer-key/ground-truth searches are blocked; search for model capabilities instead')
         # Validate URLs supplied as search operands as well as normal prose.
         for url in re.findall(r'https?://\S+', query):
             self.url(url)
         return query.strip()
 
-    def url(self, url):
+    def url(self, url, *, repository_code=False):
         if not isinstance(url, str) or len(url) > 2048:
             raise ResearchBlocked('Invalid research URL')
         self.check_text(url)
@@ -112,7 +135,8 @@ class ResearchPolicy:
         if address and not address.is_global:
             raise ResearchBlocked('Private addresses are blocked')
         path = normalized(parsed.path)
-        if DATASET.search(path) or DATASET.search(normalized(parsed.query)):
+        code = repository_code and Path(path).suffix in CODE_SUFFIXES
+        if (DATASET.search(path) and not code) or DATASET.search(normalized(parsed.query)):
             raise ResearchBlocked('Dataset/annotation URLs are blocked')
         if Path(path).suffix in BLOCKED_EXTENSIONS:
             raise ResearchBlocked('Data, media, weights and archives cannot be downloaded by the probe')
@@ -137,13 +161,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch_public(policy, url, *, headers=None, max_bytes=MAX_BYTES):
+def fetch_public(policy, url, *, headers=None, max_bytes=MAX_BYTES, repository_code=False):
     """Bounded GET; never send ambient API credentials to public pages."""
     original_host = urlsplit(url).hostname
     redirects = []
     opener = build_opener(NoRedirect())
     for _ in range(6):
-        url = policy.url(url)
+        url = policy.url(url, repository_code=repository_code)
         policy.public_address(url)
         request_headers = {'User-Agent': 'visual-reasoning-model-research/1',
                            'Accept': 'text/html, text/plain, application/pdf;q=0.9, */*;q=0.1',

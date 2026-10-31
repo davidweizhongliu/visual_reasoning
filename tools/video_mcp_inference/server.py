@@ -23,7 +23,8 @@ def create_server(workspace):
     research = stage.research
     server = FastMCP('video', instructions=GUIDANCE + (
         '\nFor already selected models, call model_library_recipes before repeating setup research. '
-        'Cached documents and adapter recipes are dated references; verify the exact checkpoint and current input fit.'
+        'Cached documents and adapter recipes are dated references; verify the exact checkpoint and current input fit. '
+        'An integration_attempt entry is an earlier UNFINISHED recipe with its last error: start from it and fix that error.'
         if configured() else ''))
     register_selected_library(server, research, stage.models)
 
@@ -83,9 +84,13 @@ def create_server(workspace):
         citations: list[Citation], dependency_repository_ids: list[str] | None = None,
         packages: list[str] | None = None, editable_repositories: list[str] | None = None,
         requirement_files: list[dict] | None = None, requires_cuda: bool = False,
-        environment: dict | None = None, input_requests: list[str] | None = None) -> dict:
+        environment: dict | None = None, input_requests: list[str] | None = None,
+        start_frame: int | None = None, frame_step: int | None = None) -> dict:
         """Submit an adapter for ONE selected model using its verified cached weights.
         See inference_catalog for the CLI, predictions.json contract and frame interval.
+        With validation_frames > 0 the run covers a validation window of at most that many
+        frames from start_frame (default: interval start) every frame_step frames; the
+        answering agent reruns the prepared adapter on the spans it needs.
         Explain checkpoint compatibility, preprocessing, temporal alignment and output
         transforms, citing read instructions. Dependencies must be documentation-linked
         repositories; packages are PyPI names/version constraints, no URLs. Requirements
@@ -104,7 +109,7 @@ def create_server(workspace):
         return stage.submit(repository_id, adapter_code, integration_notes,
             [c.model_dump() for c in citations], dependency_repository_ids, packages,
             editable_repositories, requirement_files, requires_cuda, environment=environment,
-            input_requests=input_requests)
+            input_requests=input_requests, start_frame=start_frame, frame_step=frame_step)
 
     @server.tool()
     def model_inference_status(request_id: str, wait_seconds: float = 30) -> dict:
@@ -122,12 +127,15 @@ def create_server(workspace):
         return stage.results(request_id, offset, limit)
 
     @server.tool(structured_output=False)
-    def model_inference_inspect(request_id: str, frame_indices: list[int], roi: list[int] | None = None) -> list:
-        """Pair 1..8 processed frames' numerical predictions with clean source images.
-        Inspect easy and difficult samples across the interval. Returned inspection IDs
-        support validation; numbers alone are not evidence of correct target identity.
+    def model_inference_inspect(request_id: str, frame_indices: list[int], roi: list[int] | None = None,
+                                zoom: float = 2) -> list:
+        """Show 1..8 processed frames clean beside the same frames with the predictions drawn
+        (boxes, points, skeletons, lines; colour per model track id), plus the JSON.
+        roi crops (source pixels) and zoom magnifies. Inspect easy and difficult samples
+        across the interval. Returned inspection IDs support validation; a drawn
+        prediction is still a hypothesis, judge it against the clean panel.
         """
-        return [item for metadata, jpeg in stage.inspect(request_id, frame_indices, roi)
+        return [item for metadata, jpeg in stage.inspect(request_id, frame_indices, roi, zoom)
                 for item in (json.dumps(metadata), Image(data=jpeg, format='jpeg'))]
 
     @server.tool()

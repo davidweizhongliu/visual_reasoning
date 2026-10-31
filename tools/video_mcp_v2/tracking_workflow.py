@@ -35,9 +35,11 @@ For non-count tasks use relevant states/measurements; event counting is not mand
 4. submit_evidence_answer computes counts/sums/means/differences/ratios from selected
 rows; manual answers cover MCQ and other tasks. For count tasks supply count_summary
 using the fields above directly to submit_evidence_answer. operation=count returns
-the included subtotal. If completeness is uncertain, operation=count_estimate returns
-count_summary.estimated_total and labels it as an estimate while preserving the subtotal
-and uncertain/excluded candidates. Explain an unchanged estimate too. Do not promote
+the included subtotal; aim for it to be the complete, exact count of the enumerated
+interval. Only if specific events remain genuinely unresolvable after enumeration,
+operation=count_estimate returns count_summary.estimated_total and labels it as an
+estimate while preserving the subtotal and uncertain/excluded candidates; sampling
+and extrapolation are not a reason to estimate. Explain an unchanged estimate too. Do not promote
 an uncertain candidate just to make the arithmetic equal the estimate.
 Explain coverage, remaining uncertainty,
 confidence and alternative interpretations. End with exactly its returned ANSWER line.

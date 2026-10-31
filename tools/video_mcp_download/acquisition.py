@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 import re
 import threading
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +34,22 @@ GitHub/HF file give source_repository_id and path instead. Use the upstream
 documented filename as filename (basename only). Available checksums should be
 included as expected_sha256. The catalog supplies the operator's fixed storage
 folder and TOTAL limit. Do not invent paths, links, IDs, commands or checksums.
+Weights published as GitHub release assets (READMEs saying "see Releases", or files
+that "download automatically from the latest release") are listed, with exact URLs
+and SHA-256, by model_repository_releases: pass the selected repository_id, or a
+document_id and a github.com repository/releases link from that document. A
+documented Google Drive FOLDER link is listed file by file with
+documentation_drive_folder; cite the listing for the file you need. If the
+documentation states the method needs no downloaded weights (e.g. a tracker or
+algorithm that is not trained) and only optional weights are unavailable, record
+model_download_code_only with that verbatim statement instead of a blocker.
+Each plan cites the license covering the files it fetches: the selected
+repository's LICENSE (or model card terms) and, for weights published by another
+project (e.g. a backbone checkpoint from its own release), that project's license,
+read by following the documentation link. Open-source licenses and non-commercial
+research terms permit use. If the weights are "all rights reserved", reference
+only, require permission/acceptance, or no license is found, record
+model_download_blocked; public availability is not permission.
 Start the saved plan using model_download_start; poll model_download_status with
 wait_seconds up to 20 until terminal. Downloads use a shared store and re-use
 verified files from earlier questions. Never claim a download succeeded until
@@ -62,6 +78,14 @@ class Artifact(BaseModel):
     path: str | None = None
     url: str | None = None
     expected_sha256: str | None = None
+
+
+class License(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=200)
+    covers: str = Field(min_length=1, max_length=1000)
+    document_id: str
+    quote: str = Field(min_length=8, max_length=3000)
 
 
 class DownloadResearch(ProbeResearch):
@@ -110,6 +134,93 @@ class DownloadResearch(ProbeResearch):
             raise ValueError('Documentation URL must occur in a previously read selected repository document')
         return super().web_read(url, doc['repository_id'])
 
+    def _save_listing(self, repository_id, url, title, lines, links, **extra):
+        """Save a tool-generated listing as citable documentation of its owning repository."""
+        from document_access import document_page
+        content = title + '\n\n' + '\n'.join(lines)
+        self.policy.content(content, title)
+        digest_ = hashlib.sha256(content.encode()).hexdigest()
+        key = 'D' + hashlib.sha256((repository_id + url + digest_).encode()).hexdigest()[:20]
+        doc = dict(document_id=key, repository_id=repository_id, url=url, path=url, title=title,
+                   content=content, sha256=digest_, links=links,
+                   retrieved_at=datetime.now(timezone.utc).isoformat(), **extra)
+        data = self._read(); data['documents'][key] = doc
+        data['history'].append(dict(action='listing', document_id=key, url=url))
+        self._save(data)
+        return document_page(doc)
+
+    def releases(self, repository_id='', document_id='', url=''):
+        """GitHub release assets of a selected repository or a GitHub repository its documents link."""
+        if document_id:
+            doc = self._document(document_id)
+            if url not in doc.get('links', []):
+                raise ValueError('The GitHub link must occur in the cited document')
+            # Any documented link into a GitHub repository identifies that repository.
+            match = re.match(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#]|$)', url)
+            if not match:
+                raise ValueError('Use a documented github.com link into the repository')
+            owner, source = doc['repository_id'], match.group(1)
+        else:
+            repo = self._repo(self._read(), repository_id)
+            if repo['kind'] != 'github':
+                raise ValueError('Releases exist only for GitHub repositories')
+            owner, source = repository_id, repo['repo_id']
+        releases = self._request_json(f'https://api.github.com/repos/{source}/releases?per_page=30')
+        if not isinstance(releases, list):
+            raise ValueError('Unexpected GitHub releases response')
+        lines, links, sha256 = [], [], {}
+        for release in releases:
+            if release.get('draft'):
+                continue
+            assets = [a for a in release.get('assets', [])
+                      if PurePosixPath(a.get('name', '').lower()).suffix in ARTIFACT_SUFFIXES]
+            if not assets:
+                continue
+            lines.append(f"## Release {release.get('tag_name')} ({release.get('name') or ''}), "
+                         f"published {release.get('published_at')}{', prerelease' if release.get('prerelease') else ''}")
+            body = ' '.join((release.get('body') or '').split())[:600]
+            if body:
+                lines.append('Notes: ' + body)
+            for asset in assets[:300]:
+                link = asset['browser_download_url']
+                digest_ = (asset.get('digest') or '').removeprefix('sha256:')
+                digest_ = digest_ if re.fullmatch('[0-9a-f]{64}', digest_) else None
+                lines.append(f"- {asset['name']} | {asset['size']} bytes | sha256 {digest_ or 'not published'} | {link}")
+                links.append(link)
+                if digest_:
+                    sha256[link] = digest_
+        if not links:
+            raise ValueError(f'{source} publishes no model/config release assets')
+        return self._save_listing(owner, f'https://github.com/{source}/releases',
+                                  f'GitHub release assets of {source}', lines, links[:600], asset_sha256=sha256)
+
+    def drive_folder(self, document_id, url, depth=3):
+        """File-level links of a public Google Drive folder that the cited document links."""
+        from web_research import fetch_public
+        doc = self._document(document_id)
+        if url not in doc.get('links', []):
+            raise ValueError('The Drive folder link must occur in the cited document')
+        match = re.search(r'/folders/([A-Za-z0-9_-]{10,200})', urlsplit(url).path)
+        if urlsplit(url).hostname != 'drive.google.com' or not match:
+            raise ValueError('Use a documented drive.google.com/drive/folders/... link')
+        entry = re.compile(r'<div class="flip-entry" id="entry-([A-Za-z0-9_-]+)".*?<a href="([^"]+)"'
+                           r'.*?<div class="flip-entry-title">([^<]*)</div>', re.S)
+        lines, links = [], []
+        def walk(folder, prefix, level):
+            raw, _, _, _ = fetch_public(self.policy, 'https://drive.google.com/embeddedfolderview?id=' + folder)
+            for item, href, name in entry.findall(raw.decode('utf-8', errors='replace')):
+                name = name.strip()
+                if '/folders/' in href:
+                    if level < depth and len(links) < 200:
+                        walk(item, prefix + name + '/', level + 1)
+                elif len(links) < 200:
+                    link = f'https://drive.google.com/file/d/{item}/view'
+                    lines.append(f'- {prefix}{name} | {link}'); links.append(link)
+        walk(match.group(1), '', 1)
+        if not links:
+            raise ValueError('The folder is not public or lists no files')
+        return self._save_listing(doc['repository_id'], url, f'Google Drive folder listing ({url})', lines, links)
+
 
 class Downloads:
     def __init__(self, workspace, settings=None):
@@ -131,7 +242,8 @@ class Downloads:
         return dict(storage=self.store.status(), models=list(self.selected.values()),
                     saved_documents=[{k: d.get(k) for k in ('document_id', 'repository_id', 'path')}
                         for d in data['documents'].values() if d.get('repository_id') in self.research.allowed()],
-                    supported='Pinned HF/GitHub files and documented HTTPS/Google Drive file links; no setup or inference')
+                    supported='Pinned HF/GitHub files, GitHub release assets, documented HTTPS/Google Drive file links '
+                              '(Drive folders via documentation_drive_folder); no setup or inference')
 
     def _artifact(self, artifact):
         a = Artifact.model_validate(artifact).model_dump()
@@ -155,6 +267,11 @@ class Downloads:
             if a['url'] not in doc.get('links', []):
                 raise ValueError('Artifact URL must occur exactly in the cited document')
             url = self.transport.policy.url(a['url'])
+            # Release listings carry GitHub's own asset digests; use them for verification.
+            published = doc.get('asset_sha256', {}).get(a['url'])
+            if published and sha and sha != published:
+                raise ValueError('Checksum disagrees with the published release asset digest')
+            sha = published or sha
             # Public Drive IDs are resolved by the downloader, never guessed by the agent.
             from transport import drive_id
             drive_id(url)
@@ -193,13 +310,23 @@ class Downloads:
         return dict(**a, source=source, expected_bytes=size, verified_sha256=sha,
                     documentation=dict(url=doc.get('url'), sha256=doc['sha256'], quote=a['quote']))
 
-    def plan(self, repository_id, checkpoint, rationale, artifacts):
+    def _license(self, value):
+        value = License.model_validate(value).model_dump()
+        doc = self.research._document(value['document_id'])
+        if ' '.join(value['quote'].split()) not in ' '.join(doc['content'].split()):
+            raise ValueError('License citation must match text in the saved documentation')
+        return dict(value, url=doc.get('url'))
+
+    def plan(self, repository_id, checkpoint, rationale, artifacts, licenses):
         if repository_id not in self.selected:
             raise ValueError('Only operator-selected probe candidates may be downloaded')
         if not checkpoint.strip() or not rationale.strip() or len(checkpoint) > 300 or len(rationale) > 6000:
             raise ValueError('Specify a checkpoint and why its documented variant fits the requirement')
         if not 1 <= len(artifacts) <= 100:
             raise ValueError('Select 1..100 required weights/config files')
+        if not 1 <= len(licenses) <= 10:
+            raise ValueError('Cite the license(s) permitting use of the downloaded files')
+        licenses = [self._license(x) for x in licenses]
         values = [self._artifact(a) for a in artifacts]
         if not any(a['role'] == 'weights' for a in values):
             raise ValueError('A plan must include weights, not just documentation/config')
@@ -208,7 +335,7 @@ class Downloads:
         candidate = self.selected[repository_id]
         value = dict(repository_id=repository_id, model=candidate['repository']['repo_id'],
                      repository=candidate['repository'], checkpoint=checkpoint, rationale=rationale,
-                     artifacts=values, inference_executed=False)
+                     artifacts=values, licenses=licenses, inference_executed=False)
         key = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
         with self.lock:
             data = self._read()
@@ -255,8 +382,7 @@ class Downloads:
             atomic_json(self.path, data)
 
     def status(self, plan_id, wait_seconds=0):
-        if not 0 <= wait_seconds <= 20:
-            raise ValueError('wait_seconds must be 0..20')
+        wait_seconds = min(20, max(0, wait_seconds))  # clamp: one call waits at most 20 s
         thread = self.threads.get(plan_id)
         if thread:
             thread.join(wait_seconds)
@@ -279,6 +405,29 @@ class Downloads:
             data[repository_id] = dict(previous, repository_id=repository_id,
                 model=self.selected[repository_id]['repository']['repo_id'], status='blocked',
                 reason=reason, next_action=next_action, inference_executed=False)
+            atomic_json(self.path, data)
+            (self.workspace / 'download_report.json').unlink(missing_ok=True)
+        return data[repository_id]
+
+    def code_only(self, repository_id, document_id, quote, explanation):
+        """Record a method whose documentation says it needs no downloaded weights."""
+        if repository_id not in self.selected or not explanation.strip():
+            raise ValueError('Name a selected model and explain why no weights are required')
+        doc = self.research._document(document_id)
+        if doc.get('repository_id') != repository_id:
+            raise ValueError('Cite documentation of this repository')
+        if len(quote) < 20 or ' '.join(quote.split()) not in ' '.join(doc['content'].split()):
+            raise ValueError('Quote the documentation verbatim (at least 20 characters)')
+        with self.lock:
+            data = self._read(); previous = data.get(repository_id, {})
+            thread = self.threads.get(previous.get('plan_id'))
+            if thread and thread.is_alive():
+                raise ValueError('Wait for the active download before changing this model')
+            data[repository_id] = dict(repository_id=repository_id,
+                model=self.selected[repository_id]['repository']['repo_id'],
+                repository=self.selected[repository_id]['repository'], checkpoint='code only (no downloaded weights)',
+                rationale=explanation, status='complete', code_only=True, files=[], inference_executed=False,
+                documentation=dict(url=doc.get('url'), sha256=doc['sha256'], quote=quote))
             atomic_json(self.path, data)
             (self.workspace / 'download_report.json').unlink(missing_ok=True)
         return data[repository_id]

@@ -100,7 +100,7 @@ def inspect_track(inspector, video_path, results_path, track_id, frame_indices,
     select = "+".join(f"eq(n\\,{i})" for i in indices)
     with tempfile.TemporaryDirectory(prefix="sam3-inspect-") as tmp:
         inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["path"],
+                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
                         "-map", "0:v:0", "-vf", f"select={select},crop={cw}:{ch}:{x0}:{y0}:exact=1",
                         "-vsync", "0", "-frames:v", str(len(indices)), "-threads", "1",
                         str(Path(tmp) / "%03d.png")])

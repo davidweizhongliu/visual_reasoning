@@ -111,12 +111,8 @@ class D4rtJobs(Sam3Jobs):
                             "--checkpoint", dependencies["checkpoint"],
                             "--model-config", dependencies["model_config"],
                             "--precision", dependencies["precision"]]
-                    env = dict(os.environ, D4RT_TOOL_DIR=str(self.tool_dir),
-                               D4RT_PYTHON=dependencies["python"])
-                    if self.queue_mode in {"dual", "triple"}:
-                        QueueRace(self, write_json).submit(entry, record, args, env)
-                    else:
-                        self._submit_one(entry, record, args, env)
+                    self._dispatch(entry, record, args, dict(D4RT_TOOL_DIR=str(self.tool_dir),
+                                                             D4RT_PYTHON=dependencies["python"]))
                     write_json(record_path, record)
             self._audit()
         return self.status(key)
@@ -125,6 +121,7 @@ class D4rtJobs(Sam3Jobs):
         request = self.requests[request_id]
         entry = self.root / request_id
         record = json.loads((entry / "job.json").read_text())
+        record = self._local_status(entry, record, entry / "results")
         if "candidates" in record:
             with (entry / "submit.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -174,6 +171,9 @@ class D4rtJobs(Sam3Jobs):
                             "Predicted geometry/visibility does not verify identity or contact.")
         elif manifest.get("status") == "failed":
             response.update(status="failed", error="D4RT inference failed; inspect operator logs")
+        elif record.get("status") == "running_local":
+            response.update(status="running", execution="local_gpu",
+                            next_action="Running on the login-node GPU; await d4rt_status.")
         elif not record.get("job_id"):
             response.update(status=record["status"])
             if record.get("error"):

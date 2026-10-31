@@ -112,7 +112,7 @@ class AcquisitionTests(unittest.TestCase):
         self.repo = dict(repository_id='Qtest',kind='github',repo_id='org/model',revision='a'*40,
                          capability='ball_tracking',url='https://github.com/org/model',metadata={})
         self.url = 'https://drive.google.com/file/d/1234567890abcdef/view'
-        self.content = 'Use the indoor checkpoint model.pth. Download: ' + self.url
+        self.content = 'Use the indoor checkpoint model.pth. Download: ' + self.url + ' Code and weights: MIT License.'
         self.doc = dict(document_id='Dtest', repository_id='Qtest', path='MODEL_ZOO.md',
                         url='https://github.com/org/model/blob/'+'a'*40+'/MODEL_ZOO.md',
                         content=self.content,links=[self.url],sha256=hashlib.sha256(self.content.encode()).hexdigest())
@@ -122,9 +122,21 @@ class AcquisitionTests(unittest.TestCase):
         self.service = Downloads(self.workspace,self.settings)
         self.artifact = dict(filename='model.pth',role='weights',document_id='Dtest',
             quote='Use the indoor checkpoint model.pth.',purpose='Indoor ball tracking',url=self.url)
+        self.licenses = [dict(name='MIT', covers='code and model.pth', document_id='Dtest',
+                              quote='Code and weights: MIT License.')]
+
+    def test_plan_requires_a_cited_license(self):
+        for licenses in ([], [dict(self.licenses[0], quote='Code and weights: Apache License.')],
+                         [dict(self.licenses[0], document_id='Dmissing')]):
+            with self.subTest(licenses=licenses), self.assertRaises(ValueError):
+                self.service.plan('Qtest','checkpoint','fit',[self.artifact],licenses)
+        plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact],self.licenses)
+        saved = json.loads((self.workspace/'download_plans.json').read_text())['Qtest']
+        self.assertEqual(saved['plan_id'], plan['plan_id'])
+        self.assertEqual(saved['licenses'][0]['name'], 'MIT')
 
     def test_documented_plan_download_report_round_trip(self):
-        plan = self.service.plan('Qtest','indoor checkpoint','Matches the documented conditions',[self.artifact])
+        plan = self.service.plan('Qtest','indoor checkpoint','Matches the documented conditions',[self.artifact],self.licenses)
         with patch.object(self.service.transport,'open',side_effect=lambda url:body(b'actual weights',14)):
             self.service.start(plan['plan_id'])
             result = self.service.status(plan['plan_id'],20)
@@ -138,12 +150,12 @@ class AcquisitionTests(unittest.TestCase):
         for field,value in [('url','https://example.org/unseen.pth'),('quote','Fabricated documentation excerpt'),
                             ('filename','../../outside.pth'),('filename','manifest.json')]:
             with self.subTest(field=field), self.assertRaises(ValueError):
-                self.service.plan('Qtest','checkpoint','fit',[dict(self.artifact,**{field:value})])
+                self.service.plan('Qtest','checkpoint','fit',[dict(self.artifact,**{field:value})],self.licenses)
         with self.assertRaises(ValueError):
-            self.service.plan('Qunknown','checkpoint','fit',[self.artifact])
+            self.service.plan('Qunknown','checkpoint','fit',[self.artifact],self.licenses)
 
     def test_failed_transfer_cannot_be_submitted_as_success(self):
-        plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact])
+        plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact],self.licenses)
         with patch.object(self.service.transport,'open',side_effect=ValueError('not public')):
             self.service.start(plan['plan_id']); result = self.service.status(plan['plan_id'],20)
         self.assertEqual(result['status'],'failed')
@@ -157,10 +169,10 @@ class AcquisitionTests(unittest.TestCase):
         data['documents']['Dtest']['content'] += '\nEdited after research'
         atomic_json(self.workspace/'model_repositories.json',data)
         with self.assertRaisesRegex(ValueError,'documentation changed'):
-            self.service.plan('Qtest','checkpoint','fit',[self.artifact])
+            self.service.plan('Qtest','checkpoint','fit',[self.artifact],self.licenses)
 
     def test_interrupted_worker_can_retry_saved_plan(self):
-        plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact])
+        plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact],self.licenses)
         data = self.service._read();data['Qtest']['status']='running'
         atomic_json(self.service.path,data)
         self.assertEqual(self.service.status(plan['plan_id'])['status'],'interrupted')
@@ -179,11 +191,77 @@ class AcquisitionTests(unittest.TestCase):
                         filename='model.safetensors')
         with patch('huggingface_hub.HfApi') as api:
             api.return_value.model_info.return_value=info
-            plan = self.service.plan('Qtest','checkpoint','fit',[artifact])
+            plan = self.service.plan('Qtest','checkpoint','fit',[artifact],self.licenses)
         file = self.service._read()['Qtest']['artifacts'][0]
         self.assertIn('/resolve/'+'a'*40+'/',file['source']['url'])
         self.assertEqual(file['verified_sha256'],sha)
         self.assertEqual(file['expected_bytes'],10)
+
+    def test_release_assets_are_citable_with_published_digests(self):
+        sha = hashlib.sha256(b'release weights').hexdigest()
+        link = 'https://github.com/org/model/releases/download/v1/model.pth'
+        releases = [dict(tag_name='v1', name='Weights', draft=False, prerelease=False, published_at='2026-01-01',
+                         body='Indoor checkpoint', assets=[dict(name='model.pth', size=15, browser_download_url=link,
+                         digest='sha256:' + sha), dict(name='demo.mp4', size=9, browser_download_url=link + '.mp4')])]
+        with patch.object(self.service.research, '_request_json', return_value=releases) as api:
+            listing = self.service.research.releases(repository_id='Qtest')
+        self.assertIn('repos/org/model/releases', api.call_args.args[0])
+        doc_id = listing['document_id']
+        artifact = dict(self.artifact, document_id=doc_id, url=link, quote='model.pth | 15 bytes')
+        plan = self.service.plan('Qtest', 'release checkpoint', 'fit', [artifact],self.licenses)
+        self.assertEqual(self.service._read()['Qtest']['artifacts'][0]['verified_sha256'], sha)
+        with self.assertRaises(ValueError):  # An invented checksum is never accepted.
+            self.service.plan('Qtest', 'release checkpoint', 'fit', [dict(artifact, expected_sha256='0' * 64)],self.licenses)
+        with patch.object(self.service.transport, 'open', side_effect=lambda url: body(b'release weights', 15)):
+            self.service.start(plan['plan_id'])
+            self.assertEqual(self.service.status(plan['plan_id'], 20)['status'], 'complete')
+        # An assets repository linked from the selected repository's documentation.
+        assets = 'https://github.com/org/assets/releases'
+        data = self.service.research._read(); doc = data['documents']['Dtest']
+        doc['content'] += ' Weights: ' + assets; doc['links'].append(assets)
+        doc['sha256'] = hashlib.sha256(doc['content'].encode()).hexdigest()
+        atomic_json(self.workspace / 'model_repositories.json', data)
+        with patch.object(self.service.research, '_request_json', return_value=releases) as api:
+            self.service.research.releases(document_id='Dtest', url=assets)
+        self.assertIn('repos/org/assets/releases', api.call_args.args[0])
+        with self.assertRaises(ValueError):
+            self.service.research.releases(document_id='Dtest', url='https://github.com/org/unlinked')
+
+    def test_drive_folder_listing_gives_file_links(self):
+        folder = 'https://drive.google.com/drive/folders/FOLDER1234567'
+        data = self.service.research._read(); doc = data['documents']['Dtest']
+        doc['content'] += ' Weights folder: ' + folder; doc['links'].append(folder)
+        doc['sha256'] = hashlib.sha256(doc['content'].encode()).hexdigest()
+        atomic_json(self.workspace / 'model_repositories.json', data)
+        entry = ('<div class="flip-entry" id="entry-{0}"><a href="{1}"><div class="flip-entry-title">{2}</div>')
+        pages = {'FOLDER1234567': entry.format('SUBFOLDER123', 'https://drive.google.com/drive/folders/SUBFOLDER123', 'tennis'),
+                 'SUBFOLDER123': entry.format('FILE12345678', 'https://drive.google.com/file/d/FILE12345678/view', 'best_model.pth')}
+        def fetch(policy, url, **kwargs):
+            return pages[url.rsplit('=', 1)[1]].encode(), 'html', url, []
+        with patch('web_research.fetch_public', side_effect=fetch):
+            listing = self.service.research.drive_folder('Dtest', folder)
+        link = 'https://drive.google.com/file/d/FILE12345678/view'
+        self.assertIn('tennis/best_model.pth', listing['content'])
+        artifact = dict(self.artifact, document_id=listing['document_id'], url=link, quote='tennis/best_model.pth',
+                        filename='best_model.pth')
+        self.assertEqual(self.service.plan('Qtest', 'tennis', 'fit', [artifact],self.licenses)['files'][0]['source']['url'], link)
+        with self.assertRaises(ValueError):
+            self.service.research.drive_folder('Dtest', 'https://drive.google.com/drive/folders/NOTLINKED123')
+
+    def test_code_only_methods_need_a_verbatim_statement(self):
+        statement = 'Use the indoor checkpoint model.pth.'
+        with self.assertRaises(ValueError):
+            self.service.code_only('Qtest', 'Dtest', 'Nothing is trained; runs on CPU only.', 'tracker only')
+        entry = self.service.code_only('Qtest', 'Dtest', statement, 'documented as needing no weights')
+        self.assertEqual((entry['status'], entry['files'], entry['code_only']), ('complete', [], True))
+        report = self.service.submit()
+        self.assertEqual(report['status'], 'complete')
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'video_mcp_inference'))
+        from handoff import verify_files
+        self.assertEqual(verify_files(report['models'][0], dict(download=self.settings)), [])
+        with self.assertRaises(ValueError):
+            verify_files(dict(report['models'][0], code_only=False), dict(download=self.settings))
 
     def test_actual_mcp_schemas_expose_downloads_without_execution_tools(self):
         with patch('acquisition.config',return_value=self.settings):
@@ -192,6 +270,7 @@ class AcquisitionTests(unittest.TestCase):
         names = {tool.name for tool in tools}
         self.assertIn('model_download_plan',names)
         self.assertIn('model_download_start',names)
+        self.assertTrue({'model_repository_releases','documentation_drive_folder','model_download_code_only'} <= names)
         self.assertNotIn('web_search',names)
         self.assertFalse({'bash','specialist_submit','model_builder_submit','video_frames'} & names)
         schema = next(t.inputSchema for t in tools if t.name=='model_download_plan')
@@ -262,16 +341,20 @@ class HandoffTests(unittest.TestCase):
             training_domain_fit='supported',integration_or_retraining='none')
         # Conditional fit is tested by inference; it only needs documented weights and inference.
         runnable=dict(weights_status='available',weights_citations=['D1'],
-                      inference_status='documented',inference_citations=['D1'])
+                      inference_status='documented',inference_citations=['D1'],
+                      license_status='permits_use',license_name='MIT',license_citations=['D1'])
         conditional=dict(candidate,repository_id='Qother',repository=dict(self.repo,repo_id='org/conditional'),
                          decision='conditional',quality=runnable)
         undocumented=dict(conditional,repository_id='Qnoweights',repository=dict(self.repo,repo_id='org/noweights'),
                           quality=dict(runnable,weights_status='unknown'))
+        # Public code without a cited license grant is never selected.
+        unlicensed=dict(conditional,repository_id='Qnolicense',repository=dict(self.repo,repo_id='org/nolicense'),
+                        quality=dict(runnable,license_status='none_found',license_citations=[]))
         row=dict(key='question',index=74,status='complete',trace_dir=str(trace),schema_version=4,
             workflow_version=runner.WORKFLOW_VERSION,quality_policy_version=runner.QUALITY_POLICY_VERSION,
             research_policy_version=runner.RESEARCH_POLICY_VERSION,
             report=dict(requirements=[dict(id='R1',fact_or_event_needed='Ball trajectory')],
-                        external_candidates=[candidate,conditional,undocumented]))
+                        external_candidates=[candidate,conditional,undocumented,unlicensed]))
         path=self.workspace/'reports.json';atomic_json(path,[row])
         with patch.object(runner,'quality_for',return_value={'eligible':False}):
             # quality_for is not applied to conditional candidates.

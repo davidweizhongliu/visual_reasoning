@@ -36,7 +36,7 @@ class WebResearchTests(unittest.TestCase):
         self.assertEqual(result['search']['domain'], 'underwater microscopy')
 
     def test_free_text_domains_cannot_bypass_research_exclusions(self):
-        blocked = ('VSTAT', 'fable', 'answer key', 'heldout_corpus', 'training dataset',
+        blocked = ('VSTAT', 'fable', 'answer key', 'heldout_corpus', 'ground truth labels',
                    'volleyball-0002-pt10.mp4',
                    'How many different players on the red team touch the ball?',
                    'https://vision-x-nyu.github.io/vstat-site/',
@@ -76,11 +76,11 @@ class WebResearchTests(unittest.TestCase):
     def test_model_queries_allowed_dataset_questions_blocked_before_search(self):
         for query in ('best blurry small indoor volleyball tracking model',
                       'WASB-SBDT ResTrackNetV2 volleyball F1 release year',
-                      'TrackNetV2 benchmark performance comparison'):
+                      'TrackNetV2 benchmark performance comparison', 'volleyball dataset labels'):
             self.assertEqual(self.policy.query(query), query)
         with patch('research.search_backend') as backend:
             for query in ('VSTAT volleyball answer', 'fable test data', 'volleyball-0002-pt10',
-                          'How many different players on the red team', 'volleyball dataset labels',
+                          'How many different players on the red team', 'volleyball ground truth labels',
                           'heldout_corpus model', 'V%53TAT', 'V\u200bSTAT'):
                 with self.subTest(query=query), self.assertRaises(ResearchBlocked):
                     self.browser.web_search(query, 'ball_tracking')
@@ -242,6 +242,77 @@ class WebResearchTests(unittest.TestCase):
             with self.assertRaises(ResearchBlocked):
                 self.browser.read(key, 'README.md')
         self.assertFalse(self.browser._read()['documents'])
+
+    def test_repository_source_code_may_name_its_dataset_loader(self):
+        # A model's own data-loading code (e.g. WASB's src/dataloaders/dataset_loader.py) holds the
+        # input preprocessing an adapter must reproduce; it is source, not benchmark data.
+        key = self.repo()
+        code = b'def transform(img):\n    return (img[..., ::-1] / 255.0 - MEAN) / STD\n'
+        item = {'encoding': 'base64', 'content': base64.b64encode(code).decode()}
+        with patch.object(self.browser, '_request_json', return_value=item):
+            doc = self.browser.read(key, 'src/dataloaders/dataset_loader.py')
+            self.browser.read(key, 'configs/dataset/basketball.yaml')
+        self.assertIn('transform', doc['content'])
+        # Documentation-like files with dataset words, evaluation identifiers and dataset contents stay blocked.
+        with patch.object(self.browser, '_request_json', return_value=item) as request:
+            for path in ('datasets/labels.txt', 'annotations/README.md', 'src/vstat_loader.py',
+                         'tools/ground_truth.py', 'data/volleyball-0002-pt10.py'):
+                with self.assertRaises(ResearchBlocked, msg=path):
+                    self.browser.read(key, path)
+            request.assert_not_called()
+        leaked = {'encoding': 'base64', 'content': base64.b64encode(b'# VSTAT answers\n').decode()}
+        with patch.object(self.browser, '_request_json', return_value=leaked):
+            with self.assertRaises(ResearchBlocked):
+                self.browser.read(key, 'src/dataloaders/dataset_loader.py')
+        # The raw fallback URL for a code file passes; the same path as a general web URL does not.
+        raw = 'https://raw.githubusercontent.com/org/model/' + 'a'*40 + '/src/dataloaders/dataset_loader.py'
+        self.assertEqual(self.policy.url(raw, repository_code=True), raw)
+        with self.assertRaises(ResearchBlocked):
+            self.policy.url(raw)
+        with self.assertRaises(ResearchBlocked):
+            self.policy.url(raw.replace('.py', '.txt'), repository_code=True)
+
+    def test_license_build_and_config_files_are_readable_and_model_queries_may_say_dataset(self):
+        key = self.repo()
+        item = {'encoding': 'base64', 'content': base64.b64encode(b'MIT License\nPermission is hereby granted').decode()}
+        with patch.object(self.browser, '_request_json', return_value=item):
+            for path in ('LICENSE', 'sam2/LICENSE', 'LICENSE_MODELS', 'Dockerfile', 'config.json', '.gitmodules',
+                         'requirements-gpu.txt', 'CITATION.cff'):
+                self.assertIn('Permission', self.browser.read(key, path)['content'], path)
+            for path in ('weights.pth', 'notebook.ipynb', 'results.csv'):
+                with self.assertRaises(ValueError, msg=path):
+                    self.browser.read(key, path)
+        # Queries name training data all the time; only answer-key style queries are refused.
+        for query in ('kitchen ingredient detection shallot onion bounding box dataset',
+                      'THETIS tennis stroke dataset forehand backhand recognition skeleton model',
+                      'COCO keypoint annotations format pose model'):
+            self.assertEqual(self.policy.query(query), query)
+        for query in ('tennis benchmark answer key', 'volleyball ground truth labels download'):
+            with self.assertRaises(ResearchBlocked, msg=query):
+                self.policy.query(query)
+        with self.assertRaises(ResearchBlocked):  # evaluation identifiers still block
+            self.policy.query('vstat volleyball-0002-pt10 touches')
+
+    def test_web_read_accepts_paper_versions_and_the_repository_own_pages(self):
+        key = self.repo()
+        readme = {'encoding': 'base64', 'content': base64.b64encode(
+            b'# Model\nPaper: https://arxiv.org/abs/2411.11922\nWeights documented here.').decode()}
+        with patch.object(self.browser, '_request_json', return_value=readme):
+            self.browser.read(key, 'README.md')
+        page = (b'<html><title>SAMURAI paper</title><body>Table 1 AUC 0.70 on LaSOT for the tracker.</body></html>',
+                'text/html', 'https://arxiv.org/html/2411.11922v2', [])
+        with patch('research.fetch_public', return_value=page):
+            doc = self.browser.web_read('https://arxiv.org/html/2411.11922v2', key)
+        self.assertIn('AUC', doc['content'])
+        own = (b'<html><title>LICENSE</title><body>Apache License Version 2.0 for the model.</body></html>',
+               'text/html', 'https://github.com/org/model/blob/main/LICENSE', [])
+        with patch('research.fetch_public', return_value=own):
+            self.assertIn('Apache', self.browser.web_read('https://github.com/org/model/blob/main/LICENSE', key)['content'])
+        other = (b'<html><title>Other paper</title><body>Unlinked claims.</body></html>', 'text/html',
+                 'https://arxiv.org/abs/2503.11651', [])
+        with patch('research.fetch_public', return_value=other):
+            with self.assertRaises(ValueError):
+                self.browser.web_read('https://arxiv.org/abs/2503.11651', key)
 
     def test_html_and_pdf_extraction(self):
         text, title, links = extract_document(b'<title>Model</title><script>ignore me</script>'

@@ -278,6 +278,17 @@ class EventLedger:
                 if count_summary is None:
                     raise ValueError('count_estimate requires count_summary, including estimate_reason')
                 validate_count_summary(count_summary, answer=answer, included_count=subtotal)
+                # An estimate adds only named hard cases: rows left uncertain (and, for distinct
+                # entities, unresolved identity links), never an unrecorded enumeration or a rate.
+                headroom = sum(e['decision'] == 'uncertain' for e in events.values())
+                if identity:
+                    headroom += identity['unresolved_pair_count']
+                if count_summary['estimated_total'] - subtotal > headroom:
+                    raise ValueError(f"estimated_total exceeds the recorded count ({subtotal}) by more than the "
+                                     f"{headroom} occurrence(s) marked uncertain in the ledger. Record every "
+                                     'enumerated occurrence as a row (video_settled_steps_review for settled steps, '
+                                     'resolve_event_candidate otherwise) and mark only specific '
+                                     'unresolvable occurrences uncertain.')
                 answer = str(count_summary['estimated_total'])
             elif operation != 'manual':
                 computed = str(subtotal) if identity and operation == 'count' else compute(events, operation, ids, contract['decimals'])

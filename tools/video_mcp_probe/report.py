@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sam3_jobs import write_json
 from sam3_stage import file_sha256
 from video_evidence import artifact_path
@@ -21,13 +21,18 @@ middle and end, then examine at least one representative difficult sequence/crop
 Separate directly visible image-quality facts from hypotheses and unknowns. Do not
 infer scene conditions or camera geometry from the question or file name alone.
 
-Decompose the question into the observations, associations, relations and operations
-needed to answer it. Include only requirements relevant to this question.
-Define each required observation or event, how ambiguities and missing information
-would be handled, what precision is needed, and a
-concrete validation test. Describe the computation needed, without doing it.
+Decompose the question into the KEY TASKS needed to answer it (e.g. detect each
+discrete turn of an object and count them in order; keep player identities while
+tracking the ball; classify each page flip as left or right and keep a running
+count). Each requirement is one task: the observations, associations, relations and
+operations it needs. Include only tasks relevant to this question. Define each
+task, how ambiguities and missing information would be handled, what precision is
+needed, and a concrete validation test. Describe the computation, without doing it.
+List every capability the task needs in capabilities (probe_catalog IDs); when it
+needs several at once (e.g. ball_tracking + reidentification), say how they combine
+in combination.
 
-Assess each requirement against the current tool inventory. SAM3 segmentation and
+Assess each task against the current tool inventory. SAM3 segmentation and
 D4RT point trajectories do not inherently provide semantic event labels, identity
 across cuts, or calibrated metric geometry. Flag a missing capability, a tool whose
 adequacy is uncertain, and information genuinely absent from pixels separately.
@@ -131,7 +136,16 @@ class Requirement(StrictModel):
     inspection_ids: list[str] = Field(min_length=1)
     failure_modes: list[str] = Field(min_length=1)
     validation_test: str = Field(min_length=1)
-    capability: str = Field(min_length=1)
+    capabilities: list[str] = Field(min_length=1, max_length=4)
+    combination: str = ''
+
+    @model_validator(mode='before')
+    @classmethod
+    def _single_capability(cls, value):
+        # Reports written before tasks could need several capabilities.
+        if isinstance(value, dict) and 'capability' in value and 'capabilities' not in value:
+            value = dict(value); value['capabilities'] = [value.pop('capability')]
+        return value
 
 
 class Citation(StrictModel):
@@ -188,8 +202,11 @@ def validate_assessment(assessment, requirements, workspace):
         if not set(r.depends_on) <= previous:
             raise ValueError('Requirements must be in dependency order without cycles/unknown dependencies')
         previous.add(r.id)
-        if not set(r.current_tools) <= CATALOG.keys() or canonical_capability(r.capability) not in CAPABILITIES:
+        if not set(r.current_tools) <= CATALOG.keys() or any(canonical_capability(c) not in CAPABILITIES
+                                                            for c in r.capabilities):
             raise ValueError('Use tool/capability IDs from probe_catalog')
+        if len(set(r.capabilities)) != len(r.capabilities) or (len(r.capabilities) > 1 and not r.combination.strip()):
+            raise ValueError(f'{r.id}: list distinct capabilities and explain in combination how several combine')
         ids.extend(r.inspection_ids)
     for iid in set(ids):
         item = inspections.get(iid)
@@ -203,6 +220,19 @@ def validate_assessment(assessment, requirements, workspace):
     return source_sha
 
 
+def validate_cache_checks(requirements, workspace):
+    """Every capability of every task, including ones the current tools cover, gets a cache check."""
+    from model_library import configured
+    if configured() is None:
+        return
+    path = Path(workspace) / 'model_library_access.json'
+    checked = {c['capability'] for c in (json.loads(path.read_text()) if path.exists() else {}).get('capability_checks', [])}
+    missing = sorted({c for r in requirements for c in r.capabilities} - checked)
+    if missing:
+        raise ValueError('After the verify checkpoint, run model_library_capability for every task capability, '
+                         'including tasks the current tools cover: ' + ', '.join(missing))
+
+
 def validate_report(report, workspace):
     workspace = Path(workspace)
     report = ProbeReport.model_validate(report)
@@ -212,8 +242,9 @@ def validate_report(report, workspace):
     research = json.loads(path.read_text()) if path.exists() else {'history': [], 'repositories': {}, 'documents': {}}
     searched = {h['capability'] for h in research['history'] if h['action'] in {'search', 'web_search'}}
     for r in report.requirements:
-        if r.adequacy != 'sufficient' and r.capability not in searched:
+        if r.adequacy != 'sufficient' and not set(r.capabilities) & searched:
             raise ValueError('Research the capability for unmet/uncertain requirement: ' + r.id)
+    validate_cache_checks(report.requirements, workspace)
     enriched = report.model_dump()
     for c, dest in zip(report.external_candidates, enriched['external_candidates']):
         if not set(c.requirement_ids) <= previous:

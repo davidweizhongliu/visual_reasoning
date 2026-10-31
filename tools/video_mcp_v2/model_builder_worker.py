@@ -82,6 +82,53 @@ def cached_links(plan, output):
                 target.symlink_to(f'/cached/{i:05d}')
 
 
+OVERLAY_KINDS = {'box': 'xyxy', 'point': 'xy', 'keypoints': 'points', 'line': 'points'}
+
+
+def validate_overlay(items):
+    """Drawable source-pixel primitives: box/point/keypoints/line, optional track/label/score."""
+    if not isinstance(items, list) or len(items) > 200:
+        raise ValueError('Each ok record needs "overlay": a list of at most 200 drawable items (may be empty)')
+    def xy(p, nullable=False):
+        if p is None and nullable: return
+        if (not isinstance(p, list) or len(p) != 2 or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                                                          or not math.isfinite(v) for v in p)):
+            raise ValueError('Overlay coordinates are finite [x, y] source pixels')
+    for item in items:
+        if not isinstance(item, dict) or item.get('kind') not in OVERLAY_KINDS:
+            raise ValueError('Overlay item kind must be one of: ' + ', '.join(OVERLAY_KINDS))
+        extra = set(item) - {'kind', OVERLAY_KINDS[item['kind']], 'track', 'label', 'score', 'role', 'edges', 'closed'}
+        if extra: raise ValueError('Unknown overlay fields: ' + ', '.join(sorted(extra)))
+        kind, geometry = item['kind'], item.get(OVERLAY_KINDS[item['kind']])
+        if kind == 'box':
+            if not isinstance(geometry, list) or len(geometry) != 4: raise ValueError('box needs xyxy=[x0, y0, x1, y1]')
+            xy(geometry[:2]); xy(geometry[2:])
+            if geometry[2] < geometry[0] or geometry[3] < geometry[1]: raise ValueError('box xyxy must have x1>=x0, y1>=y0')
+        elif kind == 'point':
+            xy(geometry)
+        else:
+            if not isinstance(geometry, list) or not 1 <= len(geometry) <= 512:
+                raise ValueError(kind + ' needs 1..512 points')
+            for p in geometry: xy(p, nullable=kind == 'keypoints')
+        edges = item.get('edges', [])
+        if (kind != 'keypoints' and 'edges' in item) or not isinstance(edges, list) or any(
+                not isinstance(e, list) or len(e) != 2 or any(type(i) is not int or not 0 <= i < len(geometry) for i in e)
+                for e in edges):
+            raise ValueError('keypoints edges are [i, j] index pairs into points')
+        if 'closed' in item and (kind != 'line' or not isinstance(item['closed'], bool)):
+            raise ValueError('closed is a boolean for lines')
+        if 'track' in item and (isinstance(item['track'], bool) or not isinstance(item['track'], (int, str))
+                                or len(str(item['track'])) > 40):
+            raise ValueError('track is a short id (int or string)')
+        if 'label' in item and (not isinstance(item['label'], str) or len(item['label']) > 40):
+            raise ValueError('label is a string of at most 40 characters')
+        if 'score' in item and item['score'] is not None and (isinstance(item['score'], bool)
+                or not isinstance(item['score'], (int, float)) or not math.isfinite(item['score'])):
+            raise ValueError('score is a finite number or null')
+        if item.get('role', 'primary') not in {'primary', 'candidate'}:
+            raise ValueError('role is primary or candidate')
+
+
 def validate_predictions(value, plan):
     """Check frame alignment/coverage, not the semantic truth of model predictions."""
     if not plan.get('prediction_contract'):
@@ -101,6 +148,9 @@ def validate_predictions(value, plan):
             raise ValueError('Each record needs status ok/unavailable and a data object')
         if row['status'] == 'unavailable' and not str(row.get('reason', '')).strip():
             raise ValueError('Unavailable frames need a reason, never invented predictions')
+        # Contract 2 adds a drawable layer so agents can see predictions on the frames.
+        if 'overlay' in row or (plan['prediction_contract'] >= 2 and row['status'] == 'ok'):
+            validate_overlay(row.get('overlay'))
     def finite(obj):
         if isinstance(obj, float) and not math.isfinite(obj):
             raise ValueError('Predictions cannot contain NaN or infinity; use null')
@@ -334,8 +384,11 @@ def infer(plan_path: Path, build_root: Path, video: Path, output: Path, smoke_fr
                    str(build_root / 'environment.activate.sh'), *command]
     run(command, env=env, timeout=900 if smoke_frames else 3600)
     prediction = output / "predictions.json"
-    if prediction.is_symlink() or not prediction.is_file() or prediction.stat().st_size > 20_000_000:
-        raise ValueError("Adapter must produce predictions.json of at most 20 MB")
+    if prediction.is_symlink() or not prediction.is_file():
+        raise ValueError("Adapter must produce predictions.json (a regular file) at --output")
+    if prediction.stat().st_size > 64_000_000:
+        raise ValueError(f"predictions.json is {prediction.stat().st_size / 1e6:.0f} MB; keep it at most 64 MB "
+                         "(round coordinates, drop per-pixel/dense fields or keep only summary items per frame)")
     validate_predictions(json.loads(prediction.read_text()), plan)
     write_json(output / "manifest.json", {
         "status": "complete", "schema_version": 1, "kind": "custom_model",

@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+# Finished jobs would start a background env-store linker inside each test's temporary folder.
+os.environ['VR_MODEL_BUILDER_ENV_STORE'] = 'off'
 from unittest.mock import MagicMock, patch
 
 import bootstrap
@@ -29,7 +32,7 @@ for name in ('video','output','start-frame','end-frame','frame-step','model-root
     p.add_argument('--'+name)
 a=p.parse_args()
 Path(a.output).write_text(json.dumps({'schema_version':1,'output_description':'test data',
- 'records':[{'frame_index':i,'status':'ok','data':{'value':i}}
+ 'records':[{'frame_index':i,'status':'ok','data':{'value':i},'overlay':[]}
  for i in range(int(a.start_frame),int(a.end_frame)+1,int(a.frame_step))]}))
 # Output contract: predictions.json
 '''
@@ -94,7 +97,8 @@ class Fixture(unittest.TestCase):
         entry = self.engine.jobs.root/key; plan = json.loads((entry/'plan.json').read_text())
         output = entry/'results'; output.mkdir()
         value = dict(schema_version=1,output_description='fixture values in source frames',records=[
-            dict(frame_index=i,status='ok',data={'value':i}) for i in range(5)])
+            dict(frame_index=i,status='ok',data={'value':i},
+                 overlay=[dict(kind='point',xy=[10+i,20],track=1,score=0.9)]) for i in range(5)])
         atomic_json(output/'predictions.json',value)
         atomic_json(output/'manifest.json',dict(status='complete',source_sha256=self.row['source_sha256'],
             plan_sha256=plan['plan_sha256'],predictions_sha256=digest(output/'predictions.json'),repositories=[self.repo],note='fixture'))
@@ -102,6 +106,18 @@ class Fixture(unittest.TestCase):
 
 
 class HandoffTests(Fixture):
+    def test_validation_window_bounds_integration_runs(self):
+        self.engine.settings.update(start_frame=0, end_frame=None, frame_step=1, validation_frames=0)
+        self.assertEqual(self.engine.interval(), (0, 19, 1))  # whole 2 s clip at 10 fps
+        with self.assertRaises(ValueError): self.engine.interval(start_frame=5)
+        self.engine.settings['validation_frames'] = 4
+        self.assertEqual(self.engine.interval(), (0, 3, 1))
+        self.assertEqual(self.engine.interval(start_frame=10, frame_step=3), (10, 19, 3))
+        self.assertEqual(self.engine.interval(start_frame=18), (18, 19, 1))  # clipped at the last frame
+        for bad in (dict(start_frame=20), dict(start_frame=-1), dict(frame_step=0), dict(start_frame=1.5)):
+            with self.assertRaises(ValueError): self.engine.interval(**bad)
+        self.assertEqual(self.engine.catalog()['validation_frames'], 4)
+
     def test_defaults_and_no_gold_handoff(self):
         self.assertEqual(config()['workers'],3)
         self.assertEqual(config()['download']['max_bytes'],500_000_000_000)
@@ -209,6 +225,10 @@ class LifecycleTests(Fixture):
         with self.assertRaisesRegex(ValueError,'three'):
             self.engine.validation(key,'useful','looks correct','only samples',[])
         inspections=self.engine.inspect(key,[0,2,4]); refs=[m['inspection_id'] for m,_ in inspections]
+        metadata=inspections[0][0]
+        self.assertEqual(metadata['overlay_source'],['adapter'])
+        self.assertEqual([f['items_drawn'] for f in metadata['frames']],[1,1,1])
+        self.assertEqual(len(metadata['predictions']),3)
         self.engine.validation(key,'uncertain','Synthetic frames agree','Not a real model-quality test',refs)
         report=self.engine.report()
         self.assertEqual(report['status'],'complete')
@@ -271,6 +291,24 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError): validate_predictions(bad,plan)
         bad=deepcopy(good); bad['records'][1].update(status='unavailable',reason='temporal edge')
         validate_predictions(bad,plan)
+
+    def test_contract_two_requires_a_valid_overlay(self):
+        plan=dict(prediction_contract=2,start_frame=0,end_frame=1,frame_step=1)
+        value=dict(schema_version=1,output_description='source pixels',records=[
+            dict(frame_index=0,status='ok',data={},overlay=[dict(kind='box',xyxy=[1,2,30,40],track='a'),
+                dict(kind='keypoints',points=[[1,1],None,[3,3]],edges=[[0,2]]),dict(kind='line',points=[[0,0],[5,5]],closed=False)]),
+            dict(frame_index=1,status='unavailable',reason='occluded',data={})])
+        validate_predictions(value,plan)
+        for broken in ([], [dict(kind='circle',xy=[1,1])], [dict(kind='box',xyxy=[5,5,1,1])],
+                       [dict(kind='keypoints',points=[[1,1]],edges=[[0,3]])], [dict(kind='point',xy=[1,float('nan')])],
+                       [dict(kind='point',xy=[1,1],colour='red')]):
+            bad=deepcopy(value)
+            if broken: bad['records'][0]['overlay']=broken
+            else: del bad['records'][0]['overlay']
+            with self.assertRaises(ValueError): validate_predictions(bad,plan)
+        # Contract 1 results stay valid without an overlay.
+        old=deepcopy(value); del old['records'][0]['overlay']
+        validate_predictions(old,dict(plan,prediction_contract=1))
 
     def test_hf_source_snapshot_excludes_checkpoint_downloads(self):
         with tempfile.TemporaryDirectory() as directory:

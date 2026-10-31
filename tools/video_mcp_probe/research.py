@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 from urllib.error import HTTPError
 
 from repository_browser import RepositoryBrowser, BANNED, URL_RE, _clean_path, _safe_repo_name, canonical_capability
-from web_research import (ResearchPolicy, ResearchBlocked, fetch_public, extract_document,
+from web_research import (arxiv_key, READABLE_NAMES, ResearchPolicy, ResearchBlocked, fetch_public, extract_document,
                           search_backend, search_error, MAX_TEXT)
 from document_access import document_page, search_document, document_links_page
 
@@ -48,7 +48,7 @@ DOMAIN_SEARCH = ('Optional domain: a preset key from domains, or free text deriv
 
 
 class ProbeResearch(RepositoryBrowser):
-    READABLE_SUFFIXES = {'.md', '.rst', '.txt', '.py', '.yaml', '.yml', '.toml', '.cfg', '.sh'}
+    READABLE_SUFFIXES = {'.md', '.rst', '.txt', '.py', '.yaml', '.yml', '.toml', '.cfg', '.ini', '.json', '.sh', '.cff'}
     def __init__(self, workspace):
         super().__init__(workspace)
         self.policy = ResearchPolicy(workspace)
@@ -144,10 +144,12 @@ class ProbeResearch(RepositoryBrowser):
                 if doc.get('repository_id') == repository_id:
                     for link in doc.get('links', []):
                         try:
-                            allowed.add(self.policy.url(link))
+                            allowed.add(arxiv_key(self.policy.url(link)))
                         except (ResearchBlocked, ValueError):
                             pass
-            if url not in allowed:
+            # The repository's own pages (its license, docs, raw files) need no link from a document.
+            own = re.match(r'https://(?:github\.com|raw\.githubusercontent\.com|huggingface\.co)/' + re.escape(repo['repo_id']) + '(?:/|$)', url)
+            if arxiv_key(url) not in allowed and not own:
                 raise ValueError('For model-quality citations, first read a pinned repository document linking this exact page/paper')
         raw, kind, final_url, redirects = fetch_public(self.policy, url)
         content, title, links = extract_document(raw, kind, final_url)
@@ -217,12 +219,12 @@ class ProbeResearch(RepositoryBrowser):
         return self.open_repository(url, self._repo(data, doc['repository_id'])['capability'])
 
     def files(self, repository_id, path='', recursive=False):
-        self.policy.check_text(path, dataset_title=True)
+        self.policy.check_text(path, dataset_title=True)  # a directory: dataset/annotation folders stay hidden
         result = super().files(repository_id, path, recursive)
         safe = []
         for name in result['paths']:
             try:
-                self.policy.check_text(name, dataset_title=True)
+                self.policy.check_repository_path(name)
                 safe.append(name)
             except ResearchBlocked:
                 pass
@@ -294,10 +296,12 @@ class ProbeResearch(RepositoryBrowser):
 
     def read(self, repository_id, path):
         data = self._read(); repo = self._repo(data, repository_id); path = _clean_path(path)
-        self.policy.check_text(path, dataset_title=True)
+        self.policy.check_repository_path(path)
         # Only bounded technical text. Never snapshots, weights, archives or datasets.
-        if PurePosixPath(path).suffix.lower() not in self.READABLE_SUFFIXES:
-            raise ValueError('Only documentation and technical source text are readable')
+        if (PurePosixPath(path).suffix.lower() not in self.READABLE_SUFFIXES
+                and not READABLE_NAMES.match(PurePosixPath(path).name)):
+            raise ValueError('Only documentation and technical source text are readable (.md .rst .txt .py '
+                             '.yaml .yml .toml .cfg .ini .json .sh, LICENSE*, Dockerfile*, requirements*)')
         if repo['kind'] == 'github':
             try:
                 item = self._request_json(f"https://api.github.com/repos/{repo['repo_id']}/contents/{quote(path)}?ref={repo['revision']}")
@@ -307,11 +311,12 @@ class ProbeResearch(RepositoryBrowser):
             except HTTPError as exc:
                 if exc.code not in {403, 429}: raise
                 raw, _, _, _ = fetch_public(self.policy,
-                    f"https://raw.githubusercontent.com/{repo['repo_id']}/{repo['revision']}/{quote(path)}", max_bytes=250_000)
+                    f"https://raw.githubusercontent.com/{repo['repo_id']}/{repo['revision']}/{quote(path)}", max_bytes=250_000,
+                    repository_code=True)
         else:
             from huggingface_hub import hf_hub_url
             url = hf_hub_url(repo['repo_id'], path, revision=repo['revision'])
-            raw, _, _, _ = fetch_public(self.policy, url, max_bytes=250_000)
+            raw, _, _, _ = fetch_public(self.policy, url, max_bytes=250_000, repository_code=True)
         if len(raw) > 250_000 or b'\0' in raw:
             raise ValueError('Not bounded UTF-8 technical text')
         content = raw.decode('utf-8')

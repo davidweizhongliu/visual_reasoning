@@ -87,7 +87,8 @@ class RerunTests(fixture.Fixture):
         self.assertEqual(len(self.external.catalog('clip.mp4')['models']),2)
         trace=self.root/'trace';trace.mkdir();preserve_external(self.workspace,trace)
         self.assertTrue((trace/'model_builder_requests.json').is_file())
-        self.assertTrue(list((trace/'model_builder_results').glob('*/predictions.json')))
+        self.assertEqual(len(list((trace/'external_models').glob('*/raw/predictions.json'))),2)
+        self.assertEqual(len(list((trace/'external_models').glob('*/overlays/overlay.mp4'))),2)
         manifest=self.workspace/'external_models.json'
         saved=json.loads(manifest.read_text());self.assertEqual(saved['models'][-1]['validation']['verdict'],'uncertain')
 
@@ -100,6 +101,72 @@ class RerunTests(fixture.Fixture):
         key=self.submit()['request_id'];output=self.finish(key)
         (output/'predictions.json').write_text('{}')
         with self.assertRaisesRegex(ValueError,'provenance mismatch'):self.reruns.status('clip.mp4',key,0)
+
+    def local(self, outcome):
+        """Run the rerun with the host GPU enabled; the fake launcher writes OUTCOME."""
+        import subprocess
+        launched, real_popen = [], subprocess.Popen
+        def fake_popen(command, *args, **kwargs):
+            if not any(str(c).endswith('run_local_gpu_job.sh') for c in command):
+                return real_popen(command, *args, **kwargs)  # ffprobe etc. via subprocess.run
+            entry = Path(command[5])  # flock --nonblock LOCK bash run_local_gpu_job.sh ENTRY ...
+            launched.append(command)
+            if outcome == 'complete':
+                results = self.finish(entry.name)
+                (entry/'local').mkdir(exist_ok=True); results.rename(entry/'local'/'results')
+                (entry/'local.exit').write_text('0')
+            elif outcome == 'oom':  # The worker caught the error and wrote a failed manifest.
+                (entry/'local'/'results').mkdir(parents=True)
+                write_json(entry/'local'/'results'/'manifest.json',
+                           dict(status='failed', stage='run', error='OutOfMemoryError: CUDA out of memory'))
+                (entry/'local.exit').write_text('1')
+            else:
+                (entry/'local.exit').write_text(str(outcome))
+                (entry/'local.out').write_text('Traceback: ValueError: bad frame\n' if outcome == 1 else 'timed out\n')
+        with patch.dict('os.environ', {'VR_LOCAL_GPU_MAX_SECONDS': '1800', 'CUDA_VISIBLE_DEVICES': '0'}), \
+             patch('reruns.subprocess.Popen', side_effect=fake_popen), \
+             patch.object(PreparedJobs, '_host_has_gpu', return_value=True), \
+             patch.object(PreparedJobs, '_local_running', return_value=False):
+            first = self.submit()
+            return first, launched, ExternalReruns(self.workspace).status('clip.mp4', first['request_id'], 0)
+
+    def test_rerun_runs_on_host_gpu_first(self):
+        first, launched, result = self.local('complete')
+        self.assertEqual(len(launched), 1); self.assertEqual(self.submitted, [])
+        self.assertIn(str(self.build), launched[0])
+        self.assertEqual(result['status'], 'complete'); self.assertNotEqual(result['model_id'], self.model_id)
+        self.assertEqual(json.loads((self.jobroot/first['request_id']/'job.json').read_text())['status'], 'complete_local')
+
+    def test_local_timeout_falls_back_to_slurm_but_code_errors_return(self):
+        _, launched, result = self.local(124)
+        self.assertEqual(len(self.submitted), 1); self.assertEqual(result['status'], 'queued')
+        record = json.loads((self.jobroot/result['request_id']/'job.json').read_text())
+        self.assertEqual(record['local_result'], dict(exit_code=124))
+
+    def test_local_gpu_memory_failure_is_queued_on_slurm(self):
+        _, _, result = self.local('oom')
+        self.assertEqual(len(self.submitted), 1); self.assertEqual(result['status'], 'queued')
+
+    def test_local_code_error_is_reported_not_queued(self):
+        _, _, result = self.local(1)
+        self.assertEqual(self.submitted, []); self.assertEqual(result['status'], 'failed')
+
+    def test_catalog_states_partial_coverage(self):
+        model=self.external.catalog('clip.mp4')['models'][0]
+        frames=self.external.inspector.info('clip.mp4')['frame_count']
+        self.assertEqual(model['coverage'],f'frames 0-4 every 1 of {frames} source frames; '
+                         'other frames have no predictions until external_model_submit runs them')
+
+    def test_chained_model_reruns_only_inside_its_input_coverage(self):
+        manifest_path=self.workspace/'external_models.json';recipe_path=self.workspace/'external_model_recipes.json'
+        recipes=json.loads(recipe_path.read_text())
+        plan=recipes['recipes'][self.model_id]['plan'];plan['input_results']=[dict(request_id='tracker')]
+        plan.pop('plan_sha256');plan['plan_sha256']=digest(plan)
+        write_json(recipe_path,recipes)
+        manifest=json.loads(manifest_path.read_text());manifest['recipes_sha256']=file_sha256(recipe_path)
+        write_json(manifest_path,manifest)
+        with self.assertRaisesRegex(ValueError,"consumes another model's predictions"):self.submit()
+        self.assertEqual(self.reruns.submit('clip.mp4',self.model_id,1,3,1)['status'],'queued')
 
     def test_existing_coverage_needs_no_job(self):
         result=self.reruns.submit('clip.mp4',self.model_id,0,4,1)

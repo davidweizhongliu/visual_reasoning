@@ -6,7 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-QUALITY_POLICY_VERSION = 3
+QUALITY_POLICY_VERSION = 4
+# Version 4 added the license gate; cached research facts from version 3 stay valid.
+CACHED_FACTS_VERSION = 3
 
 
 class StrictModel(BaseModel):
@@ -56,6 +58,17 @@ class Comparison(StrictModel):
     rationale: str = Field(min_length=1)
 
 
+PROFILE_ASPECTS = ('use_case', 'training_domain', 'strength', 'weakness', 'compute')
+# A profile describes the model for any future question, never the current video.
+VIDEO_SPECIFIC = re.compile(r'\b(this|the|our|current|target) (video|clip|footage|question|task)\b', re.I)
+
+
+class ProfileItem(StrictModel):
+    aspect: Literal[PROFILE_ASPECTS]
+    statement: str = Field(min_length=8, max_length=300)
+    citation: Evidence
+
+
 class ModelQuality(StrictModel):
     release: Release
     benchmarks: list[Benchmark]
@@ -64,6 +77,12 @@ class ModelQuality(StrictModel):
     weights_citations: list[Evidence]
     inference_status: Literal['documented', 'missing', 'unknown']
     inference_citations: list[Evidence]
+    # Use needs a license granting it; public code without one is all rights reserved.
+    license_status: Literal['permits_use', 'restricted', 'none_found', 'unknown']
+    license_name: str = Field(min_length=1, max_length=200)
+    license_citations: list[Evidence]
+    # Video-independent description, cached for later questions.
+    profile: list[ProfileItem] = Field(min_length=1, max_length=16)
     comparisons: list[Comparison]
     recent_alternatives_review: str = Field(min_length=1)
     # Explicitly acknowledge research limitations rather than inventing evidence.
@@ -116,18 +135,43 @@ shared task name do not make domain_evidence supported. Changing uncertain to
 supported requires new supporting evidence, not a more permissive interpretation
 to retain a recommendation. Keep documented facts, adaptations and assumptions
 distinct. Record compatibility in existing fields; do not duplicate the report.
+LICENSE: read the repository's LICENSE file (repository_files lists it) and any
+separate weights/model-card terms, then cite the grant. Set license_name to the
+license as written. permits_use: an open-source license (MIT, Apache, BSD, GPL,
+AGPL, CeCILL, ...) or terms allowing non-commercial research use (CC BY-NC,
+research-only model cards), covering BOTH the code and the weights we would run;
+where the weights carry separate terms, the more restrictive terms apply.
+restricted: "all rights reserved", "viewing/reference only", use requiring
+permission, an application or acceptance of terms. none_found: no license file or
+grant was found. Public visibility on GitHub/Hugging Face is NOT permission; code
+without a license is all rights reserved. unknown: the license could not be read.
+Only permits_use may be shortlisted or conditional.
+PROFILE: describe the model itself so a later question in any domain can judge it:
+use_case (task, outputs, typical inputs), training_domain (data, sport/setting,
+viewpoint, resolution), strength and weakness (documented accuracy, robustness,
+failure modes, limits) and compute. One short statement per item, each citing
+the documentation. At least one use_case. Never mention the current video or
+question here; fit to this video belongs in domain_evidence.
 Document actual weights and inference instructions with citations. Record unknowns
 honestly. Only candidates with applicable performance
-evidence meeting the requirement, supported domain fit, available weights,
-documented inference and an assessed alternative can be shortlist/conditional.
-Conditional means integration or future on-video validation remains, not missing
-quality evidence. Otherwise choose insufficient_documentation or reject and retain
+evidence meeting the requirement, available weights, documented inference, a cited
+license permitting use, an assessed alternative and a domain fit that is not a
+mismatch can be shortlist/conditional. Shortlist needs documented (supported) fit to
+this footage. When fit is uncertain only because no benchmark matches these exact
+conditions (lighting, resolution, viewpoint, occlusion), choose conditional: the
+inference stage runs the model on this video and validates it, which is how that
+uncertainty gets resolved. Conditional means integration or on-video validation
+remains, not missing quality evidence. Otherwise choose insufficient_documentation or reject and retain
 the candidate only as unverified research. This applies equally to FIRST choices,
 FALLBACKS and EXTERNAL COMPLEMENTARY tools; optional tools get no exemption.
 Do not force a winner. Existing tools may suffice; otherwise report the unresolved
 gap. No downloads or inference: passing this documentation gate is not validation
 on the target video. Missing evidence is not proof of poor model performance.
 '''
+
+
+def license_permits_use(quality):
+    return quality.get('license_status') == 'permits_use' and bool(quality.get('license_citations'))
 
 
 def quality_for(candidate, requirement_id):
@@ -147,19 +191,25 @@ def quality_for(candidate, requirement_id):
                and requirement_id in b['requirement_ids'] for b in q['benchmarks']):
         gaps.append('No applicable benchmark supporting this requirement.')
     fit = next((d for d in q['domain_evidence'] if d['requirement_id'] == requirement_id), None)
-    if not fit or fit['status'] != 'supported' or not fit['citations']:
-        gaps.append('Video-domain suitability is unsupported, uncertain or mismatched.')
+    # Uncertain transfer to this footage is what on-video validation in inference tests, so it
+    # allows a conditional selection; only a documented fit allows shortlist, and a mismatch blocks.
+    conditional_only = bool(fit) and fit['status'] == 'uncertain'
+    if not fit or fit['status'] == 'mismatch' or (fit['status'] == 'supported' and not fit['citations']):
+        gaps.append('Video-domain suitability is unsupported or mismatched.')
     if q['weights_status'] != 'available' or not q['weights_citations']:
         gaps.append('Available weights are not evidenced.')
     if q['inference_status'] != 'documented' or not q['inference_citations']:
         gaps.append('Inference instructions are not evidenced.')
+    if not license_permits_use(q):
+        gaps.append('No cited license permits use of the code and weights.')
     if not any(requirement_id in x['requirement_ids'] for x in q['comparisons']):
         gaps.append('No assessed alternative was compared.')
     if any(requirement_id in x['requirement_ids'] and x.get('conclusion') == 'alternative_dominates'
            for x in q['comparisons']):
         gaps.append('A verified comparable alternative dominates this candidate for this requirement.')
     return {'status': 'unverified' if gaps else 'documented_candidate',
-            'eligible': not gaps, 'reasons': gaps, 'metadata_warnings': metadata_warnings}
+            'eligible': not gaps, 'conditional_only': conditional_only and not gaps,
+            'reasons': gaps, 'metadata_warnings': metadata_warnings}
 
 
 def normalize_whitespace(text):
@@ -252,7 +302,16 @@ def validate_quality(report, research):
                 fail(path + '.inspection_ids', 'Domain evidence must reference video inspections for this requirement.')
             for j, citation in enumerate(d.citations):
                 check(citation, f'{path}.citations[{j}]')
-        for field in ('weights_citations', 'inference_citations'):
+        if q.license_status == 'permits_use' and not q.license_citations:
+            fail('.quality.license_citations', 'permits_use requires a citation of the license grant.')
+        if not any(item.aspect == 'use_case' for item in q.profile):
+            fail('.quality.profile', 'Describe at least one documented use_case.')
+        for j, item in enumerate(q.profile):
+            check(item.citation, f'.quality.profile[{j}].citation')
+            if VIDEO_SPECIFIC.search(item.statement):
+                fail(f'.quality.profile[{j}].statement', 'Profiles describe the model for any question; '
+                     'move fit to the current video into domain_evidence.')
+        for field in ('weights_citations', 'inference_citations', 'license_citations'):
             for j, citation in enumerate(getattr(q, field)):
                 check(citation, f'.quality.{field}[{j}]')
         compared = set()
@@ -285,6 +344,9 @@ def validate_quality(report, research):
                 reasons = sorted({reason for result in checks for reason in result['reasons']})
                 fail('.decision', 'Model quality gate: ' + '; '.join(reasons) +
                      ' Research missing evidence or leave this candidate unverified; do not strengthen unsupported claims.')
+            elif c.decision == 'shortlist' and all(x['conditional_only'] for x in checks if x['eligible']):
+                fail('.decision', 'Fit to this footage is uncertain: choose conditional (inference tests it on the '
+                     'video) or document the fit for shortlist.')
     if errors:
         shown = errors[:10]
         remainder = f'\n{len(errors) - len(shown)} further errors remain; fix these fields and resubmit.' if len(errors) > len(shown) else ''

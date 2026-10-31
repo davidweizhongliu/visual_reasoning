@@ -19,7 +19,7 @@ cd "$EVAL_DIR"
 
 # Both CLIs live in ~/.local/bin, which a non-interactive shell may not have.
 export PATH="$HOME/.local/bin:$PATH"
-PY="${PY:-/scratch/gpfs/KARTHIKN/dl3533/conda/envs/llava-ov2/bin/python}"
+PY="${PY:-$EVAL_DIR/../../tools/video_mcp_v2/.venv/bin/python}"
 WORKERS="${WORKERS:-3}"
 AGENTS=(fable astra)
 

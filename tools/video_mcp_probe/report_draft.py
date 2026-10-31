@@ -37,8 +37,11 @@ class ReportDraft:
                         'missing_sections': sorted(set(self.report_type.model_fields) - set(data)),
                         'note': 'Read one section/item by path. Patch only changed fields; submit_probe_report() validates the saved draft.'}
             value = data
-            for key in path:
-                value = value[key]
+            for depth, key in enumerate(path):
+                try:
+                    value = value[key]
+                except (KeyError, IndexError, TypeError):
+                    raise ValueError(f'Path {path[:depth + 1]} is not in the draft yet (sections present: {sorted(data)})')
             return {'status': 'draft', 'path': path, 'value': value}
 
     def patch(self, path, value):
@@ -54,8 +57,12 @@ class ReportDraft:
                 if state.get('stage') not in {'verify', 'select'}:
                     raise ValueError('Save the candidate list and enter stage verify before writing quality assessments')
             data = self.load(); parent = data
-            for key in path[:-1]:
-                parent = parent[key]
+            for depth, key in enumerate(path[:-1]):
+                try:
+                    parent = parent[key]
+                except (KeyError, IndexError, TypeError):
+                    raise ValueError(f'Path {path[:depth + 1]} does not exist in the draft yet: create it first '
+                                     f'(patch that path with {{}} for a section or [] for a list), then set the field')
             key = path[-1]
             if isinstance(parent, list):
                 if type(key) is not int or key > len(parent):

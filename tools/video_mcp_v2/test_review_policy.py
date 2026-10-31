@@ -57,6 +57,30 @@ class ReviewPolicyTests(unittest.TestCase):
         with patch.object(logic_review, 'audit_events', return_value=dict(event, identity_count=None)):
             self.assertEqual(logic_review.identity_track_cues('ws', 'digest'), [])
 
+    def test_time_separated_links_without_a_track_are_gaps(self):
+        from unittest.mock import patch
+        import logic_review
+        from evidence_repair import repair_prompt
+        event = dict(identity_count={}, events=[dict(entity_id='A', start_frame=70, end_frame=75),
+                                                dict(entity_id='B', start_frame=128, end_frame=132),
+                                                dict(entity_id='C', start_frame=72, end_frame=80)],
+                     identity_links={'ab': dict(entity_ids=['A', 'B'], relation='different', reason='rule'),
+                                     'ac': dict(entity_ids=['A', 'C'], relation='different', reason='two bodies')})
+        multi = dict(inspection_id='multi', frames=[dict(frame_index=74), dict(frame_index=130)], track_ids=['P1', 'P2'])
+        one = dict(inspection_id='one', frames=[dict(frame_index=74), dict(frame_index=131)], track_ids=['t:0'])
+        def gaps(tracks):
+            with patch.object(logic_review, 'audit_events', return_value=event), \
+                 patch.object(logic_review, 'track_inspections', return_value=tracks):
+                return logic_review.identity_track_gaps('ws', 'digest')
+        # A multi-body sheet does not count as a track; the simultaneous pair A/C never needs one.
+        self.assertEqual([g['entity_ids'] for g in gaps([multi])], [['A', 'B']])
+        self.assertEqual(gaps([multi])[0]['event_frames'], {'A': [[70, 75]], 'B': [[128, 132]]})
+        self.assertEqual(gaps([multi, one]), [])
+        prompt = repair_prompt(dict(identity_track_gaps=gaps([])), 60)
+        self.assertIn('distinguishing feature', prompt)
+        self.assertIn('not evidence of fewer entities', prompt)
+        self.assertIn('"entity_ids": ["A", "B"]', prompt)
+
     def test_identity_prompt_treats_rules_and_roles_as_priors(self):
         self.assertIn('back-to-back separates only actors of adjacent actions', ' '.join(SYSTEM.split()))
         self.assertIn('identity_link_checks', SYSTEM)

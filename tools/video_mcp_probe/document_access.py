@@ -13,8 +13,9 @@ def document_page(doc, offset=0, length=4000):
     text = doc['content']
     if type(offset) is not int or not 0 <= offset <= len(text):
         raise ValueError('offset must be a character position within the saved document')
-    if type(length) is not int or not 1 <= length <= 6000:
-        raise ValueError('length must be 1..6000 characters; pages also have a UTF-8 byte limit')
+    if type(length) is not int:
+        raise ValueError('length must be an integer (at most 6000 characters per page)')
+    length = min(6000, max(1, length))  # clamp: a longer request gets a full page
     content = prefix_bytes(text[offset:offset + length], PAGE_BYTES)
     end = offset + len(content)
     return {'document_id': doc['document_id'], 'repository_id': doc.get('repository_id'),
@@ -32,8 +33,9 @@ def search_document(doc, query, offset=0, limit=6):
         raise ValueError('Use a nonempty literal phrase of at most 200 characters')
     if type(offset) is not int or not 0 <= offset <= len(text):
         raise ValueError('offset must be within the saved document')
-    if type(limit) is not int or not 1 <= limit <= 8:
-        raise ValueError('limit must be 1..8')
+    if type(limit) is not int:
+        raise ValueError('limit must be an integer')
+    limit = min(8, max(1, limit))
     # Literal phrase search, case-insensitive, allowing line wrapping between words.
     pattern = re.compile(r'\s+'.join(re.escape(x) for x in query.split()), re.I)
     matches = []; next_offset = None
@@ -55,8 +57,9 @@ def document_links_page(doc, offset=0, limit=10):
     links = doc.get('links', [])
     if type(offset) is not int or not 0 <= offset <= len(links):
         raise ValueError('offset must be a link index within the document')
-    if type(limit) is not int or not 1 <= limit <= 20:
-        raise ValueError('limit must be 1..20')
+    if type(limit) is not int:
+        raise ValueError('limit must be an integer')
+    limit = min(20, max(1, limit))
     selected = []; size = 0
     for link in links[offset:offset + limit]:
         if size + len(link.encode('utf-8')) > LINK_BYTES:

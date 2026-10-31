@@ -298,7 +298,8 @@ def main():
     tag = os.environ.get('TAG') or ('requirements_probe_' + datetime.now().strftime('%Y%m%d_%H%M%S'))
     if not re.fullmatch(r'[A-Za-z0-9_.-]+', tag) or tag in {'.', '..'}:
         raise SystemExit('TAG must be a safe directory name')
-    out = ROOT / 'scripts/evaluation/results/requirements_probe' / tag
+    # VR_STAGE_OUT: an orchestrator's folder for this stage (default results/requirements_probe/<TAG>).
+    out = Path(os.environ['VR_STAGE_OUT']) if os.environ.get('VR_STAGE_OUT') else ROOT / 'scripts/evaluation/results/requirements_probe' / tag
     print(f'Requirements probe: {len(rows)} questions; {workers} workers; {timeout}s per question', flush=True)
     print(f'Results: {out}', flush=True)
     print('Video inspection + general model web research; dataset/VSTAT lookup blocked. No answers, model downloads or GPU jobs.', flush=True)

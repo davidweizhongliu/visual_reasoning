@@ -23,10 +23,12 @@ root = Path(sys.argv[1])
 parser = argparse.ArgumentParser(description='Full expanding pipeline on 10 fixed, randomly sampled strict failures.')
 parser.add_argument('--tag', default=os.environ.get('TAG') or 'failed10_cached_01')
 parser.add_argument('--workers', type=int, default=os.environ.get('WORKERS', '3'))
-parser.add_argument('--research-cache', type=Path, default=root/'scripts/evaluation/results/research_cache/failed10',
+parser.add_argument('--research-cache', type=Path, default=root/'scripts/evaluation/results/research_cache/training',
                     help='Shared research cache; defaults beside the evaluation logs')
 parser.add_argument('--config', type=Path, default=root/'scripts/evaluation/expanded_pipeline.yaml')
 parser.add_argument('--dry-run', action='store_true', default=os.environ.get('DRY_RUN') == '1')
+parser.add_argument('--only', type=int, action='append', default=[],
+                    help='Run only these indices of the frozen sample (repeatable)')
 args = parser.parse_args(sys.argv[2:])
 if args.workers < 1:
     parser.error('--workers must be positive')
@@ -59,6 +61,11 @@ for index, expected in selected.items():
         parser.error(f'Question {index} differs from the frozen sample; check dataset ordering/content')
 
 print('Fixed sample: 10 of 33 strict failures; seed 20261023.', flush=True)
+if args.only:
+    unknown = sorted(set(args.only) - selected.keys())
+    if unknown:
+        parser.error(f'--only must name indices of the frozen sample: {unknown}')
+    selected = {i: h for i, h in selected.items() if i in args.only}
 for index in selected:
     question = questions[index-1]
     print(f"[{index}] {question['source_task']}: {question['question']}", flush=True)

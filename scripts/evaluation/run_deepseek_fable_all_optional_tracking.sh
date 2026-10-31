@@ -54,8 +54,10 @@ import sys
 dataset_root, raw_limit = sys.argv[1:]
 with open(os.path.join(dataset_root, "vstat_qa_clean.json")) as stream:
     dataset = json.load(stream)
-questions = [q for rows in dataset["data"].values() for q in rows
-             if os.path.isfile(os.path.join(dataset_root, q["video_path"]))]
+indices = {int(i) for i in os.environ.get("INDICES", "").split(",") if i.strip()}
+questions = [q for i, q in enumerate((q for rows in dataset["data"].values() for q in rows), 1)
+             if os.path.isfile(os.path.join(dataset_root, q["video_path"]))
+             and (not indices or i in indices)]
 limit = int(raw_limit)
 selected = questions[:limit] if limit else questions
 videos = list(dict.fromkeys(q["video_path"] for q in selected))
@@ -67,6 +69,7 @@ PY
 
 printf '%s\n' "$selection"
 printf 'Task categories: %s\n' "$TASKS"
+printf 'Indices: %s\n' "${INDICES:-all}"
 printf 'Results folder: %s/results/%s\n' "$script_dir" "$RESULTS_SUBDIR"
 printf 'Tag: %s; workers: %s; limit: %s; logic review: %s; automatic follow-ups: %s\n' \
     "$TAG" "$WORKERS" "$LIMIT" "$VR_LOGIC_REVIEW" "$VR_EVIDENCE_MAX_REPAIRS"

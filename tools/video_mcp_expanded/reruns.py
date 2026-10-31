@@ -1,4 +1,4 @@
-"""Question-scoped Slurm reruns of already prepared, immutable model adapters."""
+"""Question-scoped reruns of already prepared, immutable model adapters: host GPU first, then Slurm."""
 from contextlib import contextmanager
 from copy import deepcopy
 import fcntl
@@ -7,7 +7,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -70,7 +72,34 @@ def stage_recipes(source_workspace, workspace, models):
 
 
 class PreparedJobs(ModelBuilderJobs):
+    LOCAL_FALLBACK_CODES = {124, 75, 137}  # timeout, no local GPU slot or memory, killed
+    LOCAL_RESOURCE_ERROR = re.compile(r'out of memory|OutOfMemory|CUDA error|CUBLAS|cuDNN|Killed', re.I)
+
+    def _env(self, record):
+        env = {k:v for k,v in os.environ.items()
+               if not any(s in k.upper() for s in ('KEY','TOKEN','SECRET','DEEPSEEK','ANTHROPIC','OPENAI'))}
+        env.update(record['builder'])
+        return env
+
     def _submit_slurm(self, entry, record):
+        """Run on the host GPU first (same slots/cap as SAM3/D4RT), then Slurm if needed."""
+        limit = int(os.environ.get('VR_LOCAL_GPU_MAX_SECONDS', '0'))  # Launchers opt in.
+        if (limit > 0 and 'local_result' not in record and os.environ.get('CUDA_VISIBLE_DEVICES') != ''
+                and self._host_has_gpu()):
+            command = ['flock', '--nonblock', str(entry/'local.lock'), 'bash', str(self.tool_dir/'run_local_gpu_job.sh'),
+                str(entry), os.environ.get('VR_LOCAL_GPU_SLOTS', '2'), str(limit),
+                str(self.tool_dir/self.slurm_script), '--plan', str(entry/'plan.json'),
+                '--build', record['build_directory'], '--video', str(entry/'input.mp4'),
+                '--output', str(entry/'local'/'results')]
+            with (entry/'local.out').open('ab') as out:
+                subprocess.Popen(command, cwd=entry, env=self._env(record), stdin=subprocess.DEVNULL,
+                                 stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+            record.update(status='running_local', local_started=time.time(), local_limit_seconds=limit)
+            write_json(entry/'job.json', record)
+            return
+        self._queue(entry, record)
+
+    def _queue(self, entry, record):
         # Keep the standard partition race and resource limits, but mount the
         # already installed environment at /build; no download/build phase occurs.
         record['status'] = 'submitting'
@@ -80,16 +109,61 @@ class PreparedJobs(ModelBuilderJobs):
             str(self.tool_dir/self.slurm_script), '--plan', str(entry/'plan.json'),
             '--build', record['build_directory'], '--video', str(entry/'input.mp4'),
             '--output', str(entry/'results')]
-        env = {k:v for k,v in os.environ.items()
-               if not any(s in k.upper() for s in ('KEY','TOKEN','SECRET','DEEPSEEK','ANTHROPIC','OPENAI'))}
-        env.update(record['builder'])
+        env = self._env(record)
         if self.queue_mode in {'dual','triple'}:
             QueueRace(self, write_json).submit(entry, record, args, env)
         else:
             self._submit_one(entry, record, args, env)
         write_json(entry/'job.json', record)
 
+    def _local_running(self, entry, record):
+        if time.time() - record.get('local_started', 0) < 30:
+            return True  # The detached launcher may not hold its lock yet.
+        with (entry/'local.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+
+    def _advance_local(self, entry):
+        """Under submit.lock: adopt a finished local run, or fall back to Slurm."""
+        record = load(entry/'job.json')
+        if record.get('status') != 'running_local':
+            return
+        try:
+            manifest = json.loads((entry/'local'/'results'/'manifest.json').read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            manifest = {}
+        # A run that caught a GPU resource error writes a failed manifest; retry it on Slurm.
+        resource_failure = (manifest.get('status') == 'failed'
+                            and self.LOCAL_RESOURCE_ERROR.search(str(manifest.get('error', ''))))
+        if manifest.get('status') in {'complete', 'failed'} and not resource_failure:
+            # The normal manifest path reads results (or the failure) from here.
+            record.update(status='complete_local' if manifest['status'] == 'complete' else 'failed',
+                          results_relative='local/results')
+        elif self._local_running(entry, record):
+            return
+        else:
+            try:
+                code = int((entry/'local.exit').read_text().strip())
+            except (FileNotFoundError, ValueError):
+                code = None  # The launcher itself died (e.g. host reboot).
+            log = (entry/'local.out').read_text(errors='replace')[-4000:] if (entry/'local.out').exists() else ''
+            record['local_result'] = dict(exit_code=code)
+            if (resource_failure or code is None or code in self.LOCAL_FALLBACK_CODES
+                    or self.LOCAL_RESOURCE_ERROR.search(log)):
+                self._queue(entry, record)
+                return
+            record.update(status='failed', error='Local GPU rerun failed (exit code %s); see external_model_logs' % code)
+        write_json(entry/'job.json', record)
+
     def _status(self, request_id):
+        entry = self.root/request_id
+        if load(entry/'job.json').get('status') == 'running_local':
+            with (entry/'submit.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self._advance_local(entry)
         result = super()._status(request_id)
         if result['status'] == 'complete':
             record = load(self.root/request_id/'job.json')
@@ -159,6 +233,11 @@ class ExternalReruns:
                            sandbox_script_sha256=file_sha256(jobs.tool_dir/jobs.slurm_script))
             if any(recipe['executor_identity'].get(k) != v for k,v in current.items()):
                 raise ValueError('Inference executor changed since preparation; run the integration stage again')
+            if plan.get('input_results') and not set(range(start_frame,end_frame+1,frame_step)) <= set(
+                    range(plan['start_frame'],plan['end_frame']+1,plan['frame_step'])):
+                # Its adapter reads another model's stored run, which covers only that run's frames.
+                raise ValueError(f"This model consumes another model's predictions and can only rerun inside frames "
+                                 f"{plan['start_frame']}-{plan['end_frame']} every {plan['frame_step']}")
             plan.update(start_frame=start_frame,end_frame=end_frame,frame_step=frame_step)
             plan['plan_sha256'] = digest(plan)
             identity = dict(request={'source_sha256':plan['source_sha256']},plan_sha256=plan['plan_sha256'],
@@ -257,7 +336,7 @@ class ExternalReruns:
         root = Path(recipes[request['prepared_model_id']]['job_root'])/request_id
         files=[]
         for folder in [root,*(root/p for p in ('pli','gpu_test','pli_lc'))]:
-            for name in ('slurm.out','slurm.err','submission.out','submission.err'):
+            for name in ('local.out','slurm.out','slurm.err','submission.out','submission.err'):
                 path=folder/name
                 if path.is_file() and not path.is_symlink():
                     with path.open('rb') as stream:

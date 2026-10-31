@@ -78,7 +78,9 @@ def main():
     if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*',tag): raise ValueError('TAG must be a safe name')
     if args.workers<1 or args.timeout<1: raise ValueError('Workers and timeout must be positive')
     external, selected=prepare(args.inference,dataset,args.index)
-    out=ROOT/'scripts/evaluation/results/expanded'
+    # Each run keeps its predictions, grades and run state in its own trace folder.
+    # VR_STAGE_OUT: an orchestrator's folder for this run (default results/expanded/agent_traces/deepseek_<TAG>).
+    out=Path(os.environ['VR_STAGE_OUT']) if os.environ.get('VR_STAGE_OUT') else ROOT/'scripts/evaluation/results/expanded/agent_traces'/f'deepseek_{tag}'
     predictions=out/f'agent_predictions_deepseek_{tag}.jsonl'
     fingerprint=hashlib.sha256(json.dumps(dict(report=external.report_sha256,dataset=str(dataset),selected=selected),sort_keys=True).encode()).hexdigest()
     metadata=out/f'{tag}.run.json'
@@ -98,19 +100,22 @@ def main():
         for key in ('VIDEO','TASKS','QGREP','LIMIT','RECOVER_TRACE','DEEPSEEK_WASB_SOURCE_VIDEO','DEEPSEEK_WASB_CSV','DEEPSEEK_WASB_VIDEO'):
             env.pop(key,None)
         env.update(AGENT='deepseek',DEEPSEEK_VIDEO_TOOLS='1',DEEPSEEK_STAGE_SAM3='0',
-            DEEPSEEK_VIDEO_TOOL_DIR=str(TOOL),DEEPSEEK_VIDEO_PATCH=str(ROOT/'tools/video_mcp_v2/deepseek.patch.yml'),
+            DEEPSEEK_VIDEO_TOOL_DIR=str(TOOL),DEEPSEEK_VIDEO_PATCH=os.environ.get('VR_DEEPSEEK_PATCH') or str(ROOT/'tools/video_mcp_v2/deepseek.patch.yml'),
             VR_VIDEO_TOOL_DIR=str(TOOL),VR_VIDEO_PYTHON=str(ROOT/'tools/video_mcp_v2/.venv/bin/python'),
             DSH_HOME=str(TOOL/'dsh_home'),VR_EXTERNAL_REPORT=str(external.path),
             DATASET=str(dataset),WORKERS=str(args.workers),TIMEOUT=str(args.timeout),TAG=tag,
-            RESULTS_SUBDIR='expanded',EVAL_INDICES=','.join(str(r['index']) for r in selected))
-        # SAM3/D4RT run on the login-node GPU (2 slots, 10 min cap) before falling back to Slurm.
-        for key,value in dict(VR_LOCAL_GPU_MAX_SECONDS='600',VR_LOCAL_GPU_SLOTS='2',
+            RESULTS_SUBDIR='expanded',PREDICTIONS_IN_TRACE_DIR='1',
+            EVAL_INDICES=','.join(str(r['index']) for r in selected))
+        # SAM3/D4RT run on the login-node GPU (2 slots), waiting up to 6 h for a slot and memory;
+        # Slurm is a last resort. The 2 h run cap only guards against hung jobs (local runs past
+        # 600 s finished normally; the earlier ~10 min kill was not reproduced).
+        for key,value in dict(VR_LOCAL_GPU_MAX_SECONDS='7200',VR_LOCAL_GPU_WAIT_SECONDS='21600',VR_LOCAL_GPU_SLOTS='2',
             VR_SAM3_QUEUE_MODE='triple',VR_D4RT_QUEUE_MODE='triple',
             VR_EXTERNAL_WAIT_SECONDS='21600',VR_SAM3_WAIT_SECONDS='21600',VR_D4RT_WAIT_SECONDS='21600',VR_EVIDENCE_MAX_REPAIRS='1',
             VR_LOGIC_REVIEW='enforce',VR_SECOND_OPINIONS='off').items(): env.setdefault(key,value)
         subprocess.run([env['VR_VIDEO_PYTHON'],str(ROOT/'tools/video_mcp_v2/verify_profile.py'),
             '--package',env.get('DSH_PACKAGE','@deepseek-ai/dsh@0.2.1-rc.2')],env=env,check=True)
-        archive_failed(predictions,selected,out/'agent_traces'/f'deepseek_{tag}')
+        archive_failed(predictions,selected,out)
         subprocess.run([env['VR_VIDEO_PYTHON'],'-u',str(ROOT/'scripts/evaluation/inference/agent_evaluation_v2.py')],
             cwd=ROOT,env=env,check=True)
         records=[json.loads(line) for line in predictions.read_text().splitlines() if line.strip()]

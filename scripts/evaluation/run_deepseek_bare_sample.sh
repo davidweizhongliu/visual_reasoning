@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Bare DeepSeek baseline on any set of questions: DeepSeek-flash in its own harness (dsh: bash,
+# file and image tools, web search/fetch off via dsh_noweb.yml), the plain question prompt, and
+# none of our video tools, research or external models. The same evaluator and profile as the
+# original bare baseline (results/deepseek_results).
+#
+#   bash scripts/evaluation/run_deepseek_bare_sample.sh --dataset datasets/vstat --base vstat_mcq20b_bare_01 \
+#     --index 451 --index 485 ...
+# --whisper adds the Video-Index protocol's speech toolbox (faster-whisper, offline models) and
+# one neutral line in the prompt describing that environment (inference/video_index_environment.txt).
+#
+# Everything goes in results/expanded/agent_traces/<base>/ (traces, predictions, strict and MRA
+# grades). Rerunning the same command resumes. bash keeps network egress (dsh has no sandbox
+# network policy), so audit the traces for answer lookups before using the score.
+set -euo pipefail
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/../.." && pwd)"
+python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
+
+base="" dataset="" workers=4 whisper=""
+picked=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --base) base="$2"; shift 2 ;;
+    --dataset) dataset="$(cd -- "$2" && pwd)"; shift 2 ;;
+    --index) picked+=("$2"); shift 2 ;;
+    --workers) workers="$2"; shift 2 ;;
+    # Video-Index protocol toolbox: faster-whisper importable by the agent's python3, with the
+    # local large-v3 and small models served offline from the shared HF cache.
+    --whisper) whisper=1; shift ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "--base TAG (a safe name) is required" >&2; exit 2; }
+[[ -n "$dataset" && -f "$dataset/vstat_qa_clean.json" ]] || { echo "--dataset DIR with vstat_qa_clean.json is required" >&2; exit 2; }
+(( ${#picked[@]} )) || { echo "Give one or more --index" >&2; exit 2; }
+[[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
+
+export PATH="${DSH_BIN_DIR:-/scratch/gpfs/KARTHIKN/dl3533/conda/envs/dsh/bin}:$PATH"
+unset VIDEO TASKS QGREP LIMIT DEEPSEEK_VIDEO_TOOLS VR_DEEPSEEK_PATCH VR_STAGE_OUT VR_PROMPT_EXTRA_FILE
+if [[ -n "$whisper" ]]; then
+  export PYTHONPATH="/scratch/gpfs/KARTHIKN/dl3533/pylibs/whisper${PYTHONPATH:+:$PYTHONPATH}" \
+         HF_HOME=/scratch/gpfs/KARTHIKN/dl3533/hf_cache HF_HUB_OFFLINE=1 \
+         VR_PROMPT_EXTRA_FILE="$script_dir/inference/video_index_environment.txt"
+  python3 -c 'import faster_whisper, cv2, numpy' || { echo "--whisper: the agent's python3 cannot import faster_whisper/cv2/numpy" >&2; exit 2; }
+fi
+export AGENT=deepseek DATASET="$dataset" WORKERS="$workers" TAG="$base" \
+       INDICES="$(IFS=,; echo "${picked[*]}")" RESULTS_SUBDIR="expanded/agent_traces/$base"
+cd "$repo_root/scripts/evaluation"
+"$python" -u inference/agent_evaluation.py
+predictions="$repo_root/scripts/evaluation/results/expanded/agent_traces/$base/agent_predictions_deepseek_$base.jsonl"
+for grader in grade.py grade_lmms_eval.py; do "$python" "$script_dir/grading/$grader" "$predictions"; done

@@ -25,8 +25,11 @@ def select_frames(video, *, mode='overview', start_seconds=0, end_seconds=None,
     """Select at most 48 source frames, retaining exact-index override semantics."""
     times = video['elapsed']
     total = len(times)
-    if mode not in {'overview', 'sequence', 'refine'}:
-        raise ValueError('mode must be overview, sequence, or refine')
+    if frame_indices is not None:
+        mode = 'overview'  # explicit frames: any mode word (exact, frames, ...) means the same thing
+    elif mode not in {'overview', 'sequence', 'refine'}:
+        raise ValueError('mode must be overview, sequence, or refine; for exact frames pass frame_indices '
+                         '(mode is then ignored); crop with roi')
 
     def valid_indices(values, maximum):
         return (1 <= len(values) <= maximum and

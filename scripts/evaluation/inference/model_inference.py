@@ -27,7 +27,7 @@ from verify_profile import verify
 from model_downloads import preserve_session
 from orchestration import drive
 from json_recovery import run_with_json_recovery
-from model_library import publication_audit, publish_inference, publish_ratings
+from model_library import publication_audit, publish_attempts, publish_inference, publish_ratings
 
 
 def run(rows, out, settings):
@@ -117,6 +117,9 @@ def run(rows, out, settings):
                 # Validation verdicts become priors for later runs only (published after this stage).
                 ratings = publication_audit(workspace, 'inference_rating', publish_ratings, record, env=env)
                 if ratings: record['research_cache_ratings'] = ratings
+                # Unfinished integrations: the latest recipe and error, to resume from next time.
+                attempts = publication_audit(workspace, 'inference_attempt', publish_attempts, record, settings['job_root'], env=env)
+                if attempts: record['research_cache_attempts'] = attempts
         except Exception as exc:
             record.update(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:1500])
         finally:
@@ -164,7 +167,8 @@ def main():
     rows = select(args.downloads, settings, args.index, args.model)
     tag = args.tag or 'model_inference_' + datetime.now(ZoneInfo('America/New_York')).strftime('%Y%m%d_%H%M%S')
     if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*', tag): raise ValueError('TAG must be a safe directory name')
-    out = ROOT / 'scripts/evaluation/results/model_inference' / tag
+    # VR_STAGE_OUT: an orchestrator's folder for this stage (default results/model_inference/<TAG>).
+    out = Path(os.environ['VR_STAGE_OUT']) if os.environ.get('VR_STAGE_OUT') else ROOT / 'scripts/evaluation/results/model_inference' / tag
     print(json.dumps(dict(workers=settings['workers'], queue_mode=settings['queue_mode'],
         timeout_seconds=settings['timeout'], output=str(out / 'inference.json'),
         selected=[dict(index=r['index'], models=[m['model'] for m in r['models']]) for r in rows]), indent=2))

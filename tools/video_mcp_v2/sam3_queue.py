@@ -127,8 +127,11 @@ class QueueRace:
             if changed:
                 print(f"{getattr(self.jobs, 'model_name', 'SAM3')} selected {selected['profile']} job {selected['job_id']}: {reason}",
                       file=sys.stderr, flush=True)
+            # A predicted start is only an estimate (a gpu-test job once sat in Priority for 3 h
+            # after winning on prediction): keep every competitor pending until one really starts.
+            started = reason == "completed result available" or selected.get("slurm_state") in {"RUNNING", "COMPLETING"}
             for candidate in candidates:
-                if candidate is selected or candidate.get("slurm_state") != "PENDING":
+                if not started or candidate is selected or candidate.get("slurm_state") != "PENDING":
                     continue
                 if time.time() - candidate.get("cancel_attempt_time", 0) < 30:
                     continue

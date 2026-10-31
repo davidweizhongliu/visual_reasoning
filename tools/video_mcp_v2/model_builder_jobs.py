@@ -62,7 +62,10 @@ class ModelBuilderJobs(Sam3Jobs):
         # Frames run locally before any Slurm submission; 0 disables the smoke test.
         self.smoke_frames = int(os.environ.get("VR_MODEL_BUILDER_SMOKE_FRAMES", "8"))
         # Run the full interval on this host when the smoke test predicts it fits; 0 disables.
-        self.local_max_seconds = int(os.environ.get("VR_MODEL_BUILDER_LOCAL_MAX_SECONDS", "120"))
+        self.local_max_seconds = int(os.environ.get("VR_MODEL_BUILDER_LOCAL_MAX_SECONDS", "900"))
+        # Finished builds' environments are hardlinked into a content store (env_store.py), by
+        # default beside the job root; "off" keeps every environment as its own copy.
+        self.env_store = os.environ.get("VR_MODEL_BUILDER_ENV_STORE")
         self.default_python = os.environ.get('VR_MODEL_BUILDER_DEFAULT_PYTHON', DEFAULT_PYTHON)
         self.conda_python = os.environ.get('VR_BUILDER_CONDA_PYTHON', str(Path(sys.base_prefix) / 'bin/python'))
         self.lock = threading.RLock()
@@ -340,11 +343,35 @@ class ModelBuilderJobs(Sam3Jobs):
             response.update(status=record["status"], error=record.get("error"))
             if record.get("stage"):
                 response["stage"] = record["stage"]
+            try:  # A build waiting for host GPU memory says so instead of looking stuck.
+                interim = json.loads((entry / "local" / "decision.json").read_text())
+                if interim.get("mode") == "waiting_for_gpu":
+                    response["local_run"] = interim
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
         else:
             state, code = self._slurm_state(record["job_id"])
             response.update(slurm_state=state, exit_code=code,
                 status="failed" if state in TERMINAL else "running" if state in {"RUNNING", "COMPLETING"} else "queued")
+        if response["status"] in {"complete", "failed"}:
+            self._settle_environment(entry, response["status"])
         request.update(response); self._audit(); return response
+
+    def _settle_environment(self, entry, status):
+        """Once a request is final, dedupe its environment into the store (or drop a failed one)."""
+        build = entry / "build"
+        if self.env_store == "off" or not build.is_dir():
+            return
+        try:  # Status is polled repeatedly; start the work exactly once.
+            os.close(os.open(entry / "environment_store.started", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            return
+        # Complete builds stay usable for reruns and cached recipes; failed ones are never reused.
+        store = self.env_store or str(self.root.parent / "env_store")
+        args = ["--discard", str(build)] if status == "failed" else [store, str(build)]
+        with (entry / "environment_store.log").open("a") as log:
+            subprocess.Popen([sys.executable, str(self.tool_dir / "env_store.py"), *args],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
     def result(self, results_path):
         root = artifact_path(self.workspace, results_path)

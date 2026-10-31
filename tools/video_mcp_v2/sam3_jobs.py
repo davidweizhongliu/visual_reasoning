@@ -155,7 +155,7 @@ class Sam3Jobs:
     # --- Short GPU jobs on the submitting host -------------------------------------
     # The same job script runs on a GPU here, bounded by a slot limit and time cap;
     # a timeout, missing slot or resource error falls back to the Slurm submission.
-    LOCAL_FALLBACK_CODES = {124, 75}  # timeout, no local GPU slot
+    LOCAL_FALLBACK_CODES = {124, 75, 137}  # timeout, no local GPU slot or memory, killed
     LOCAL_RESOURCE_ERROR = re.compile(r"out of memory|OutOfMemory|CUDA error|CUBLAS|cuDNN|Killed", re.I)
 
     @staticmethod
@@ -209,7 +209,10 @@ class Sam3Jobs:
             manifest = json.loads((result_dir / "manifest.json").read_text())
         except (FileNotFoundError, json.JSONDecodeError):
             manifest = {}
-        if manifest.get("status") in {"complete", "failed"}:
+        # A run that caught a GPU resource error writes a failed manifest; retry it on Slurm.
+        resource_failure = (manifest.get("status") == "failed"
+                            and self.LOCAL_RESOURCE_ERROR.search(str(manifest.get("error", ""))))
+        if manifest.get("status") in {"complete", "failed"} and not resource_failure:
             # Results are read by the normal manifest path; record the outcome for operators.
             record["status"] = "complete_local" if manifest["status"] == "complete" else "failed"
             write_json(entry / "job.json", record)
@@ -222,7 +225,13 @@ class Sam3Jobs:
             code = None  # The launcher itself died (e.g. host reboot): use Slurm.
         errors = (entry / "slurm.err").read_text(errors="replace")[-4000:] if (entry / "slurm.err").exists() else ""
         record["local_result"] = dict(exit_code=code)
-        if code is None or code in self.LOCAL_FALLBACK_CODES or self.LOCAL_RESOURCE_ERROR.search(errors):
+        if (resource_failure or code is None or code in self.LOCAL_FALLBACK_CODES
+                or self.LOCAL_RESOURCE_ERROR.search(errors)):
+            if result_dir.exists():
+                # Partial local output would block the Slurm run (and could be read as its result).
+                aside = entry / f"local_failed_{time.time_ns()}"
+                result_dir.rename(aside)
+                record["local_result"]["partial_output"] = aside.name
             record["status"] = "submitting"
             write_json(entry / "job.json", record)  # Before sbatch: never blindly retry.
             dispatch = record["dispatch"]
@@ -345,8 +354,9 @@ class Sam3Jobs:
         return response
 
     def status(self, request_id, wait_seconds=0):
-        if not isinstance(wait_seconds, (int, float)) or not math.isfinite(wait_seconds) or not 0 <= wait_seconds <= 30:
-            raise ValueError("wait_seconds must be between 0 and 30")
+        if not isinstance(wait_seconds, (int, float)) or not math.isfinite(wait_seconds):
+            raise ValueError("wait_seconds must be a number")
+        wait_seconds = min(30, max(0, wait_seconds))  # clamp: one call waits at most 30 s
         deadline = time.monotonic() + wait_seconds
         while True:
             with self.lock:

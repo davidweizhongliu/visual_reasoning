@@ -238,7 +238,7 @@ def run(args):
             frames = Path(tmp)
             subprocess.run([
                 "ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                "-noautorotate", "-i", str(video_path), "-map", "0:v:0",
+                "-noautorotate", "-i", video.get("decode_path", str(video_path)), "-map", "0:v:0",
                 "-vsync", "0", "-q:v", "2", "-threads", "1", "-start_number", "0",
                 str(frames / "%06d.jpg"),
             ], check=True, timeout=600)

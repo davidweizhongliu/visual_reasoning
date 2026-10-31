@@ -77,6 +77,12 @@ class CacheTests(unittest.TestCase):
         doc=self.research.document_read(entry['documents'][0]['document_id'])
         self.assertIn('SyntheticModel F1 95.0',doc['content'])
         self.assertEqual(entry['facts']['benchmarks'][0]['value'],95.0)
+        # The video-independent profile is cached and its use case is listed at lookup.
+        self.assertEqual(entry['facts']['profile'][0]['aspect'],'use_case')
+        listed=[e for e in result['entries'] if e['kind']=='research']
+        self.assertEqual(len(listed),1)
+        self.assertEqual(listed[0]['profile'],[dict(aspect=i['aspect'],statement=i['statement'])
+                                               for i in entry['facts']['profile']])
         # A newly reconstructed report still passes the ordinary citation/quality gate.
         other=self.access.lookup('org/fallback')
         self.access.read('org/fallback',other['entries'][0]['entry_id'])
@@ -115,6 +121,35 @@ class CacheTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             names={tool.name for tool in asyncio.run(module.create_server(self.root).list_tools())}
             self.assertNotIn('model_library_lookup',names)
+
+    def test_reassessing_a_model_merges_into_its_single_entry(self):
+        def research_entries():
+            return sorted(v['payload']['repository']['repo_id'] for v in
+                          (self.library.read(k) for k in json.loads((self.library.root/'index.json').read_text())['entries'])
+                          if v['payload']['kind']=='research')
+        before=research_entries()
+        self.assertEqual(len(before),len(set(before)))
+        # A later assessment that read one more document and wrote a new profile.
+        data=self.research._read();rid=next(iter(data['repositories']))
+        import hashlib
+        extra='Runs at 40 fps on one GPU.'
+        data['documents']['Dextra']=dict(document_id='Dextra',repository_id=rid,path='SPEED.md',content=extra,
+            sha256=hashlib.sha256(extra.encode()).hexdigest(),links=[],url='https://github.com/x/SPEED.md')
+        self.research._save(data)
+        report=deepcopy(self.report)
+        candidate=next(c for c in report['report']['external_candidates'] if c['repository_id']==rid)
+        new_profile=[dict(aspect='use_case',statement='A newer description of the same model.',
+                          citation=candidate['quality']['profile'][0]['citation'])]
+        candidate['quality']['profile']=new_profile
+        publish_research(self.root,report,env=self.env)
+        self.assertEqual(research_entries(),before)
+        merged=next(self.library.read(k) for k in json.loads((self.library.root/'index.json').read_text())['entries']
+                    if self.library.read(k)['payload']['kind']=='research'
+                    and self.library.read(k)['payload']['repository']['repository_id']==rid)
+        self.assertIn('Dextra',merged['payload']['documents'])
+        self.assertEqual(merged['payload']['facts']['profile'],new_profile)
+        self.assertEqual(len(list((self.library.root/'entries').glob('*.json'))),
+                         len(json.loads((self.library.root/'index.json').read_text())['entries']))
 
     def test_corruption_expiry_revision_and_policy_do_not_reuse(self):
         key=self.ids[0];path=self.library.root/'entries'/f'{key}.json'
@@ -180,6 +215,16 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(rows['indoor_volleyball']['ratings'], dict(useful=1, uncertain=1, unusable=0))
         self.assertNotIn('q1', json.dumps(training_evidence(self.env)))
 
+    def test_research_evidence_carries_no_grading_or_question_link(self):
+        """Only domain-level priors reach research: nothing graded, nothing tied to a question."""
+        import model_library
+        from model_library import training_evidence
+        for name in ('publish_outcomes', 'same_question_evidence', 'required_same_question', 'workspace_question'):
+            self.assertFalse(hasattr(model_library, name), name)
+        text = json.dumps(training_evidence(self.env))
+        for field in ('same_question', 'correct', 'graded', 'required_models', '"question"'):
+            self.assertNotIn(field, text)
+
     def test_integration_entry_with_its_own_note_is_readable(self):
         from model_library import public_entry
         saved = self.library.read(self.ids[0])
@@ -188,6 +233,85 @@ class CacheTests(unittest.TestCase):
         key = self.library.publish(payload, dict(stage='inference'))
         entry = public_entry(self.library.read(key))
         self.assertEqual((entry['kind'], entry['note']), ('integration', 'Previously executed; recheck fit.'))
+
+    def test_unfinished_integration_publishes_latest_attempt_and_error(self):
+        import hashlib
+        from model_library import publish_attempts, public_entry
+        rid = next(k for k, v in json.loads((self.root/'model_repositories.json').read_text())['repositories'].items()
+                   if v['repo_id'] == 'org/first')
+        jobs = self.root/'jobs'
+        for request_id, stage, error in (('a'*64, 'build', 'resolver conflict'), ('b'*64, 'smoke', "No module named 'dill'")):
+            (jobs/request_id).mkdir(parents=True)
+            code = f'print("{stage}")'
+            write_json(jobs/request_id/'plan.json', dict(adapter_code=code, adapter_sha256=hashlib.sha256(code.encode()).hexdigest(),
+                packages=['torch==2.4.1'], environment={}, editable_repositories=[], requirement_files=[],
+                requires_cuda=True, cached_artifacts=[], repositories=[dict(repository_id=rid)]))
+            write_json(jobs/request_id/'job.json', dict(status='failed', stage=stage, error=error))
+        write_json(self.root/'model_builder_requests.json', dict(requests=[
+            dict(request_id=r, parameters=dict(repositories=[dict(repository_id=rid)])) for r in ('a'*64, 'b'*64)]))
+        report = dict(models=[dict(repository_id=rid, status='blocked', checkpoint='ckpt', reason='Add dill to packages.'),
+                              dict(repository_id=rid, status='inferred', checkpoint='ckpt')])
+        ids = publish_attempts(self.root, report, jobs, env=self.env)
+        self.assertEqual(len(ids), 1)
+        entry = public_entry(self.library.read(ids[0]))
+        self.assertEqual((entry['kind'], entry['attempts'], entry['execution_verified']), ('integration_attempt', 2, False))
+        self.assertEqual(entry['last_failure'], dict(stage='smoke', error="No module named 'dill'"))  # Latest attempt.
+        self.assertEqual(entry['recipe']['adapter_code'], 'print("smoke")')
+        self.assertIn('NOT a working recipe', entry['note'])
+
+    def test_capability_check_lists_cached_models_after_web_discovery(self):
+        workflow = self.root/'probe_workflow.json'
+        state = json.loads(workflow.read_text())
+        write_json(workflow, dict(state, stage='discover'))
+        with self.assertRaisesRegex(ValueError, 'independent discovery'):
+            self.access.capability_check('object_state')
+        write_json(workflow, state)
+        with self.assertRaisesRegex(ValueError, 'listed by one of the saved tasks'):
+            self.access.capability_check('pose')
+        saved = self.library.read(self.ids[0])['payload']
+        # A model known only from the cache (rated in training, never in this discovery list).
+        cached_only = dict(saved['repository'], repo_id='org/cached-only', url='https://github.com/org/cached-only')
+        for domain, verdict, question in (('indoor volleyball', 'useful', 'q1'), ('tennis', 'unusable', 'q2')):
+            self.library.publish(dict(kind='rating', names=['org/cached-only'], repository=cached_only, repositories={},
+                documents={}, checkpoint='ckpt', capability='object_state', verdict=verdict, question=question,
+                footage=dict(domain=domain, width=640, height=360, fps=25.0), observation=question), dict(stage='inference_rating'))
+        result = self.access.capability_check('object_state', 'indoor volleyball broadcast')
+        first = result['models'][0]
+        self.assertEqual(first['model'], 'org/cached-only')   # Useful on the matching domain ranks first.
+        self.assertEqual(first['matching_domain_ratings'], dict(useful=1))
+        self.assertEqual(first['ratings']['tennis'], dict(unusable=1))
+        self.assertIn(saved['repository']['repo_id'], [m['model'] for m in result['models']])
+        checks = json.loads((self.root/'model_library_access.json').read_text())['capability_checks']
+        self.assertEqual([c['capability'] for c in checks], ['object_state'])
+        # A model returned by the check can then be looked up although discovery never named it.
+        self.assertTrue(self.access.lookup('org/cached-only')['entries'])
+
+    def test_report_needs_a_cache_check_for_every_task_capability(self):
+        from report import validate_cache_checks, Requirement
+        payload = deepcopy(self.fixture.payload)
+        with patch.dict(os.environ, self.env):
+            with self.assertRaisesRegex(ValueError, 'cache_check'):
+                fixture.validate_report(payload, self.root)
+            for plan in payload['requirement_plans']:
+                plan['cache_check'] = 'Cache listed the verified candidates; no further cached model for this task.'
+            with self.assertRaisesRegex(ValueError, 'model_library_capability.*object_state'):
+                fixture.validate_report(payload, self.root)
+            self.access.capability_check('object_state', 'synthetic')
+            fixture.validate_report(payload, self.root)
+            # Tasks the current tools cover still need their capabilities checked.
+            requirement = Requirement.model_validate(dict(payload['requirements'][0], adequacy='sufficient',
+                                                          capabilities=['object_state', 'pose'], combination='pose per state'))
+            with self.assertRaisesRegex(ValueError, 'pose'):
+                validate_cache_checks([requirement], self.root)
+
+    def test_tasks_with_several_capabilities_explain_the_combination(self):
+        payload = deepcopy(self.fixture.payload)
+        payload['requirements'][0]['capabilities'] = ['object_state', 'pose']
+        with self.assertRaisesRegex(ValueError, 'combination'):
+            fixture.validate_report(payload, self.root)
+        legacy = dict(payload['requirements'][0], capability='pose'); legacy.pop('capabilities'); legacy.pop('combination')
+        from report import Requirement
+        self.assertEqual(Requirement.model_validate(legacy).capabilities, ['pose'])
 
     def test_publication_errors_do_not_discard_validated_work(self):
         with patch.dict(os.environ,self.env):

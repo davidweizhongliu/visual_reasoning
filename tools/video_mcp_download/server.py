@@ -4,7 +4,7 @@ from pathlib import Path
 
 import bootstrap  # noqa: F401
 from mcp.server.fastmcp import FastMCP
-from acquisition import Artifact, Downloads, GUIDANCE
+from acquisition import Artifact, Downloads, GUIDANCE, License
 
 
 from model_library import register_selected_library, configured
@@ -60,16 +60,36 @@ def create_server(workspace):
         return research.document_links(document_id, offset, limit)
 
     @server.tool()
+    def model_repository_releases(repository_id: str = '', document_id: str = '', url: str = '') -> dict:
+        """List GitHub release assets (exact URLs, sizes, SHA-256) as citable documentation.
+        Pass a selected repository_id, or a document_id plus any github.com link into a
+        repository that occurs in that document (e.g. a separate assets repository)."""
+        return research.releases(repository_id, document_id, url)
+
+    @server.tool()
+    def documentation_drive_folder(document_id: str, url: str) -> dict:
+        """List file-level links of a public Google Drive folder linked by a read document."""
+        return research.drive_folder(document_id, url)
+
+    @server.tool()
+    def model_download_code_only(repository_id: str, document_id: str, quote: str, explanation: str) -> dict:
+        """Record a selected method that needs no downloaded weights, quoting its documentation verbatim.
+        Use only when the documentation says so; missing required weights are a blocker instead."""
+        return downloads.code_only(repository_id, document_id, quote, explanation)
+
+    @server.tool()
     def model_download_plan(repository_id: str, checkpoint: str, rationale: str,
-                            artifacts: list[Artifact]) -> dict:
+                            artifacts: list[Artifact], licenses: list[License]) -> dict:
         """Save a documented checkpoint plan before downloading.
         Choose the exact variant matching the probe's requirements. Each file needs
         its documented basename, role, purpose and a verbatim source quote. Use an
         exact document URL OR source_repository_id/path for pinned repository files.
         Expected SHA-256 is optional; never invent a checksum. No shell commands.
+        licenses: the license(s) permitting use of these files, each quoted verbatim
+        from a read document, with what it covers (code, weights, which files).
         """
         return downloads.plan(repository_id, checkpoint, rationale,
-                              [a.model_dump() for a in artifacts])
+                              [a.model_dump() for a in artifacts], [x.model_dump() for x in licenses])
 
     @server.tool()
     def model_download_start(plan_id: str) -> dict:

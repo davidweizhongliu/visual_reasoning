@@ -39,10 +39,11 @@ def config(path=None):
         queue_mode=queue, job_root=relative(data.get('slurm', {}).get('job_directory', '../../tools/video_mcp_inference/jobs')),
         max_attempts=integer('slurm', 'max_attempts_per_model', 3),
         smoke_frames=integer('smoke_test', 'frames', 8, 0),
-        max_local_attempts=integer('smoke_test', 'max_attempts_per_model', 5),
-        local_run_max_seconds=integer('smoke_test', 'local_run_max_seconds', 120, 0),
+        max_local_attempts=integer('smoke_test', 'max_attempts_per_model', 8),
+        local_run_max_seconds=integer('smoke_test', 'local_run_max_seconds', 900, 0),
         environment_default_python=default_python,
         conda_python=relative(conda_python) if conda_python else None,
         build_download_bytes=integer('slurm', 'source_download_gb', 20) * 1_000_000_000,
         start_frame=integer('inference', 'start_frame', 0, 0), end_frame=end,
-        frame_step=integer('inference', 'frame_step', 1))
+        frame_step=integer('inference', 'frame_step', 1),
+        validation_frames=integer('inference', 'validation_frames', 0, 0))

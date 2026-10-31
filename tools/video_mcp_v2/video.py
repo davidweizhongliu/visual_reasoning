@@ -1,14 +1,51 @@
 """Decode bounded local clips, retaining source frame indices and timestamps."""
 
+import hashlib
 import io
 import json
 import math
+import os
 import subprocess
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 from frame_sampling import select_frames
+
+# HDR transfer functions (HLG, PQ). Frames decoded from these without tone mapping come out
+# washed out (white surfaces lose all detail), so frames are read from an SDR proxy instead.
+HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
+SDR_PROXY_TIMEOUT = 900
+
+
+def sdr_proxy(path: Path, stream: dict, frame_count: int, cache: Path) -> Path | None:
+    """Tone-mapped BT.709 copy of an HDR video with the same frames (no resampling), cached
+    under `cache`; None if the source is not HDR or the copy's frame count differs."""
+    transfer = stream.get("color_transfer")
+    if transfer not in HDR_TRANSFERS:
+        return None
+    stat = path.stat()
+    key = hashlib.sha256(f"{path}|{stat.st_size}|{stat.st_mtime_ns}".encode()).hexdigest()[:16]
+    proxy = cache / f"{key}.mp4"
+    if proxy.is_file():
+        return proxy
+    cache.mkdir(parents=True, exist_ok=True)
+    primaries = stream.get("color_primaries") or "bt2020"
+    matrix = stream.get("color_space") or "bt2020nc"
+    chain = (f"zscale=tin={transfer}:pin={primaries}:min={matrix}:t=linear:npl=100,format=gbrpf32le,"
+             "zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+    partial = proxy.with_suffix(".partial.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-noautorotate", "-i", str(path), "-map", "0:v:0",
+                    "-vf", chain, "-fps_mode", "passthrough", "-c:v", "libx264", "-crf", "12", "-preset", "veryfast",
+                    "-an", str(partial)], check=True, capture_output=True, timeout=SDR_PROXY_TIMEOUT)
+    counted = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                              "stream=nb_read_frames", "-of", "csv=p=0", str(partial)],
+                             check=True, capture_output=True, timeout=SDR_PROXY_TIMEOUT).stdout.decode().strip()
+    if counted != str(frame_count):
+        partial.unlink(missing_ok=True)
+        return None
+    partial.replace(proxy)
+    return proxy
 
 
 class VideoInspector:
@@ -17,7 +54,8 @@ class VideoInspector:
     def __init__(self, workspace: Path, timeout: float = 30, max_duration: float = 600):
         self.workspace = workspace.resolve(strict=True)
         self.timeout = timeout
-        self.max_duration = max_duration
+        # VR_MAX_VIDEO_SECONDS raises the limit for runs on long videos (e.g. Video-Index); unset, it is unchanged.
+        self.max_duration = max(max_duration, float(os.environ.get('VR_MAX_VIDEO_SECONDS') or 0))
         self._cached_key = None
         self._cached_video = None
 
@@ -66,6 +104,12 @@ class VideoInspector:
             "frame_count": len(pts), "pts": pts, "elapsed": elapsed,
             "coordinate_system": "Encoded pixels, top-left origin; rotation metadata is not applied",
         }
+        # Frames of HDR sources are decoded from a tone-mapped proxy with identical frames.
+        proxy = sdr_proxy(path, stream, len(pts), self.workspace / ".video_sdr")
+        result["decode_path"] = str(proxy or path)
+        if stream.get("color_transfer") in HDR_TRANSFERS:
+            result["dynamic_range"] = ("HDR " + stream["color_transfer"] + (", frames tone-mapped to SDR"
+                                       if proxy else ", tone-mapping failed: frames may look washed out"))
         self._cached_key, self._cached_video = key, result
         return result
 
@@ -82,8 +126,9 @@ class VideoInspector:
                count: int = 6, frame_indices: list[int] | None = None,
                roi: list[int] | None = None, tile_width: int = 480) -> tuple[dict, bytes]:
         """Return a labeled sheet and the exact source frame/crop mapping for each tile."""
-        if (frame_indices is None and not 1 <= count <= 8) or not 128 <= tile_width <= 640:
-            raise ValueError("count must be 1..8 and tile_width must be 128..640")
+        if frame_indices is None and not 1 <= count <= 8:
+            raise ValueError("count must be 1..8")
+        tile_width = min(640, max(128, int(tile_width)))  # clamp: a larger request gets the maximum
         video = self._load(video_path)
         elapsed = video["elapsed"]
         if frame_indices is not None:
@@ -107,8 +152,7 @@ class VideoInspector:
                        tile_width=480, center_seconds=None, previous_frame_indices=None,
                        overview_spacing_seconds=2):
         """Dynamic selection with up to six sheets, each mapped to source frames."""
-        if not 128 <= tile_width <= 640:
-            raise ValueError('tile_width must be 128..640')
+        tile_width = min(640, max(128, int(tile_width)))  # clamp: a larger request gets the maximum
         video = self._load(video_path)
         indices, sampling = select_frames(video, mode=mode, start_seconds=start_seconds,
             end_seconds=end_seconds, count=count, frame_indices=frame_indices,
@@ -132,7 +176,7 @@ class VideoInspector:
             pattern = str(Path(tmp) / "%03d.png")
             select = "+".join(f"eq(n\\,{i})" for i in indices)
             self._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                       "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["path"],
+                       "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
                        "-map", "0:v:0", "-vf", f"select={select}", "-vsync", "0",
                        "-frames:v", str(len(indices)), "-threads", "1", pattern])
             files = sorted(Path(tmp).glob("*.png"))

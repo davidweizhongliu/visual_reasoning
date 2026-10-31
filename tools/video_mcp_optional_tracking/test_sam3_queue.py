@@ -81,7 +81,7 @@ class DualQueueTest(unittest.TestCase):
                 self.assertFalse(any(k.startswith("SBATCH_") for k in kwargs["env"]))
         self.assertEqual(result["selected_profile"],"gpu_test")
         self.assertEqual(result["job_id"],"12346")
-        self.assertEqual(self.cancelled,["12345"])
+        self.assertFalse(self.cancelled)  # a prediction alone cancels nothing
         commands=[args for args,_ in self.commands if args[0]=="sbatch"]
         self.assertIn("--partition=pli",commands[0])
         self.assertIn("--gres=gpu:h100:1",commands[0])
@@ -100,7 +100,7 @@ class DualQueueTest(unittest.TestCase):
         self.assertEqual(done["status"],"complete")
         self.assertEqual(done["inspection_request"]["frame_indices"],[4,5,6,7,8])
         self.assertTrue((self.work/done["results_path"]/"manifest.json").is_file())
-        self.assertTrue(done["queue_candidates"][0]["cancel_confirmed"])
+        self.assertEqual(self.cancelled,["12345"])  # the winner finished: drop the pending loser
         self.submit()
         self.assertEqual(self.submissions,2)
 
@@ -117,7 +117,7 @@ class DualQueueTest(unittest.TestCase):
                 results=[f.result(timeout=10) for f in futures]
         self.assertEqual(results[0]["request_id"],results[1]["request_id"])
         self.assertEqual(self.submissions,2)
-        self.assertEqual(self.cancelled,["12345"])
+        self.assertFalse(self.cancelled)
 
     def test_missing_estimates_keep_both_until_comparable(self):
         self.starts["12345"]="N/A"
@@ -128,6 +128,18 @@ class DualQueueTest(unittest.TestCase):
         self.starts["12345"]="2030-01-01T09:00:00"
         result=self.jobs.status(result["request_id"])
         self.assertEqual(result["selected_profile"],"pli")
+        self.assertFalse(self.cancelled)
+        self.states["12345"]="RUNNING"
+        self.jobs.status(result["request_id"])
+        self.assertEqual(self.cancelled,["12346"])
+
+    def test_predicted_winner_stuck_pending_loses_to_the_job_that_starts(self):
+        # Oct 27: gpu-test won on predicted start, then sat in Priority for 3 h.
+        result=self.submit()
+        self.assertEqual(result["selected_profile"],"gpu_test")
+        self.states["12345"]="RUNNING"
+        result=self.jobs.status(result["request_id"])
+        self.assertEqual((result["selected_profile"],result["job_id"]),("pli","12345"))
         self.assertEqual(self.cancelled,["12346"])
 
     def test_running_job_wins_over_prediction(self):
@@ -167,6 +179,7 @@ class DualQueueTest(unittest.TestCase):
         self.assertEqual(self.submissions,2)
 
     def test_cancellation_failure_is_recorded_and_retried(self):
+        self.states["12346"]="RUNNING"
         self.cancel_error=True
         result=self.submit()
         loser=result["queue_candidates"][0]
@@ -178,14 +191,17 @@ class DualQueueTest(unittest.TestCase):
         self.assertEqual(self.cancelled,["12345"])
 
     def test_job_starting_during_cancellation_is_not_destroyed(self):
-        self.start_during_cancel=True
         result=self.submit()
         self.assertEqual(result["selected_profile"],"gpu_test")
+        self.states["12345"]="RUNNING"
+        self.start_during_cancel=True  # gpu_test starts while being cancelled
+        result=self.jobs.status(result["request_id"])
+        self.assertEqual(result["selected_profile"],"pli")
         self.assertFalse(self.cancelled)
         self.start_during_cancel=False
         result=self.jobs.status(result["request_id"])
-        self.assertEqual(result["selected_profile"],"pli")
-        self.assertEqual(self.cancelled,["12346"])
+        self.assertEqual(result["selected_profile"],"pli")  # both running: the selection stays stable
+        self.assertFalse(self.cancelled)
 
     def enable_triple(self):
         self.jobs.queue_mode = "triple"
@@ -198,7 +214,7 @@ class DualQueueTest(unittest.TestCase):
             result = self.submit()
         self.assertEqual(result["queue_mode"], "triple")
         self.assertEqual(result["selected_profile"], "pli_lc")
-        self.assertEqual(self.cancelled, ["12345", "12346"])
+        self.assertFalse(self.cancelled)
         commands = [(args, kw) for args, kw in self.commands if args[0] == "sbatch"]
         self.assertEqual(len(commands), 3)
         args, kwargs = commands[2]
@@ -215,6 +231,7 @@ class DualQueueTest(unittest.TestCase):
         self.assertEqual(done["status"], "complete")
         self.assertEqual(done["queue_mode"], "triple")
         self.assertEqual(done["selected_profile"], "pli_lc")
+        self.assertEqual(self.cancelled, ["12345", "12346"])
         self.assertEqual(self.submissions, 3)
         self.assertTrue((self.work/done["results_path"]/"manifest.json").is_file())
 
@@ -244,7 +261,7 @@ class DualQueueTest(unittest.TestCase):
         result = self.submit()
         self.assertEqual(result["selected_profile"], "gpu_test")
         self.assertEqual(result["queue_candidates"][2]["status"], "submission_failed")
-        self.assertEqual(self.cancelled, ["12345"])
+        self.assertFalse(self.cancelled)
         self.submit()
         self.assertEqual(self.submissions, 3)
 
@@ -253,6 +270,9 @@ class DualQueueTest(unittest.TestCase):
         self.starts = {i: "2030-01-01T08:00:00" for i in self.states}
         result = self.submit()
         self.assertEqual(result["selected_profile"], "pli")
+        self.assertFalse(self.cancelled)
+        self.states["12345"] = "RUNNING"
+        self.jobs.status(result["request_id"])
         self.assertEqual(self.cancelled, ["12346", "12347"])
 
     def test_legacy_complete_cache_is_reused_without_new_jobs(self):

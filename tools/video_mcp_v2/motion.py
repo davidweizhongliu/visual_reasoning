@@ -287,7 +287,7 @@ def motion_candidates(inspector, video_path, start_frame=0, frame_count=24, roi=
     with tempfile.TemporaryDirectory(prefix="motion-") as tmp:
         select = f"select=between(n\\,{start_frame}\\,{start_frame+frame_count-1}),crop={right-x}:{bottom-y}:{x}:{y}:exact=1"
         inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe",
-                        "-noautorotate", "-i", video["path"], "-map", "0:v:0", "-vf", select,
+                        "-noautorotate", "-i", video["decode_path"], "-map", "0:v:0", "-vf", select,
                         "-vsync", "0", "-frames:v", str(frame_count), "-threads", "1", str(Path(tmp)/"%03d.png")])
         frames = []
         for path in sorted(Path(tmp).glob("*.png")):

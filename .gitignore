@@ -85,3 +85,8 @@ __pycache__/
 .ipynb_checkpoints/
 *.egg-info/
 .venv/
+
+# Model-builder environment store (hard-linked Python/torch/CUDA environments, tens of GB)
+/tools/video_mcp*/env_store/
+# Machine-specific model roots: symlinks into build folders and the shared weight store
+/tools/video_mcp_workflow*/*_model_root/

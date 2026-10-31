@@ -43,7 +43,7 @@ class RankedProbeTests(Fixture):
                 operational_definition='Compare adjacent frames', required_precision='Per frame',
                 depends_on=[], current_tools=['source_inspection'], adequacy='uncertain',
                 adequacy_reason='Need temporal validation', inspection_ids=refs,
-                failure_modes=['Missed transition'], validation_test='Inspect consecutive frames', capability='object_state')],
+                failure_modes=['Missed transition'], validation_test='Inspect consecutive frames', capabilities=['object_state'], combination='')],
             external_candidates=[], research_summary='Synthetic candidate comparison.', remaining_gaps=[],
             proposed_workflow=['Validate temporal observations.'], feasibility='conditional_on_external_tools')
         self.payload['requirements'][0]['adequacy'] = 'uncertain'
@@ -57,7 +57,7 @@ class RankedProbeTests(Fixture):
                 revision='a' * 40, capability='object_state', url='https://github.com/org/' + name)
             document_id = 'D' + name
             data['documents'][document_id] = {'repository_id': repo['repository_id'],
-                'content': 'Temporal state model with downloadable checkpoint. Released 2025. SyntheticModel F1 95.0 percent on SyntheticStates test, adjacent frames at 10 fps. Supports static sharp color patterns. Download weights.pt and run predict.py.'}
+                'content': 'Temporal state model with downloadable checkpoint. Released 2025. SyntheticModel F1 95.0 percent on SyntheticStates test, adjacent frames at 10 fps. Supports static sharp color patterns. Download weights.pt and run predict.py. Released under the MIT License.'}
             browser._save(data)
             candidates.append(dict(repository_id=repo['repository_id'], requirement_ids=['R1'],
                 decision='conditional', rationale='Needs testing on this clip', training_domain_fit='Unknown',
@@ -80,6 +80,8 @@ class RankedProbeTests(Fixture):
                     inspection_ids=refs, citations=[cite('Supports static sharp color patterns.')])],
                 weights_status='available', weights_citations=[cite('Download weights.pt and run predict.py.')],
                 inference_status='documented', inference_citations=[cite('Download weights.pt and run predict.py.')],
+                license_status='permits_use', license_name='MIT', license_citations=[cite('Released under the MIT License.')],
+                profile=[dict(aspect='use_case', statement='Temporal state model scored on SyntheticStates.', citation=cite('Temporal state model with downloadable checkpoint.'))],
                 comparisons=[dict(repository_id=candidates[1-i]['repository_id'], requirement_ids=['R1'], benchmark_comparability='same_protocol',
                     conclusion='tradeoff',
                     rationale='Same synthetic protocol; prefer simpler integration.')],
@@ -280,7 +282,7 @@ class RankedProbeTests(Fixture):
 
     def test_quality_gate_blocks_first_fallback_and_optional_complement(self):
         for role in ('first', 'fallback', 'complement'):
-            for change in ('benchmarks', 'domain', 'weights', 'inference', 'comparisons', 'base_model_score'):
+            for change in ('benchmarks', 'domain', 'weights', 'inference', 'license', 'comparisons', 'base_model_score'):
                 payload = deepcopy(self.payload)
                 candidate = payload['external_candidates'][0 if role == 'first' else 1]
                 if role == 'complement':
@@ -291,15 +293,32 @@ class RankedProbeTests(Fixture):
                 if change in ('benchmarks', 'comparisons'):
                     q[change] = []
                 elif change == 'domain':
-                    q['domain_evidence'][0]['status'] = 'uncertain'
+                    q['domain_evidence'][0]['status'] = 'mismatch'
                 elif change == 'weights':
                     q['weights_status'] = 'unknown'
                 elif change == 'inference':
                     q['inference_citations'] = []
+                elif change == 'license':
+                    q['license_status'] = 'none_found'; q['license_citations'] = []
                 else:
                     q['benchmarks'][0]['applies_to_candidate'] = False
                 with self.subTest(role=role, missing=change), self.assertRaisesRegex(ValueError, 'quality gate'):
                     validate_report(payload, self.root)
+
+    def test_uncertain_footage_fit_allows_conditional_but_not_shortlist(self):
+        """No benchmark matches these exact conditions: inference tests it on the video instead."""
+        for decision, ok in (('conditional', True), ('shortlist', False)):
+            payload = deepcopy(self.payload)
+            for candidate in payload['external_candidates']:
+                for fit in candidate['quality']['domain_evidence']:
+                    fit['status'] = 'uncertain'
+                candidate['decision'] = decision
+            with self.subTest(decision=decision):
+                if ok:
+                    validate_report(payload, self.root)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'choose conditional'):
+                        validate_report(payload, self.root)
 
     def test_quality_citations_and_numeric_claims_are_verified(self):
         for field in ('release_quote', 'year', 'value', 'dataset', 'inspections', 'comparison'):
@@ -331,7 +350,7 @@ class RankedProbeTests(Fixture):
                     current_tool=None, repository_id=candidate['repository_id'], purpose='Independent cross-check')]
             with self.subTest(role=role):
                 result = validate_report(payload, self.root)
-                self.assertEqual(result['quality_policy_version'], 3)
+                self.assertEqual(result['quality_policy_version'], 4)
                 from model_quality import quality_for
                 assessment = quality_for(candidate, 'R1')
                 self.assertTrue(assessment['eligible'])
@@ -363,6 +382,16 @@ class RankedProbeTests(Fixture):
             elif change == 'number': quote['quote'] = quote['quote'].replace('95.0', '99.0')
             else: quote['document_id'] = 'Dfallback'
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, r'benchmarks\[0\].citations\[0\]'):
+                validate_report(payload, self.root)
+
+    def test_profile_is_cited_and_independent_of_the_current_video(self):
+        for change in ('video', 'no_use_case', 'quote'):
+            payload = deepcopy(self.payload)
+            item = payload['external_candidates'][0]['quality']['profile'][0]
+            if change == 'video': item['statement'] = 'Suits this clip and the current video lighting.'
+            elif change == 'no_use_case': item['aspect'] = 'strength'
+            else: item['citation']['quote'] = 'Temporal state model with no checkpoint.'
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, r'quality.profile'):
                 validate_report(payload, self.root)
 
     def test_separate_table_headers_and_row_are_valid_benchmark_citations(self):
@@ -398,7 +427,7 @@ class RankedProbeTests(Fixture):
         self.payload['requirement_plans'][0].update(status='no_suitable_candidate', first_candidate=None, fallback_candidates=[])
         result = validate_report(self.payload, self.root)
         self.assertEqual(len(result['report']['external_candidates']), 2)
-        self.assertEqual(result['quality_policy_version'], 3)
+        self.assertEqual(result['quality_policy_version'], 4)
 
     def test_incompatible_benchmark_protocols_cannot_be_compared_as_equal(self):
         self.payload['external_candidates'][0]['quality']['benchmarks'][0]['split'] = 'train'

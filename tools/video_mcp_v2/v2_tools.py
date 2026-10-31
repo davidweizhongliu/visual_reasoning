@@ -61,6 +61,41 @@ def register_tools(server, inspector, evidence):
             motion_change,value,duplicate_of,next_check,revision_reason,entity_id)
 
     @server.tool()
+    def video_settled_steps_review(video_path:str, analysis_id:str, inspection_id:str,
+        verdicts:list[dict], object_name:str, change_type:str, revision_reason:str='')->dict:
+        """Give one verdict per step shown on a viewed video_settled_steps page.
+
+        verdicts: [{step_id: 'S001', verdict, note, changes}]. verdict: one_change, multiple
+        (changes: 2..10), whole_object (only repositioned/reoriented: not an action),
+        no_change, unclear (inspect the frames between, then revise). note says what differs
+        between before and after. object_name/change_type label the ledger rows. Each verdict
+        becomes a cited observation and event rows in the ordinary event ledger, so
+        submit_evidence_answer counts them. Returns the running count and every unreviewed
+        step: review all pages. To change a verdict, resubmit it with revision_reason.
+        """
+        from settled_steps import review_settled_steps
+        return review_settled_steps(events,video_path,analysis_id,inspection_id,verdicts,
+            object_name,change_type,revision_reason)
+
+    @server.tool()
+    def video_contact_sheet_review(video_path:str, sheet_id:str, inspection_id:str, page:int,
+        changes:list[dict], object_name:str, change_type:str, revision_reason:str='')->dict:
+        """Record every change seen between neighbouring tiles of one viewed contact-sheet page.
+
+        changes: [{tile: 7, count: 1, note: 'right column turned'}] at each SETTLED tile that
+        differs from the previous settled tile (across orange moving tiles and the page
+        break); orange tiles are refused: record the change where it is complete. count is
+        how many changes happened between the two settled states (1..10);
+        [] records a page with no changes. Each change becomes a cited observation and event
+        rows in the ordinary event ledger, so submit_evidence_answer counts them. Returns
+        the running count and pages not yet reviewed: review every page. To replace a
+        page's record, resubmit it with revision_reason.
+        """
+        from contact_sheet import review_contact_sheet
+        return review_contact_sheet(events,video_path,sheet_id,inspection_id,page,changes,
+            object_name,change_type,revision_reason)
+
+    @server.tool()
     def entity_ledger(video_path:str, action:str='summary', entity_id:str|None=None,
         description:str='', observation_ids:list[str]|None=None, other_entity_id:str|None=None,
         relation:str='unresolved', reason:str='', next_check:str='', revision_reason:str='')->dict:

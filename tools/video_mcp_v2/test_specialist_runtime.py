@@ -12,9 +12,22 @@ from specialist_inference import run
 from sam3_stage import file_sha256
 
 
+# Specialist inference runs in its own environment (setup.sh --specialists), not the server venv.
+SPECIALIST_PYTHON=Path(os.environ.get('VR_SPECIALIST_PYTHON',Path(__file__).resolve().parent/'.specialist-venv/bin/python'))
+
+
 class RuntimeTests(unittest.TestCase):
     def test_local_image_model_inference(self):
-        from transformers import ViTConfig,ViTForImageClassification,ViTImageProcessor
+        try:
+            from transformers import ViTConfig,ViTForImageClassification,ViTImageProcessor
+        except ImportError:
+            if not SPECIALIST_PYTHON.is_file():
+                self.skipTest('No specialist environment; run tools/video_mcp_v2/setup.sh --specialists')
+            result=subprocess.run([str(SPECIALIST_PYTHON),'-m','unittest',
+                'test_specialist_runtime.RuntimeTests.test_local_image_model_inference'],
+                cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=600)
+            self.assertEqual(result.returncode,0,result.stderr[-3000:])
+            return
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);model=root/'model';model.mkdir();output=root/'output';output.mkdir()
             config=ViTConfig(image_size=32,patch_size=16,num_channels=3,hidden_size=16,

@@ -29,7 +29,7 @@ def complete_workflow(payload, workspace):
     workflow = ResearchWorkflow(workspace)
     workflow.advance('discover')
     for brief in payload['search_briefs']:
-        capability = next(r['capability'] for r in payload['requirements'] if r['id'] == brief['requirement_id'])
+        capability = next((r.get('capabilities') or [r.get('capability')])[0] for r in payload['requirements'] if r['id'] == brief['requirement_id'])
         with patch('research.search_backend', return_value=[dict(href='https://example.org/model',
                         title='Synthetic model', body='Model documentation and performance')]):
             for query in brief['queries']:

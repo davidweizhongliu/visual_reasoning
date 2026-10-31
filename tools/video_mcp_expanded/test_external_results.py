@@ -98,8 +98,13 @@ class BridgeTests(Fixture):
         checked=check_evidence(self.workspace,self.digest,'ANSWER: A')
         self.assertIn(checked['status'],{'accepted','accepted_with_uncertainty'})
         self.assertEqual(checked['external_models']['inspections'],len(refs))
-        trace=self.root/'saved';trace.mkdir();preserve_external(self.workspace,trace)
-        self.assertTrue((trace/'external_model_results'/self.model_id/'predictions.json').is_file())
+        trace=self.root/'saved';trace.mkdir();saved=preserve_external(self.workspace,trace)
+        folder=next((trace/'external_models').glob('*__'+self.model_id))
+        self.assertTrue((folder/'raw/predictions.json').is_file())
+        self.assertEqual(json.loads((folder/'raw/model.json').read_text())['model_id'],self.model_id)
+        self.assertEqual(saved['saved'][0]['overlays'],'complete')
+        self.assertTrue((folder/'overlays/overlay.mp4').stat().st_size>0)
+        self.assertTrue(list((folder/'overlays').glob('sheet_*.jpg')))
         staged=self.workspace/'external_model_results'/self.model_id/'predictions.json';staged.write_text('{}')
         self.assertEqual(check_evidence(self.workspace,self.digest,'ANSWER: A')['status'],'needs_repair')
 
@@ -113,7 +118,7 @@ class BridgeTests(Fixture):
         async def check():
             names={t.name for t in await create_server(self.workspace).list_tools()}
             self.assertTrue({'external_model_catalog','external_model_query','external_model_inspect',
-                'external_model_submit','external_model_status','external_model_logs',
+                'external_model_submit','external_model_status','external_model_logs','external_model_actor_series','external_model_actor_sheet','external_model_actor_review',
                 'sam3_submit','d4rt_submit','record_observation','submit_evidence_answer','entity_ledger'}.issubset(names))
             self.assertFalse({'model_builder_submit','specialist_download','model_repository_search'} & names)
         asyncio.run(check())
@@ -247,6 +252,39 @@ class PipelineTests(unittest.TestCase):
                 pipeline.execute(args,cfg,[row],root/'pipeline')
             self.assertEqual(called,['expanded_probe.py','expanded_evaluation.py','grade.py','grade_lmms_eval.py'])
             self.assertEqual(json.loads((root/'pipeline/pipeline.json').read_text())['status'],'complete')
+
+    def test_root_keeps_every_stage_in_one_folder(self):
+        import argparse
+        import expanded_pipeline as pipeline
+        import model_downloads
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);evaluation=root/'evaluation';evaluation.mkdir()
+            download_config=evaluation/'downloads.yaml'
+            download_config.write_text('storage:\n  directory: models\n  max_gb: 500\n')
+            inference_config=evaluation/'inference.yaml';inference_config.write_text('inference: {}\n')
+            row=dict(index=1,key='a'*64,question='Fixture',video_path='clip.mp4')
+            probe=dict(row,status='complete',source_sha256='b'*64,schema_version=4,
+                quality_policy_version=model_downloads.QUALITY_POLICY_VERSION,
+                workflow_version=model_downloads.WORKFLOW_VERSION,research_policy_version=model_downloads.RESEARCH_POLICY_VERSION,
+                report=dict(requirements=[],external_candidates=[],remaining_gaps=[]))
+            run=root/'run/q1'
+            args=argparse.Namespace(tag='fixture',probe=None,downloads=None,inference=None,root=run)
+            cfg=dict(dataset=str(root),workers=3,download_config=str(download_config),inference_config=str(inference_config),
+                timeouts=dict(probe=30,download=30,inference=30,answer=30),grading=dict(strict=True,mra=True))
+            seen={}
+            def fake(argv,**kwargs):
+                name=Path(argv[1]).name;seen[name]=dict(env=kwargs['env'].get('VR_STAGE_OUT'),argv=[str(a) for a in argv])
+                if name=='expanded_probe.py':
+                    target=Path(kwargs['env']['VR_STAGE_OUT']);target.mkdir(parents=True)
+                    write_json(target/'reports.json',[probe])
+                return subprocess.CompletedProcess(argv,0)
+            with patch.object(pipeline,'EVAL',evaluation),patch.object(pipeline.subprocess,'run',side_effect=fake):
+                pipeline.execute(args,cfg,[row],run)
+            self.assertEqual(seen['expanded_probe.py']['env'],str(run/'research'))
+            self.assertEqual(seen['expanded_evaluation.py']['env'],str(run/'answer'))
+            self.assertIsNone(seen['grade.py']['env'])
+            self.assertEqual(seen['grade.py']['argv'][-1],str(run/'answer/agent_predictions_deepseek_fixture.jsonl'))
+            self.assertFalse((evaluation/'results').exists())
 
 
 if __name__=='__main__':unittest.main()

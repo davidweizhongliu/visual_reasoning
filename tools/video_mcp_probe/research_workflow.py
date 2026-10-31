@@ -72,7 +72,14 @@ The discovery list has NO three-model cap; the cap applies only to the FINAL
 shortlist. Read probe_candidates_read and checkpoint stage="verify" to hand off
 the saved candidate list. Do not write external_candidates quality assessments
 before that handoff. Add new names if later evidence reveals another lead.
-3. VERIFY. Read probe_candidates_read and work through its pending_models,
+3. VERIFY. CACHE CHECK first: for EVERY capability of EVERY task, including tasks
+the current tools cover, call model_library_capability (with the observed domain).
+It lists cached models for that capability with use case, license, ratings per
+footage domain and whether a working integration recipe exists. Add a cached model
+worth testing with probe_candidates_add and verify it like any other lead; for a
+task the current tools cover, add a cached model rated useful on a matching domain
+as a complementary tool or say why not. Record what each check found and decided in
+that task's plan (cache_check). Then read probe_candidates_read and work through its pending_models,
 starting with next_model. Do not generate a different list from memory. Follow
 EACH saved model name to its original project/model card,
 paper (including arXiv full text/PDF), and checkpoint/inference documentation.
@@ -132,11 +139,11 @@ def validate_briefs(requirements, briefs):
 
 def validate_discovery(requirements, briefs, research):
     validate_briefs(requirements, briefs)
-    capabilities = {r.id: r.capability for r in requirements}
+    capabilities = {r.id: r.capabilities for r in requirements}
     web = {(h['capability'], _norm(h['query'])) for h in research['history'] if h['action'] == 'web_search'}
     for brief in briefs:
         for query in brief.queries:
-            if (capabilities[brief.requirement_id], _norm(query)) not in web:
+            if not any((c, _norm(query)) in web for c in capabilities[brief.requirement_id]):
                 raise ValueError(f'Research the capability with general web_search for {brief.requirement_id}: {query}')
 
 
@@ -169,7 +176,7 @@ def validate_leads(requirements, leads, candidates, research, *, final, seeds=No
         if lead.status == 'pending':
             raise ValueError(f'{lead.name}: follow the upstream lead and record its disposition before selection')
         histories = [h for h in research['history'] if h['action'] == 'web_search'
-                     and h['capability'] in {known[r].capability for r in lead.requirement_ids}]
+                     and h['capability'] in {c for r in lead.requirement_ids for c in known[r].capabilities}]
         if any(not any(_norm(q) == _norm(h['query']) for h in histories) for q in lead.upstream_queries):
             raise ValueError(f'{lead.name}: upstream_queries must name searches actually attempted for this capability')
         direct = lead.repository_id and any(d.get('repository_id') == lead.repository_id
@@ -196,12 +203,12 @@ def validate_leads(requirements, leads, candidates, research, *, final, seeds=No
 
 def research_coverage(requirements, briefs, leads, research):
     incomplete = set()
-    capabilities = {r.id: r.capability for r in requirements}
+    capabilities = {r.id: r.capabilities for r in requirements}
     latest = {(h['capability'], _norm(h['query'])): h for h in research['history'] if h['action'] == 'web_search'}
     queries = [(b.requirement_id, q) for b in briefs for q in b.queries]
     queries += [(r, q) for lead in leads for r in lead.requirement_ids for q in lead.upstream_queries]
     for rid, query in queries:
-        if latest.get((capabilities[rid], _norm(query)), {}).get('status') != 'complete':
+        if not any(latest.get((c, _norm(query)), {}).get('status') == 'complete' for c in capabilities[rid]):
             incomplete.add(rid)
     for lead in leads:
         if lead.status in {'pending', 'unresolved'}:

@@ -20,7 +20,7 @@ def decode_selected(inspector, video, indices, image_size):
     with tempfile.TemporaryDirectory(prefix="d4rt-frames-") as tmp:
         select = "+".join("eq(n\\," + str(i) + ")" for i in indices)
         inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["path"],
+                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
                         "-map", "0:v:0", "-vf", "select=" + select, "-vsync", "0",
                         "-frames:v", str(len(indices)), "-threads", "1", str(Path(tmp)/"%03d.png")])
         files = sorted(Path(tmp).glob("*.png"))

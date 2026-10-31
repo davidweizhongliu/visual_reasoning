@@ -59,13 +59,21 @@ agents:
     # and 1488 questions with zero retrieval attempts, so the instruction
     # removes an advantage rather than granting one. Belt and braces alongside
     # the tool removal in dsh_noweb.yml, which `bash` can still route around.
+    # The baseline must stay bare: integrity text only, no task guidance. The
+    # anti-lookup paragraph is the September 19 baseline's exact wording; the
+    # first paragraph closes the shell route around it. No exactness or counting
+    # guidance belongs here (that is part of the harness being evaluated).
     prompt_suffix: |
+      Strictly forbidden: using the Internet in any way, including through the
+      shell (curl, wget, pip, git, Python or any other program), to search for
+      or download this question, its benchmark or dataset (for example on
+      Hugging Face or GitHub), annotations, or answers. Any such attempt
+      invalidates the run.
       Answer only from the video file provided. Do not search the web, fetch
       any URL, or consult any external dataset, annotation file, or answer key,
       even if this question appears to come from a public benchmark. If the
-      visual analysis is difficult, inspect the relevant frames more closely
-      and state any unresolved limitations. Do not substitute a typical
-      scenario for what is visible.
+      visual analysis is difficult, say so and give your best visual estimate
+      rather than looking the answer up.
     # `deepseek-flash` IS V4.1 Flash (552B, native vision, released 2026-09-10)
     # and is the headless profile's own default. The earlier
     # `deepseek-v4-flash-vision-exp` is retired and only answers because it is
