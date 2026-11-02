@@ -94,3 +94,4 @@ __pycache__/
 /tools/video_mcp*/env_store/
 # Machine-specific model roots: symlinks into build folders and the shared weight store
 /tools/video_mcp_workflow*/*_model_root/
+/scripts/evaluation/.gc_candidates.json

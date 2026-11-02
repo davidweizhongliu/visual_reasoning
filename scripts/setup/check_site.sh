@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Checks that this machine can run the expanding harness after setup_site.sh: paths, environments, checkpoints,
+# dataset, the answer sandbox, the GPU and the network endpoints the agents use. Prints one line per check and
+# exits non-zero if any required check fails. The API key is only tested for presence, never printed.
+#
+#   bash scripts/setup/check_site.sh
+set -uo pipefail
+repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(dirname -- "$repo")"
+failed=0
+ok()   { printf '  ok    %s\n' "$1"; }
+bad()  { printf '  FAIL  %s\n' "$1"; failed=1; }
+note() { printf '  note  %s\n' "$1"; }
+check() { local label=$1; shift; if "$@" >/dev/null 2>&1; then ok "$label"; else bad "$label"; fi; }
+
+echo "site root $root"
+if grep -rqs /scratch/gpfs/KARTHIKN/dl3533 "$repo/scripts/evaluation/config.yaml" "$repo/scripts/evaluation/sandboxed_npx" \
+     && [[ "$root" != /scratch/gpfs/KARTHIKN/dl3533 ]]; then
+  bad "paths still point at Della: run python3 scripts/setup/relocate.py --root $root"
+else ok "paths point at $root"; fi
+
+venv="$repo/tools/video_mcp_v2/.venv/bin/python"
+check "tool venv imports (mcp, cv2, numpy)" "$venv" -c 'import mcp, cv2, numpy'
+check "agent python3 + Whisper toolbox" env PATH="$repo/scripts/evaluation/whisper_shim:$PATH" \
+  python3 -c 'import faster_whisper, cv2, numpy, scipy, sklearn'
+check "dsh env: node and npx" test -x "$root/conda/envs/dsh/bin/npx"
+check "sam3 env imports sam3 and torch" "$root/conda/envs/sam3/bin/python" -c 'import sam3, torch'
+check "d4rt env imports torch" "$root/conda/envs/d4rt/bin/python" -c 'import torch'
+check "SAM3 checkpoint" test -s "$root/hf_cache/hub/models--facebook--sam3/snapshots/3c879f39826c281e95690f02c7821c4de09afae7/sam3.pt"
+check "OpenD4RT checkpoint" test -s "$repo/models/Open-d4rt/checkpoints/OpenD4RT_48CLIP_9Mix_NoCropAUG/opend4rt.ckpt"
+check "Whisper models (large-v3, small)" test -d "$root/hf_cache/hub/models--Systran--faster-whisper-large-v3" -a \
+  -d "$root/hf_cache/hub/models--Systran--faster-whisper-small"
+check "research cache (LFS objects present, not pointers)" bash -c \
+  "test -d '$repo/scripts/evaluation/results/research_cache/training' && ! grep -rqs '^version https://git-lfs' '$repo/scripts/evaluation/results/research_cache/training'"
+check "Video-Index v1.1 matches Della's (sha256 of vstat_qa_clean.json)" bash -c \
+  "echo '3cedbbbb0de730b7262c80738368179a569034886e487446759fc5abde333aeb  $repo/datasets/video_index_v1_1/vstat_qa_clean.json' | sha256sum -c --quiet"
+check "ffmpeg and ffprobe" bash -c 'command -v ffmpeg && command -v ffprobe'
+
+# The sandbox must hide the dataset from the agent: an empty listing inside, a non-empty one outside.
+inside=$(VR_SANDBOX_CHECK=1 "$repo/scripts/evaluation/sandboxed_npx" bash -c "ls -A '$repo/datasets' | wc -l" 2>&1)
+if [[ "$inside" == 0 ]]; then ok "answer sandbox hides datasets/ (bwrap + user namespaces)"
+else bad "answer sandbox: bwrap failed or datasets/ visible inside ($inside)"; fi
+
+if command -v nvidia-smi >/dev/null; then
+  ok "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | head -1)"
+  check "sam3 env sees CUDA" "$root/conda/envs/sam3/bin/python" -c 'import torch; assert torch.cuda.is_available()'
+  check "d4rt env sees CUDA" "$root/conda/envs/d4rt/bin/python" -c 'import torch; assert torch.cuda.is_available()'
+else bad "no nvidia-smi: SAM3, D4RT and model builds need a GPU"; fi
+if command -v sbatch >/dev/null; then note "Slurm found: GPU jobs that do not finish locally go to Slurm"
+else note "no Slurm: the launcher sets VR_GPU_QUEUE=local (GPU jobs run on this host only)"; fi
+
+for url in https://api.deepseek.com https://registry.npmjs.org https://huggingface.co https://github.com https://pypi.org; do
+  check "reach $url" curl -sS -m 15 -o /dev/null "$url"
+done
+if [[ -n "${DEEPSEEK_API_KEY:-}" ]]; then ok "DEEPSEEK_API_KEY is set"; else note "DEEPSEEK_API_KEY is not set in this shell"; fi
+command -v checkquota >/dev/null || note "free space at $root: $(df -h --output=avail "$root" | tail -1 | tr -d ' ')"
+
+[[ $failed == 0 ]] && echo "all required checks passed" || echo "some checks failed"
+exit $failed

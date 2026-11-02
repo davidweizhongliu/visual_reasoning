@@ -191,6 +191,16 @@ class Sam3Jobs:
             self._submit_slurm_args(entry, record, args, dict(os.environ, **extra_env))
 
     def _submit_slurm_args(self, entry, record, args, env):
+        if os.environ.get("VR_GPU_QUEUE") == "local":
+            # A host without Slurm (VR_GPU_QUEUE=local, set by the launcher where there is no sbatch): the job ran or was tried locally only.
+            local = record.get("local_run") or {}
+            record.update(status="failed", error=(
+                "No Slurm on this host (VR_GPU_QUEUE=local) and the local run did not complete"
+                + (f" (exit {local.get('exit_code')})" if local.get("exit_code") is not None else
+                   " (no usable local GPU)" if record.get("status") != "running_local" else "")
+                + "; inspect model_inference_logs or raise VR_LOCAL_GPU_MAX_SECONDS"))
+            write_json(entry / "job.json", record)
+            return
         if self.queue_mode in {"dual", "triple"}:
             QueueRace(self, write_json).submit(entry, record, args, env)
         else:

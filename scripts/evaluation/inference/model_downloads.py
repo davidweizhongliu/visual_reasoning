@@ -154,7 +154,7 @@ def run(rows, out, settings, workers, timeout):
     env.update(VR_VIDEO_TOOL_DIR=str(TOOL), VR_VIDEO_PYTHON=str(ROOT / 'tools/video_mcp_v2/.venv/bin/python'),
                VR_MODEL_DOWNLOAD_CONFIG=settings['path'], DSH_HOME=str(TOOL / 'dsh_home'),
                OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
-    command = ['npx', '-y', env.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2'),
+    command = [str(Path(__file__).resolve().parents[1] / 'sandboxed_npx'), '-y', env.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2'),
                '--profile', 'headless', '--patch', str(ROOT / 'tools/video_mcp_v2/deepseek.patch.yml')]
     checked = subprocess.run(command + ['--dump-config'], capture_output=True, text=True, timeout=90,
         env={k: v for k, v in env.items() if not any(s in k.upper() for s in ('TOKEN', 'SECRET', 'API_KEY'))})

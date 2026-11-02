@@ -50,7 +50,9 @@ agents:
     cmd: codex
     model: gpt-6-astra
   deepseek:
-    cmd: npx
+    # npx inside a bubblewrap sandbox that hides every answer-bearing file (datasets, grades, predictions,
+    # notes) from the agent and its tools; the evaluator outside still grades. See sandboxed_npx.
+    cmd: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/sandboxed_npx
     # DELIBERATE ASYMMETRY: only this agent gets an anti-lookup instruction, so
     # its prompt is no longer byte-identical to fable's and astra's. Justified
     # because only this agent looked answers up -- 34 of 77 subset runs searched

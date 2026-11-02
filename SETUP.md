@@ -1,7 +1,8 @@
 # Setup
 
 What has to exist on a machine (written for Della) before the VideoQA harnesses run. Paths are the current
-Della ones; most launchers hardcode `/scratch/gpfs/KARTHIKN/dl3533`, so a new location needs those paths changed.
+Della ones; the launchers name absolute paths under `/scratch/gpfs/KARTHIKN/dl3533`. Section 6 sets up another
+machine with the same layout under a different root, in three commands.
 
 ## 1. Repository and data
 
@@ -36,9 +37,59 @@ one from its recorded plan into `tools/video_mcp_inference/jobs/<hash>/build` an
 - One GPU job at a time on the login node: the batch driver sets `VR_LOCAL_GPU_SLOTS=1`, and model builds take the
   same slot (`/tmp/vr-gpu-slots-<uid>`).
 
-## 4. File-count housekeeping
+## 4. Answer isolation
+
+Every agent (bare, workflow and the expanding research, download, inference and answer stages) runs
+through `scripts/evaluation/sandboxed_npx`, set as `agents.deepseek.cmd` in `config.yaml`: bubblewrap (`bwrap`, user
+namespaces) gives the agent a view of the filesystem with every answer-bearing location blanked: `datasets/`, the
+Hugging Face dataset caches, all of `results/` except the research cache and each expanding question's own stage
+folder (`q<N>/` without `answer/`, `pipeline.json` and grade logs), `question_harnesses/`, `PROJECT_OVERVIEW.md`,
+`scripts/evaluation/docs/`, `tools/run_archives/`, `~/.claude` and the Claude scratchpads. The evaluator runs
+outside the sandbox and still reads the answers for grading. Check the agent's view with
+`VR_SANDBOX_CHECK=1 scripts/evaluation/sandboxed_npx bash -c 'ls .../datasets'` (it should be empty).
+
+## 5. File-count housekeeping
 
 The KARTHIKN fileset has a shared 100M file limit. Between expanding batches run
 `tools/video_mcp_v2/.venv/bin/python scripts/evaluation/gc_model_builds.py --apply` (interrupted builds, env-store
 files no build uses, idle agent folders); `run_vidx_expanding_batches.sh` does this after every batch. Check usage
 with `checkquota`.
+
+## 6. Another machine
+
+`scripts/setup/` recreates Della's layout under any root `<root>`, so a run (for example half 2 of the Video-Index
+expanding evaluation) behaves as on Della:
+
+```bash
+git clone git@github.com:davidweizhongliu/visual_reasoning.git <root>/visual_reasoning   # exactly this path
+cd <root>/visual_reasoning
+hf auth login                        # a token with access to the gated facebook/sam3
+bash scripts/setup/setup_site.sh     # resumable; ~35 GB of videos and ~18 GB of checkpoints
+bash scripts/setup/check_site.sh     # one line per check; must end "all required checks passed"
+bash scripts/evaluation/run_vidx_expanding_continuous.sh 2   # after exporting DEEPSEEK_API_KEY
+```
+
+What `setup_site.sh` does, in order (each step is skipped when its result exists):
+
+1. `relocate.py --root <root>` rewrites `/scratch/gpfs/KARTHIKN/dl3533` to `<root>` in the repository's text files
+   (not results, `models/` or notes), and Della's Anaconda `python3` (the agent's own Python) to
+   `<root>/agent_python/bin/python3`. Below `<root>`: `conda/envs/{dsh,sam3,d4rt}`, `hf_cache` (`HF_HOME`), `dsh_home`,
+   `pylibs/whisper`, `agent_python`, `.uv/bin/uv`.
+2. Git LFS research cache; submodules `models/sam3`, `models/Open-d4rt`.
+3. `tools/video_mcp_v2/.venv` (Python 3.14, `requirements-lock.txt`); `agent_python` (Python 3.14,
+   `env/requirements-agent-python.txt`: Della's Anaconda base package set, wheels only); the Whisper toolbox.
+4. Conda envs from `env/conda-*.yml` (the sam3/d4rt torch wheels come from the PyTorch cu128/cu124 indexes; `sam3` is
+   installed editable from the submodule) and `@deepseek-ai/dsh@0.2.1-rc.2` into the npm cache.
+5. Checkpoints at Della's revisions: `facebook/sam3` (`3c879f3...`), `Lijiaxin0111/OpenD4RT`
+   `checkpoints/OpenD4RT_48CLIP_9Mix_NoCropAUG`, `Systran/faster-whisper-{large-v3,small}`.
+6. Video-Index v1.1 at revision `cafb5bd...`, converted by `convert_video_index.py` and checked against Della's
+   `vstat_qa_clean.json` sha256, so question indices match.
+
+The host needs conda (or mamba), git-lfs, `bwrap` with unprivileged user namespaces (the answer sandbox; checked),
+ffmpeg, an NVIDIA GPU whose driver supports CUDA 12.8, and network access to api.deepseek.com, npm, Hugging Face,
+GitHub and PyPI (the agents research and install models). Without `sbatch` the Video-Index launcher sets
+`VR_GPU_QUEUE=local`: SAM3, D4RT and model-build GPU jobs run on the host only (one at a time), and one that does
+not finish within the local cap (`VR_LOCAL_GPU_MAX_SECONDS`, 2 h) fails instead of going to Slurm. The halves are
+frozen in `scripts/evaluation/vidx_rest_halves.json`. Results land in
+`scripts/evaluation/results/expanded/agent_traces/vidx_rest_expanding_whisper_01_h2/`; the run grades itself there; copy
+that folder back to Della to compare with half 1 (the run writes nothing to the shared research cache).

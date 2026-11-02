@@ -278,6 +278,15 @@ class ModelBuilderJobs(Sam3Jobs):
         write_json(entry / "job.json", record)
 
     def _submit_slurm(self, entry, record):
+        if os.environ.get("VR_GPU_QUEUE") == "local":
+            # A host without Slurm (VR_GPU_QUEUE=local, set by the launcher where there is no sbatch): only the local run exists.
+            decision = record.get("local_run") or {}
+            record.update(status="failed", stage="full_run", error=(
+                "No Slurm on this host (VR_GPU_QUEUE=local) and the local full run did not complete: "
+                + (decision.get("reason") or f"result {decision.get('result')}, exit {decision.get('exit_code')}")
+                + "; inspect model_inference_logs or raise VR_MODEL_BUILDER_LOCAL_MAX_SECONDS"))
+            write_json(entry / "job.json", record)
+            return
         record["status"] = "submitting"
         write_json(entry / "job.json", record)  # Before sbatch: never blindly retry.
         args = ["sbatch", "--parsable", "--export=ALL", "--chdir", str(entry),

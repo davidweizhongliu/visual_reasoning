@@ -9,6 +9,9 @@
    (its environment deleted; manifests, adapter and logs stay).
 2. Orphaned store files: env_store files that no build links to any more (link count 1).
 3. Agent work folders in agent_tmp that no running process is using.
+Safe while runs are active: interrupted builds and idle agent folders are removed only when they were already
+candidates at the previous pass and have not changed since (a work folder can be briefly without a process, and a
+finished build briefly unlocked before the builder links it); the orphan-file pass holds the store's lock.
 """
 import fcntl
 import json
@@ -24,6 +27,26 @@ STORE = ROOT / 'tools/video_mcp_inference/env_store'
 AGENT_TMP = ROOT / 'scripts/evaluation/agent_tmp'
 ENV_STORE_PY = ROOT / 'tools/video_mcp_v2/env_store.py'
 PYTHON = ROOT / 'tools/video_mcp_v2/.venv/bin/python'
+STATE = Path(__file__).resolve().parent / '.gc_candidates.json'   # candidates seen at the previous pass
+
+
+def newest(path):
+    """Latest modification time of a folder or anything inside it."""
+    latest = path.stat().st_mtime
+    for directory, dirs, files in os.walk(path):
+        for name in dirs + files:
+            try:
+                latest = max(latest, (Path(directory) / name).lstat().st_mtime)
+            except OSError:
+                pass
+    return latest
+
+
+def confirmed(kind, candidates, previous, current):
+    """Candidates (paths) that were also candidates at the previous pass, unchanged since."""
+    stamps = {str(c): newest(c) for c in candidates}
+    current[kind] = stamps
+    return [c for c in candidates if previous.get(kind, {}).get(str(c)) == stamps[str(c)]]
 
 
 def count(path):
@@ -88,7 +111,13 @@ def idle_agent_dirs():
 
 
 def main(apply):
-    builds = list(interrupted_builds())
+    try:
+        previous = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        previous = {}
+    current = {}
+    found = dict(interrupted_builds())
+    builds = [(b, found[b]) for b in confirmed('builds', list(found), previous, current)]
     for build, action in builds:
         print(f'interrupted build ({action}): {build}')
         if apply:
@@ -105,12 +134,14 @@ def main(apply):
                         path.unlink()
                 except FileNotFoundError:
                     pass
-    folders = list(idle_agent_dirs())
+    folders = confirmed('agent_tmp', list(idle_agent_dirs()), previous, current)
     files = sum(count(f) for f in folders)
     print(f'idle agent_tmp folders: {len(folders)} ({files} files)')
     if apply:
         for folder in folders:
             shutil.rmtree(folder, ignore_errors=True)
+    if apply:
+        STATE.write_text(json.dumps(current))
     print('applied' if apply else 'report only (pass --apply to remove)')
 
 
