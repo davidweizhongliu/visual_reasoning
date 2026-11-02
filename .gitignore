@@ -80,6 +80,8 @@ node_modules/
 
 # Dependency specifications are source files, including reproducible lockfiles.
 !requirements*.txt
+# prompt files the evaluators read (protocols, the Video-Index environment line)
+!scripts/evaluation/inference/*.txt
 !constraints*.txt
 !CMakeLists.txt
 

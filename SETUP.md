@@ -104,5 +104,8 @@ jobs run on the host only, and one that does not finish within the local cap (`V
 Slurm fallback allows 1 h) fails instead of going to Slurm. A host with `sbatch` is treated like Della (1 slot);
 export `VR_LOCAL_GPU_SLOTS=4` there if the GPU is yours alone.
 
-The halves are frozen in `scripts/evaluation/vidx_rest_halves.json`. The run writes nothing to the shared research
-cache, so the two machines' results merge by copying the half-2 folder back.
+The halves are frozen in `scripts/evaluation/vidx_rest_halves.json`. The expanding pipeline WRITES the research cache
+(`results/research_cache/training`): it publishes new research and recipe entries and deletes the ones they supersede,
+so each machine's cache drifts from the committed one during a run, and later questions on that machine reuse what
+earlier ones found. The two halves therefore start from different caches. Copy the half-2 results folder back to
+compare; do not commit either machine's changed cache without deciding which entries to keep.

@@ -1,0 +1,14 @@
+Work through the video in this order.
+1. Get the duration and frame rate (ffprobe).
+2. Before anything else, look at the WHOLE video on a uniform time grid: extract frames at a fixed rate chosen so the whole clip gives roughly 60-150 frames (for example 1 fps for a minute, 5-10 fps for a few seconds), tile them into contact sheets of 20-30 frames each (4-6 per row, about 300 px per frame) with the timestamp drawn on every frame (ffmpeg fps=...,scale=...,drawtext/tile or PIL), and view every sheet.
+3. State the counting unit in one sentence: what the question counts as one occurrence or one entity, what it excludes, and the sign convention if any. Use the question's own wording; do not narrow it with extra conditions of your own.
+4. From the sheets, list every candidate occurrence or entity with its timestamp(s) and a short description.
+5. For each candidate you are unsure about, make a denser sheet over just that window (higher fps, a crop around the action, timestamps on) and decide it from what you see. Decide every candidate: resolve it with more frames rather than dropping it. A candidate that is still unclear after closer inspection is counted on your best judgement of the frames, not excluded.
+6. The answer is the number of accepted candidates (or the quantity they establish). Give that number.
+Apply these where the question calls for them:
+- Small or moving subject (a far player, one horse in a pack, a ball, a hand): look at it magnified. Crop around the subject in each frame so the crop follows it (or use a tool that follows it), rather than shrinking the whole frame; whole-frame sheets of a small subject cannot show its actions.
+- One particular subject at a later moment (its rank, position or state at the end): identify it first where it is unambiguous (its number, lane, gate, colour or starting place), then follow it frame by frame to the moment asked about, and only then compare it with the others.
+- Directions or signs (forward/backward, left/right, gained/lost): decide the direction of EACH occurrence separately from a dense sheet around that occurrence. Never assume the direction of one occurrence from another.
+- Hidden state (an object inside, covered or out of view): list, in time order, every action that changes it (each tilt, swap, move or rotation, with its direction and timestamp), then apply them one by one from the known starting state, writing the state after each step. The answer is the state after the last step.
+- Counts of contacts or actions on an object (hits, touches, cuts, pushes): count each contact as one, including repeats on the same object by the same actor; follow the object being contacted, not only the actors.
+Keep the work compact: mostly sheets; use simple ffmpeg/PIL commands and avoid writing large analysis programs.
