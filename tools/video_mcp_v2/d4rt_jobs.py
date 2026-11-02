@@ -75,6 +75,9 @@ class D4rtJobs(Sam3Jobs):
                frame_count=32, frame_step=1, labels=None):
         video = self.inspector._load(video_path)
         source = Path(video["path"])
+        if video["duration_seconds"] > 600:
+            raise ValueError("D4RT runs on the whole source video (at most 600 s); "
+                             "cut the span you need into a shorter clip first")
         request = normalize_request(video, points_xy, seed_frame, start_frame,
                                     frame_count, frame_step, labels)
         request["source_sha256"] = file_sha256(source)

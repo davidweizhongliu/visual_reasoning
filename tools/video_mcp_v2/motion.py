@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from video import VideoInspector
+from video import VideoInspector, decode_frames, range_select
 
 cv2.setNumThreads(2)
 
@@ -285,9 +285,10 @@ def motion_candidates(inspector, video_path, start_frame=0, frame_count=24, roi=
     if (right-x) * (bottom-y) > 1920 * 1080:
         raise ValueError("Motion crop must be at most 1920*1080 pixels; supply a smaller roi")
     with tempfile.TemporaryDirectory(prefix="motion-") as tmp:
-        select = f"select=between(n\\,{start_frame}\\,{start_frame+frame_count-1}),crop={right-x}:{bottom-y}:{x}:{y}:exact=1"
+        seek, between = range_select(video, start_frame, start_frame+frame_count-1)
+        select = f"select={between},crop={right-x}:{bottom-y}:{x}:{y}:exact=1"
         inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe",
-                        "-noautorotate", "-i", video["decode_path"], "-map", "0:v:0", "-vf", select,
+                        "-noautorotate", *seek, "-i", video["decode_path"], "-map", "0:v:0", "-vf", select,
                         "-vsync", "0", "-frames:v", str(frame_count), "-threads", "1", str(Path(tmp)/"%03d.png")])
         frames = []
         for path in sorted(Path(tmp).glob("*.png")):

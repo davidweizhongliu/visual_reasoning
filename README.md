@@ -248,6 +248,9 @@ vstat_code/
 
 ## Environment
 
+Current setup for the VideoQA harnesses (venv, conda envs, dsh, Whisper toolbox, research cache via Git LFS): see
+[SETUP.md](SETUP.md). The rest of this section documents the original Aria environment.
+
 Conda env `vstat`, created from the cluster-maintained anaconda module:
 
 ```bash

@@ -41,9 +41,12 @@ unset VIDEO TASKS QGREP LIMIT DEEPSEEK_VIDEO_TOOLS VR_DEEPSEEK_PATCH VR_STAGE_OU
 if [[ -n "$whisper" ]]; then
   export PYTHONPATH="/scratch/gpfs/KARTHIKN/dl3533/pylibs/whisper${PYTHONPATH:+:$PYTHONPATH}" \
          HF_HOME=/scratch/gpfs/KARTHIKN/dl3533/hf_cache HF_HUB_OFFLINE=1 \
-         VR_PROMPT_EXTRA_FILE="$script_dir/inference/video_index_environment.txt"
+         VR_PROMPT_EXTRA_FILE="$script_dir/inference/video_index_environment.txt" \
+         CUDA_VISIBLE_DEVICES=""  # Whisper on CPU: leave the login-node GPU to harness jobs.
   python3 -c 'import faster_whisper, cv2, numpy' || { echo "--whisper: the agent's python3 cannot import faster_whisper/cv2/numpy" >&2; exit 2; }
 fi
+# 3600 s per question (the Video-Index protocol's limit); config.yaml's 1200 s killed agents that were on track.
+export TIMEOUT="${TIMEOUT:-3600}"
 export AGENT=deepseek DATASET="$dataset" WORKERS="$workers" TAG="$base" \
        INDICES="$(IFS=,; echo "${picked[*]}")" RESULTS_SUBDIR="expanded/agent_traces/$base"
 cd "$repo_root/scripts/evaluation"

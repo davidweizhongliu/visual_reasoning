@@ -17,9 +17,16 @@
 
 ## Assigned harness
 
+| Harness | Files | What it adds | Status |
+|---|---|---|---|
+| `eating_contest_v1` (Q19-21) | `tools/video_mcp_workflow_eating_contest_v1/`, `run_deepseek_workflow_eating_contest_v1.sh` | bouldering_v3 plus the person_events family: the agent marks each person; the tool follows them (RTMPose boxes, Apache-2.0) and shows each one's magnified timeline over the whole video (6 per second, every page required) and every native frame around any moment the agent picks; the agent records each event with the frame and cue that show it; counts per person and the order across people are computed from the record. No moment is proposed or filtered by the tool. | Q21: 2 of 2 right; Q19/Q20: 0 of 2 |
+| `eating_contest_v2` (Q19-21) | `tools/video_mcp_workflow_eating_contest_v2/`, `run_deepseek_workflow_eating_contest_v2.sh` | eating_contest_v1 with person_events described for one or more people (items one person eats), for things that take seconds or longer each (quick_events is for brief actions), and each event recorded at the moment it is complete, citing a frame showing it complete | not yet run |
+
 All covered by some arm (most by bare DeepSeek; cooking Q13 by protocol v1).
 
 ## Diagnoses and design notes
+
+- Trace reviews of covered questions (they quote answers) are kept out of this readable folder, in scripts/evaluation/results/analysis/train77_trace_reviews.md.
 
 - **Coffee Q12 (cups made by the end)** is only "within 2"; MRA gives it little credit. Astra's correct
   answer here came from a domain prior (a 10-second clip with no cups visible), not from the video - a

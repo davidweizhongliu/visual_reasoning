@@ -23,3 +23,13 @@ content, where the base model's own frame inspection is enough.
 ## Notes
 
 Keep bare as the assigned arm; check reproducibility (2 of 3).
+
+## Trace reviews
+
+## Harnesses
+
+| Harness | Files | What it adds | Status |
+|---|---|---|---|
+| `trace_back_v1` (Q77) | `tools/video_mcp_workflow_trace_back_v1/`, `run_deepseek_workflow_trace_back_v1.sh` | eating_contest_v2 plus the trace_back family: the agent marks the object at the asked moment, follows it BACKWARD with video_follow_sheet, must check identity at every crossing, fork and low-confidence tile between the origin and the target (re-seeding a follow that switched to a look-alike), and names the source from a full-frame view with the followed position circled (workflow_origin_view); the answer is the named source (an MCQ letter must be tied to it) | not yet run |
+
+Trace reviews of covered questions (they quote answers) are in scripts/evaluation/results/analysis/train77_trace_reviews.md, outside this readable folder.

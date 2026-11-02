@@ -1,7 +1,11 @@
 # Dataset: ~2GB of videos, cloned separately from
 # https://huggingface.co/datasets/nyu-visionx/vstat
 datasets/
-scripts/evaluation/results/
+# Evaluation results stay local, except the training research cache (pushed via Git LFS, see .gitattributes)
+scripts/evaluation/results/*
+!scripts/evaluation/results/research_cache/
+scripts/evaluation/results/research_cache/*
+!scripts/evaluation/results/research_cache/training/
 scripts/evaluation/docs
 models/downloaded_models/
 tools/video_mcp/sam3_outputs

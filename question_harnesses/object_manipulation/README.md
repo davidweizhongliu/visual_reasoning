@@ -32,6 +32,8 @@ only by protocol v2 (bare).
 
 ## Diagnoses and design notes
 
+- Trace reviews of covered questions (they quote answers) are kept out of this readable folder, in scripts/evaluation/results/analysis/train77_trace_reviews.md.
+
 - **Book Q5 (signed pages turned)**: the video is **HDR (HLG, BT.2020)**; OpenCV decoded it washed out.
   All frame decoders now use a tone-mapped SDR proxy (`tools/video_mcp_v2/video.py`, `decode_path`).
   The camera faces the reader, so image directions are mirrored. Flips are quick events in both

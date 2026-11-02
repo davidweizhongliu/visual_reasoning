@@ -11,6 +11,7 @@ import tempfile
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 ANALYSIS_WIDTH = 320
 MAX_FRAMES = 9000
@@ -59,8 +60,9 @@ def _signal(video, start, end, region, timeout):
     width = ANALYSIS_WIDTH
     height = max(2, int(round(video['height'] * width / video['width'] / 2)) * 2)
     scale = video['width'] / width
+    seek, between = range_select(video, first, last)
     cmd = ['ffmpeg', '-v', 'error', '-nostdin', '-threads', '2', '-protocol_whitelist', 'file,pipe', '-noautorotate',
-           '-i', video['decode_path'], '-map', '0:v:0', '-vf', f'select=between(n\\,{first}\\,{last}),scale={width}:{height}:flags=area',
+           *seek, '-i', video['decode_path'], '-map', '0:v:0', '-vf', f'select={between},scale={width}:{height}:flags=area',
            '-vsync', '0', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']
     masks = region(width, height) if callable(region) else None
     box = None if callable(region) or region is None else [int(v / scale) for v in region]
@@ -133,14 +135,8 @@ def _events(rows, factor, min_gap):
 
 def _decode(video, indices, timeout):
     with tempfile.TemporaryDirectory(prefix='video-mcp-') as tmp:
-        select = '+'.join(f'eq(n\\,{i})' for i in indices)
-        subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                        '-noautorotate', '-i', video['decode_path'], '-map', '0:v:0', '-vf', f'select={select}',
-                        '-vsync', '0', '-frames:v', str(len(indices)), str(Path(tmp) / '%04d.png')],
-                       check=True, capture_output=True, timeout=timeout)
-        files = sorted(Path(tmp).glob('*.png'))
-        if len(files) != len(indices):
-            raise ValueError('Decoder returned an unexpected frame count')
+        files = decode_frames(lambda args: subprocess.run(args, check=True, capture_output=True, timeout=timeout),
+                              video, indices, '', tmp)
         frames = {}
         for index, file in zip(indices, files):
             with Image.open(file) as raw:

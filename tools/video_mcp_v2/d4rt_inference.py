@@ -12,20 +12,13 @@ from PIL import Image
 from d4rt_results import GEOMETRY_NOTE, normalize_request
 from sam3_jobs import write_json
 from sam3_stage import file_sha256
-from video import VideoInspector
+from video import VideoInspector, decode_frames, range_select
 
 
 def decode_selected(inspector, video, indices, image_size):
     height, width = image_size
     with tempfile.TemporaryDirectory(prefix="d4rt-frames-") as tmp:
-        select = "+".join("eq(n\\," + str(i) + ")" for i in indices)
-        inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
-                        "-map", "0:v:0", "-vf", "select=" + select, "-vsync", "0",
-                        "-frames:v", str(len(indices)), "-threads", "1", str(Path(tmp)/"%03d.png")])
-        files = sorted(Path(tmp).glob("*.png"))
-        if len(files) != len(indices):
-            raise ValueError("Decoder returned the wrong selected frame count")
+        files = decode_frames(inspector._run, video, indices, "", tmp)
         # Same OpenCV resize convention as the upstream inference helper.
         import cv2
         frames = []

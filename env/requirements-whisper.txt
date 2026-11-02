@@ -1,0 +1,10 @@
+av==16.1.0
+ctranslate2==4.8.4
+faster_whisper==1.2.1
+flatbuffers==25.12.19
+hf_xet==1.8.0
+httpcore2==2.16.0
+httpx2==2.16.0
+huggingface_hub==2.4.0
+onnxruntime==1.31.1
+tokenizers==0.23.3

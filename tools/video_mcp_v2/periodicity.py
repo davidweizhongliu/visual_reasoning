@@ -7,6 +7,7 @@ import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 THUMB = (48, 27)
 MAX_SAMPLES = 1200
@@ -75,13 +76,7 @@ def _align(similarity, period, phases):
 
 def _decode(inspector, video, indices, roi, tile_width):
     with tempfile.TemporaryDirectory(prefix='video-mcp-') as tmp:
-        select = '+'.join(f'eq(n\\,{i})' for i in indices)
-        inspector._run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                        '-noautorotate', '-i', video['decode_path'], '-map', '0:v:0', '-vf', f'select={select}',
-                        '-vsync', '0', '-frames:v', str(len(indices)), str(Path(tmp) / '%03d.png')])
-        files = sorted(Path(tmp).glob('*.png'))
-        if len(files) != len(indices):
-            raise ValueError('Decoder returned an unexpected frame count')
+        files = decode_frames(inspector._run, video, indices, '', tmp)
         tiles = {}
         for index, file in zip(indices, files):
             with Image.open(file) as raw:

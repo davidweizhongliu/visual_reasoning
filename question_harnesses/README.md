@@ -22,7 +22,7 @@ tooling, by getting **every question of the train-77 subset of VSTAT** (`dataset
   with a failing trace does not count.
 - **Models need a permitting licence** (e.g. MIT, Apache-2.0); "viewing only" or unlicensed releases are
   not used even if public.
-- **Freeze what works.** When a configuration covers a question, it is copied into its own frozen variant
+- **Freeze what works.** When a configuration covers a question, it is copied into itxs own frozen variant
   (tool folder, prompt, evaluator, launcher, file hashes, passing run tags) and never edited again; further
   development happens in a new variant.
 
@@ -34,7 +34,8 @@ tooling, by getting **every question of the train-77 subset of VSTAT** (`dataset
   checked for most questions.
 - Uncovered when the map was written: basketball Q3, book Q5, carousel Q9, cube Q14, horse racing Q27,
   lego Q31, tennis Q62 and Q63, tilt box Q71 and volleyball Q73 (Q71/Q73 since reached by a protocol arm).
-  Tennis Q62/Q63 now have a dedicated harness (see `racket_sports/`).
+  Tennis Q62/Q63 are now covered by the dedicated `tennis_v3` workflow harness (2 of 2 runs exact; see
+  `racket_sports/`).
 - Official grading: `scripts/evaluation/grading/grade_lmms_eval.py` (MCQ last letter; numeric Mean Relative
   Accuracy). MRA scores small-count near misses poorly, so "within +-2" coverage overstates MRA.
 

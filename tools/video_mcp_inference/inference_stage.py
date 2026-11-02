@@ -120,6 +120,12 @@ or unusable with specific observed evidence and limitations. Success of executio
 alone does not establish task accuracy. Mark unavailable integration as blocked
 with a concrete next action. Finish with submit_inference_report after every model
 has a validated result or an explicit blocker. No final dataset answer or grading.
+
+Code that loads another model by Hugging Face id at runtime (e.g. a text encoder in
+from_pretrained("bert-base-uncased")) cannot reach the hub offline. When the download stage
+acquired that model's files, they are under MODEL_ROOT/artifacts with their repository-relative
+paths: pass that local directory where the code passes the id (an argument, config value or small
+patch in the adapter), never a hub id.
 '''
 
 

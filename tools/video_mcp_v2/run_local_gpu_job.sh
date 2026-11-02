@@ -9,7 +9,9 @@
 # Usage: run_local_gpu_job.sh ENTRY SLOTS LIMIT SCRIPT [SCRIPT_ARGS...]
 set -uo pipefail
 entry="$1"; slots="$2"; limit="$3"; script="$4"; shift 4
-slot_dir="${VR_LOCAL_GPU_SLOT_DIR:-${TMPDIR:-/tmp}/vr-gpu-slots-$(id -u)}"
+# A fixed host path (not TMPDIR, which differs between processes) so every GPU user on this host,
+# including model builds (build_model_locally.sh), shares the same slot locks.
+slot_dir="${VR_LOCAL_GPU_SLOT_DIR:-/tmp/vr-gpu-slots-$(id -u)}"
 mkdir -p "$slot_dir"; chmod 700 "$slot_dir"
 started=$SECONDS
 wait_limit="${VR_LOCAL_GPU_WAIT_SECONDS:-21600}"

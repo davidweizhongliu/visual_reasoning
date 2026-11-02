@@ -1,0 +1,227 @@
+"""Fixed objects followed through a moving camera, and the limbs that come within reach of them.
+
+Made for touches on climbing holds (bouldering_v1; v2 widens the reach, joins rows of one limb across short
+breaks and draws every limb end and a magnified view of the object), usable for any object fixed to a flat surface:
+  follow      the wall is planar, so consecutive frames are related by a homography (estimated from tracked
+              features with RANSAC, which ignores the moving climber). Chaining them carries a point marked
+              on a hold in one frame to every other frame; each frame uses the hold's nearest anchor in time,
+              so a hold re-marked later is followed from there.
+  limbs       RTMPose (open-mmlab/mmpose, Apache-2.0) on 2x upscaled frames: both wrists, and both toes
+              extrapolated from the ankle along the shin (a foot stands on a hold with its toe, a shoe-length
+              beyond the ankle keypoint).
+  candidates  intervals where a wrist or toe is within REACH shin-lengths of a followed hold. They over-propose
+              on purpose; the agent confirms each touch on drawn native frames.
+Everything is a measurement shown to the agent; nothing here decides a touch.
+"""
+import json
+from pathlib import Path
+
+import numpy as np
+
+LIMBS = {'left hand': (9, 7), 'right hand': (10, 8), 'left foot': (15, 13), 'right foot': (16, 14)}  # (end, joint before)
+TOE_EXTENSION = 0.5   # toe = ankle + this x (ankle - knee)
+REACH = 0.8           # a limb end within this many shin lengths of a hold is a candidate (the toe point can sit
+                      # beside the hold when the shoe is on it)
+MIN_SCORE = 0.3       # keypoint confidence below which a limb end is not used
+JOIN_GAP = 0.5        # seconds: candidate frames closer than this form one interval (a limb staying on a hold
+                      # drifts in and out of reach; one grip should be one row)
+MIN_LENGTH = 0.1      # seconds: shorter intervals are dropped
+
+
+def _frames(video):
+    import cv2
+    cap = cv2.VideoCapture(video['decode_path'])
+    frames = []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frames.append(frame)
+    if len(frames) != len(video['elapsed']):
+        raise ValueError('Decoder returned an unexpected frame count')
+    return frames
+
+
+def homographies(workspace, video):
+    """H[k] maps frame k to frame k+1 (3x3 lists), cached in the workspace."""
+    import cv2
+    cache = Path(workspace) / 'workflow' / 'homographies.json'
+    if cache.is_file():
+        return [np.asarray(h) for h in json.loads(cache.read_text())]
+    grey = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in _frames(video)]
+    out = []
+    for a, b in zip(grey, grey[1:]):
+        p0 = cv2.goodFeaturesToTrack(a, 400, 0.01, 4)
+        h = None
+        if p0 is not None and len(p0) >= 8:
+            p1, status, _ = cv2.calcOpticalFlowPyrLK(a, b, p0, None, winSize=(15, 15), maxLevel=3)
+            good = status[:, 0] == 1
+            if good.sum() >= 8:
+                h, _ = cv2.findHomography(p0[good], p1[good], cv2.RANSAC, 2.0)
+        out.append(np.eye(3) if h is None else h)
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps([h.tolist() for h in out]))
+    return out
+
+
+def follow(workspace, video, anchors):
+    """Positions of each hold in every frame: {hold_id: [[x, y] or None per frame]}. anchors:
+    {hold_id: [{"frame": int, "xy": [x, y]}, ...]}; a frame uses the hold's nearest anchor in time."""
+    import cv2
+    hs = homographies(workspace, video)
+    n, width, height = len(video['elapsed']), video['width'], video['height']
+    result = {}
+    for hold, marks in anchors.items():
+        paths = []
+        for mark in marks:
+            path = [None] * n
+            path[mark['frame']] = np.asarray(mark['xy'], float)
+            point = np.array([[mark['xy']]], np.float32)
+            for k in range(mark['frame'], n - 1):
+                point = cv2.perspectiveTransform(point, hs[k]); path[k + 1] = point[0, 0].astype(float)
+            point = np.array([[mark['xy']]], np.float32)
+            for k in range(mark['frame'], 0, -1):
+                point = cv2.perspectiveTransform(point, np.linalg.inv(hs[k - 1])); path[k - 1] = point[0, 0].astype(float)
+            paths.append((mark['frame'], path))
+        positions = []
+        for k in range(n):
+            frame, path = min(paths, key=lambda p: abs(p[0] - k))
+            x, y = path[k]
+            positions.append([round(float(x), 1), round(float(y), 1)] if 0 <= x < width and 0 <= y < height else None)
+        result[hold] = positions
+    return result
+
+
+def limbs(workspace, video, timeout=1800):
+    """Per frame: {limb: [x, y, score]} for the largest person, and the shin length (px); cached."""
+    import cv2
+    from PIL import Image
+    from pose_side import _run_pose
+    cache = Path(workspace) / 'workflow' / 'limbs.json'
+    if cache.is_file():
+        return json.loads(cache.read_text())
+    frames = [Image.fromarray(cv2.cvtColor(cv2.resize(f, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
+                                           cv2.COLOR_BGR2RGB)) for f in _frames(video)]
+    records = _run_pose(frames, timeout)
+    out = []
+    for record in records:
+        persons = (record.get('data') or {}).get('persons', [])
+        if not persons:
+            out.append(None)
+            continue
+        p = max(persons, key=lambda q: (q['bbox_xyxy'][2] - q['bbox_xyxy'][0]) * (q['bbox_xyxy'][3] - q['bbox_xyxy'][1]))
+        k = np.asarray(p['keypoints'], float) / 2
+        s = np.asarray(p.get('keypoint_scores', [1.0] * len(k)), float)
+        shins = [np.hypot(*(k[a] - k[b])) for a, b in ((15, 13), (16, 14)) if min(s[a], s[b]) >= MIN_SCORE]
+        row = dict(shin=round(float(np.median(shins)), 1) if shins else None)
+        for name, (end, before) in LIMBS.items():
+            point = k[end] + (TOE_EXTENSION * (k[end] - k[before]) if 'foot' in name else 0)
+            row[name] = [round(float(point[0]), 1), round(float(point[1]), 1), round(float(min(s[end], s[before])), 2)]
+        out.append(row)
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps(out))
+    return out
+
+
+def candidates(video, positions, limb_rows):
+    """Intervals where a limb end is within REACH shin lengths of a hold:
+    [{hold, limb, start_seconds, end_seconds, closest_seconds, closest_shin_lengths}]."""
+    elapsed = video['elapsed']
+    shins = [r['shin'] for r in limb_rows if r and r.get('shin')]
+    default_shin = float(np.median(shins)) if shins else 0.1 * video['height']
+    found = []
+    for hold, path in positions.items():
+        for limb in LIMBS:
+            near = []
+            for k, (pos, row) in enumerate(zip(path, limb_rows)):
+                if pos is None or not row or row[limb][2] < MIN_SCORE:
+                    continue
+                d = np.hypot(row[limb][0] - pos[0], row[limb][1] - pos[1]) / (row.get('shin') or default_shin)
+                if d <= REACH:
+                    near.append((k, float(d)))
+            groups = []
+            for k, d in near:
+                if groups and elapsed[k] - elapsed[groups[-1][-1][0]] <= JOIN_GAP:
+                    groups[-1].append((k, d))
+                else:
+                    groups.append([(k, d)])
+            for g in groups:
+                if elapsed[g[-1][0]] - elapsed[g[0][0]] < MIN_LENGTH:
+                    continue
+                best = min(g, key=lambda x: x[1])
+                found.append(dict(hold=hold, limb=limb, start_seconds=round(elapsed[g[0][0]], 3),
+                                  end_seconds=round(elapsed[g[-1][0]], 3), closest_seconds=round(elapsed[best[0]], 3),
+                                  closest_shin_lengths=round(best[1], 2)))
+    return sorted(found, key=lambda c: (c['start_seconds'], c['hold'], c['limb']))
+
+
+LIMB_MARKS = {'left hand': 'LH', 'right hand': 'RH', 'left foot': 'LF', 'right foot': 'RF'}
+INSET = 6             # magnification of the inset around the focus object
+INSET_RADIUS = 1.0    # inset half-width in shin lengths
+
+
+def draw(video, indices, positions, limb_rows=None, focus=None, scale=2.5, labels=True):
+    """Frames with every followed hold circled and labelled. With focus (hold, limb): that hold drawn thicker,
+    that limb's end point marked with a red cross, the other limb ends with small labelled points, and a
+    magnified unmarked inset of the area around the hold in a corner. Returns (jpeg bytes, mapping)."""
+    import io
+    import cv2
+    from PIL import Image
+    frames = _frames(video)
+    tiles, mapping = [], []
+    for k in indices:
+        img = cv2.resize(frames[k], None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        for hold, path in positions.items():
+            if path[k] is None:
+                continue
+            x, y = (int(v * scale) for v in path[k])
+            bold = focus is not None and focus[0] == hold
+            cv2.circle(img, (x, y), int(7 * scale), (255, 0, 255) if bold else (0, 255, 255), 3 if bold else 1)
+            if labels:
+                cv2.putText(img, hold, (x + int(8 * scale), y), 0, 0.45, (255, 255, 255), 1)
+        if focus is not None and limb_rows and limb_rows[k]:
+            for limb, mark in LIMB_MARKS.items():
+                lx, ly, ls = limb_rows[k][limb]
+                if ls < MIN_SCORE:
+                    continue
+                if limb == focus[1]:
+                    cv2.drawMarker(img, (int(lx * scale), int(ly * scale)), (0, 0, 255), cv2.MARKER_CROSS, 14, 2)
+                else:
+                    cv2.circle(img, (int(lx * scale), int(ly * scale)), 3, (0, 165, 255), -1)
+                    cv2.putText(img, mark, (int(lx * scale) + 4, int(ly * scale) - 4), 0, 0.4, (0, 165, 255), 1)
+        if focus is not None and positions.get(focus[0]) and positions[focus[0]][k] is not None:
+            _inset(img, frames[k], positions[focus[0]][k], limb_rows[k] if limb_rows else None, video)
+        cv2.putText(img, f'f{k} {video["elapsed"][k]:.2f}s', (4, 16), 0, 0.5, (255, 255, 255), 2)
+        tiles.append(img)
+    columns = min(6, len(tiles))
+    rows = [np.hstack(tiles[r:r + columns] + [np.zeros_like(tiles[0])] * (columns - len(tiles[r:r + columns])))
+            for r in range(0, len(tiles), columns)]
+    sheet = np.vstack(rows)
+    h, w = tiles[0].shape[:2]
+    for n, k in enumerate(indices):
+        mapping.append(dict(frame_index=k, seconds=video['elapsed'][k],
+                            sheet_image_box=[(n % columns) * w, (n // columns) * h, (n % columns + 1) * w, (n // columns + 1) * h]))
+    buffer = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(sheet, cv2.COLOR_BGR2RGB)).save(buffer, format='JPEG', quality=88)
+    return buffer.getvalue(), mapping
+
+
+def _inset(img, frame, centre, limb_row, video):
+    """Paste a magnified, unmarked view of the native frame around centre into the tile corner farthest from it."""
+    import cv2
+    shin = (limb_row or {}).get('shin') or 0.1 * video['height']
+    r = max(8, int(round(INSET_RADIUS * shin)))
+    x, y = (int(round(v)) for v in centre)
+    h, w = frame.shape[:2]
+    crop = frame[max(0, y - r):min(h, y + r), max(0, x - r):min(w, x + r)]
+    if crop.size == 0:
+        return
+    th, tw = img.shape[:2]
+    side = min(th, tw) // 2
+    zoom = min(INSET, side / max(crop.shape[:2]))
+    patch = cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
+    ph, pw = patch.shape[:2]
+    ox = 0 if x / w > 0.5 else tw - pw
+    oy = th - ph if y / h < 0.5 else 0
+    img[oy:oy + ph, ox:ox + pw] = patch
+    cv2.rectangle(img, (ox, oy), (ox + pw - 1, oy + ph - 1), (255, 0, 255), 2)

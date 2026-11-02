@@ -154,6 +154,50 @@ class AcquisitionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.plan('Qunknown','checkpoint','fit',[self.artifact],self.licenses)
 
+    def set_content(self, content, links=()):
+        self.doc.update(content=content, links=list(links), sha256=hashlib.sha256(content.encode()).hexdigest())
+        atomic_json(self.workspace/'model_repositories.json',dict(repositories={'Qtest':self.repo},documents={'Dtest':self.doc},history=[]))
+
+    def test_plain_http_url_quoted_in_document_is_fetched_over_http_only_for_that_host(self):
+        http = 'http://places.example.org/models/resnet18.pth.tar'
+        self.set_content(f'Weights: [ResNet18]({http}) Code and weights: MIT License.', [http.replace('http:', 'https:')])
+        artifact = dict(self.artifact, filename='resnet18.pth.tar', url=http, quote=f'Weights: [ResNet18]({http})')
+        for bad in (dict(artifact, quote='Weights:'), dict(artifact, url='http://other.example.org/resnet18.pth.tar')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                Downloads(self.workspace,self.settings).plan('Qtest','checkpoint','fit',[bad],self.licenses)
+        plan = self.service.plan('Qtest','checkpoint','fit',[artifact],self.licenses)
+        saved = json.loads((self.workspace/'download_plans.json').read_text())['Qtest']['artifacts'][0]['source']
+        self.assertEqual(saved, dict(kind='http', url=http))
+        fresh = Downloads(self.workspace,self.settings)  # a restart re-registers the host from the saved plan
+        with patch.object(fresh.transport,'open',side_effect=lambda url:(fresh.transport.policy.url(url), body(b'w',1))[1]):
+            fresh.start(plan['plan_id']); self.assertEqual(fresh.status(plan['plan_id'],20)['status'],'complete')
+        with self.assertRaises(ValueError):
+            fresh.transport.policy.url('http://unrelated.example.org/model.pth')
+
+    def test_bare_drive_file_id_in_quote_is_citable(self):
+        self.set_content("gdown.download(id='1AbCdEfGhIjKlMnOp', output='pretrain.model') Code and weights: MIT License.")
+        artifact = dict(self.artifact, filename='pretrain.model', quote="gdown.download(id='1AbCdEfGhIjKlMnOp'",
+                        url='https://drive.google.com/uc?id=1AbCdEfGhIjKlMnOp')
+        self.service.plan('Qtest','checkpoint','fit',[artifact],self.licenses)
+        for bad in (dict(artifact, url='https://drive.google.com/uc?id=1ZzZzZzZzZzZzZzZz'),
+                    dict(artifact, url='https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.service.plan('Qtest','checkpoint','fit',[bad],self.licenses)
+
+    def test_model_loaded_by_id_can_be_pinned_from_quoting_document(self):
+        self.set_content("tokenizer = get_tokenlizer('bert-base-uncased') Code and weights: MIT License.")
+        research = self.service.research
+        pinned = dict(repository_id='Qbert', kind='huggingface', repo_id='google-bert/bert-base-uncased')
+        info = type('Info', (), dict(id='google-bert/bert-base-uncased'))
+        with patch('huggingface_hub.HfApi.model_info', return_value=info), \
+             patch.object(type(research), 'open_repository', return_value=pinned) as opened:
+            for bad in ('roberta-base', 'bert-base'):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    research.follow_model_id('Dtest', bad)
+            self.assertEqual(research.follow_model_id('Dtest', 'bert-base-uncased'), pinned)
+        opened.assert_called_once_with('https://huggingface.co/google-bert/bert-base-uncased', 'ball_tracking')
+        self.assertIn('Qbert', research.allowed())
+
     def test_failed_transfer_cannot_be_submitted_as_success(self):
         plan = self.service.plan('Qtest','checkpoint','fit',[self.artifact],self.licenses)
         with patch.object(self.service.transport,'open',side_effect=ValueError('not public')):
@@ -270,7 +314,8 @@ class AcquisitionTests(unittest.TestCase):
         names = {tool.name for tool in tools}
         self.assertIn('model_download_plan',names)
         self.assertIn('model_download_start',names)
-        self.assertTrue({'model_repository_releases','documentation_drive_folder','model_download_code_only'} <= names)
+        self.assertTrue({'model_repository_releases','documentation_drive_folder','model_download_code_only',
+                         'model_repository_follow_id'} <= names)
         self.assertNotIn('web_search',names)
         self.assertFalse({'bash','specialist_submit','model_builder_submit','video_frames'} & names)
         schema = next(t.inputSchema for t in tools if t.name=='model_download_plan')

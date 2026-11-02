@@ -8,11 +8,11 @@ with the blue player on the near side, starting with his serve.
 
 | Q | Task | Type | Question (abridged) | Coverage (one run, any arm) | Arms that covered it |
 |---|---|---|---|---|---|
-| 57 | table_tennis | mcq | Which player hit the ball into the net, the player in the green uniform or the player in the blue uniform? | exact (bare) | bare, fixed |
-| 58 | tennis | numeric | How many total serves occur during the video? | exact (bare) | bare, fixed, protocol_v1 |
+| 57 | table_tennis | mcq | Which player hit the ball into the net, the player in the green uniform or the player in the blue uniform? | exact (table_tennis_v1, 2 of 2) | table_tennis_v1 (assigned), bare, fixed |
+| 58 | tennis | numeric | How many total serves occur during the video? | exact (tennis_v5, 2 of 2) | tennis_v5 (assigned), bare, fixed, protocol_v1 |
 | 59 | tennis | numeric | How many times does the white-shirt player score? | within 1 (bare) | bare, fixed, protocol_v1 |
 | 60 | tennis | numeric | How many times does the white-shirt player return the ball? | exact (protocol_v1) | bare, fixed, protocol_v1 |
-| 61 | tennis | numeric | How many times does the blue-shirt player return the ball with backhand? | within 1 (fixed) | fixed |
+| 61 | tennis | numeric | How many times does the blue-shirt player return the ball with backhand? | exact (tennis_v3, 2 of 2) | tennis_v3 (assigned), fixed |
 | 62 | tennis | numeric | What's the ratio of the blue-shirt player's forehand to total returns? Round to the nearest integer in percent | **not covered** | - |
 | 63 | tennis | numeric | What's the ratio of the blue-shirt player's backhand to total returns? Round to the nearest integer in percent | **not covered** | - |
 | 64 | tennis | numeric | How many times does the white-shirt player return the ball with forehand? | within 1 (bare) | bare |
@@ -32,10 +32,17 @@ Q62 and Q63 are complementary ratios over the same set of strokes; that pair dro
 |---|---|---|---|
 | `tennis_v1` (frozen) | `tools/video_mcp_workflow_tennis_v1/`, `run_deepseek_workflow_tennis_v1.sh` | workflow + actor check + serve/event type + side measurement (image sides) | t11 wrong/wrong, t12 right/right |
 | `tennis_v2` (frozen) | `tools/video_mcp_workflow_tennis_v2/`, `run_deepseek_workflow_tennis_v2.sh` | per-event facing + image side, converted to the actor's own side by the tool | t13 right/wrong, t14 right/wrong |
-| `tennis_v3` (candidate) | `tools/video_mcp_workflow_tennis_v3/`, `run_deepseek_workflow_tennis_v3.sh --blind` | ball-track hits (`workflow_ball_hits`), question-blind labelling, ball-direction check, session and gate fixes | t19/t20 pending (see below) |
+| **`tennis_v3` (ASSIGNED)** | `tools/video_mcp_workflow_tennis_v3/`, `run_deepseek_workflow_tennis_v3.sh --blind` | ball-track hits (`workflow_ball_hits`), question-blind labelling, ball-direction check, session and gate fixes | t19 right/right, t20 right/right, v3_c right/right, v3_d right/right |
+| **`table_tennis_v1` (ASSIGNED, Q57; frozen)** | `tools/video_mcp_workflow_table_tennis_v1/`, `run_deepseek_workflow_table_tennis_v1.sh` | tennis_v3 with table-tennis shots (ball flights along the table: a shot starts each flight, i.e. the first visible flight and every reversal; hitter = the player-sized person behind the flight's start; the last shot marked) and a `decisive_event` family (the asked event's key frames, actor, outcome after it, option; answer computed from that verdict) | tt_v1_a right, tt_v1_b right (both decided from the measured shot order; see MANIFEST) |
+| `tennis_v4` (Q58: v4_a right, v4_b wrong - read a serve's toss as a ball from the far end) | `tools/video_mcp_workflow_tennis_v4/`, `run_deepseek_workflow_tennis_v4.sh --blind` | tennis_v3 plus: candidate rows split between measured hits; a row holding a measured hit is excluded only with key frames at that hit; when the counted actions are not responses, excluding a hit with no incoming ball needs start_of_play_reason; the agent's shell has no web (HTTP(S) proxied to a closed port except the DeepSeek API and npm) | not yet run |
+| **`tennis_v5` (ASSIGNED, Q58; frozen)** | `tools/video_mcp_workflow_tennis_v5/`, `run_deepseek_workflow_tennis_v5.sh --blind` | tennis_v4 plus measured starts of play: per hit, whether any hit was measured since the last scene cut or the start (a return needs the opponent's hit first) and the toss shape (ball held nearly still above the hitter before contact); such a hit with no incoming ball is neither counted as a response nor dropped from a count of starts of play unless the opponent's earlier hit is shown in key frames | v5_a right, v5_b right |
+| `tennis_v6` (Q60: 8 and 6; Q64: 4 and 4 - false hits counted with an invented swing, returns without a measured hit missed) | `tools/video_mcp_workflow_tennis_v6/`, `run_deepseek_workflow_tennis_v6.sh --blind` | tennis_v5 plus contact_motion per measured hit (a ball that does not move at contact is flagged static: usually the tracker locked onto a still player) and, for every included return, the swing recorded on its key frames (racket back, then through the ball, the contact between them) | not yet run |
+| `tennis_v7` (in validation, Q60, Q64) | `tools/video_mcp_workflow_tennis_v7/`, `run_deepseek_workflow_tennis_v7.sh --blind` | tennis_v6 plus the rally's structure: implied hits where two consecutive real hits in one point come from the same end (the other player must have hit in between; excluded only with a reason naming the bracketing hit that is not real); every counted return records where the ball goes after contact (back over, net, out - a ball not reached is no return); a static-ball hit can never be a return | not yet run |
 
-Each frozen folder has a `MANIFEST.md` with file hashes and the runs it reproduces. `tennis_v3` is frozen
-as a candidate; it becomes the assigned harness for Q62/Q63 only after >=2 of 3 clean runs answer both.
+Each frozen folder has a `MANIFEST.md` with file hashes and the runs it reproduces. **`tennis_v3` is the
+assigned harness for Q62/Q63**: runs t19 and t20 answered both questions correctly (they used its tool files
+with the evaluator from just before the import-order fix, i.e. the old evidence gate instead of the workflow
+gate; their answers equal those computed from their own verdicts; audits show no failures).
 
 ## How the tennis harness works (tennis_v3)
 
@@ -92,9 +99,22 @@ Results from `stdout.txt` for t15-t18 (not recorded or gate-checked because of t
 wrong; t16 Q62 wrong, Q63 right; t17 Q62 right, Q63 wrong (no ball track used); t18 both right (ball track
 used: all returns found, all labels right, serve still included).
 
+## Table tennis (Q57, 2026-11-01)
+
+Bare DeepSeek runs disagreed on Q57: one stopped tracking the ball partway through the rally. The WASB
+tennis checkpoint tracks the table-tennis ball on this clip (31 of 90 frames confident). tennis_v3's hit rule
+(a cluster of detections near a player) misfires on a table, where the ball is always near someone;
+table_tennis_v1 finds shots from reversals of the ball along the table instead. How the last shot ends is
+left to the agent's key frames.
+
 ## Open issues / next steps
 
-1. Validate `tennis_v3` with clean runs (t19/t20 restarted after the import fix); require >=2 of 3.
+1. Done: t19, t20, v3_c and v3_d all correct with `tennis_v3` (v3_c/v3_d with the workflow gate active; every
+   return found in all four label passes). Runs v3_a/v3_b do not count: the login node killed the pose-model
+   process inside `workflow_ball_hits` (four copies at once plus another run), so they ran without the ball track
+   and got 1 of 2 each. Run at most two of these questions at once (`--workers 1`). The serve is still sometimes
+   included; harmless here because all included strokes share one label. Earlier note: t19 and t20 both correct with `tennis_v3`'s tools. Weakest remaining spot: small far-court returns
+   are sometimes missed (t20); ratio answers survived because nothing was mislabelled.
 2. If agents keep skipping `workflow_ball_hits`, make it required when `counts_responses` is true.
 3. Share the ball/person track cache across questions on the same video (currently recomputed per
    workspace, ~3 minutes of GPU each).
@@ -106,4 +126,4 @@ used: all returns found, all labels right, serve still included).
 ## Artefacts
 
 - Ball-track overlay video and plots for the tennis video: `scripts/evaluation/results/analysis/tennis_ball_track/`.
-- Run traces: `scripts/evaluation/results/expanded/agent_traces/train77_workflow_t1`, `train77_workflow_tennis_t11` ... (earlier tennis runs t2-t10 were deleted to save file quota; their findings are summarised above).
+- Run traces: `scripts/evaluation/results/expanded/agent_traces/train77_workflow_t1`. Tennis runs t2-t20 were deleted to save file quota; their findings are summarised above. The validating runs' predictions, grades, audits, neutral tasks and verdict lists are kept in `scripts/evaluation/results/analysis/tennis_v3_validation/`.

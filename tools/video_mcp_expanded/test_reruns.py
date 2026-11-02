@@ -51,6 +51,16 @@ class RerunTests(fixture.Fixture):
     def submit(self):
         return self.reruns.submit('clip.mp4',self.model_id,5,15,2)
 
+    def test_span_is_required_and_long_runs_need_a_reason(self):
+        with self.assertRaises(TypeError):  # no default span
+            self.reruns.submit('clip.mp4',self.model_id)
+        import reruns as module
+        with patch.object(module,'LONG_SPAN_FRAMES',3):
+            with self.assertRaisesRegex(ValueError,'long run'):
+                self.reruns.submit('clip.mp4',self.model_id,5,15,2)
+            self.assertEqual(self.reruns.submit('clip.mp4',self.model_id,5,15,2,
+                             span_reason='every hit in the rally must be measured')['status'],'queued')
+
     def finish(self,key):
         entry=self.jobroot/key;plan=json.loads((entry/'plan.json').read_text())
         output=entry/'results';output.mkdir()

@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 
 from sam3_stage import file_sha256
 from video_evidence import artifact_path
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 GEOMETRY_NOTE = (
     "Predicted point correspondences, not masks or verified object identities. "
@@ -143,14 +144,7 @@ def inspect_points(inspector, video_path, results_path, track_ids, frame_indices
     draw = ImageDraw.Draw(sheet)
     records = []
     with tempfile.TemporaryDirectory(prefix="d4rt-inspect-") as tmp:
-        select = "+".join("eq(n\\," + str(i) + ")" for i in indices)
-        inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
-                        "-map", "0:v:0", "-vf", "select=" + select, "-vsync", "0",
-                        "-frames:v", str(len(indices)), "-threads", "1", str(Path(tmp)/"%03d.png")])
-        files = sorted(Path(tmp).glob("*.png"))
-        if len(files) != len(indices):
-            raise ValueError("Unexpected decoded frame count")
+        files = decode_frames(inspector._run, video, indices, "", tmp)
         for row, (index, pos, path) in enumerate(zip(indices, ti, files)):
             with Image.open(path) as source:
                 if source.size != (width, height):

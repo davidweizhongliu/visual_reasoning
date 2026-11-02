@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 
 from PIL import Image, ImageDraw
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 TILES = 24
 COLUMNS = 6
@@ -41,15 +42,8 @@ def dense_scan(inspector, video_path, start_seconds=0, end_seconds=None, fps=12,
     cw, ch = x1 - x0, y1 - y0
     tw = tile_width
     th = max(1, round(ch * tw / cw))
-    select = '+'.join(f'eq(n\\,{i})' for i in chosen)
     with tempfile.TemporaryDirectory(prefix='dense-scan-') as tmp:
-        inspector._run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                        '-noautorotate', '-i', video['decode_path'], '-map', '0:v:0',
-                        '-vf', f'select={select},crop={cw}:{ch}:{x0}:{y0}:exact=1,scale={tw}:{th}',
-                        '-vsync', '0', '-frames:v', str(len(chosen)), '-threads', '1', str(Path(tmp) / '%03d.png')])
-        files = sorted(Path(tmp).glob('*.png'))
-        if len(files) != len(chosen):
-            raise ValueError('Decoder returned an unexpected frame count')
+        files = decode_frames(inspector._run, video, chosen, f'crop={cw}:{ch}:{x0}:{y0}:exact=1,scale={tw}:{th}', tmp)
         sheet = Image.new('RGB', (COLUMNS * (tw + 4), math.ceil(len(chosen) / COLUMNS) * (th + 18)), '#161616')
         draw = ImageDraw.Draw(sheet)
         mapping = []

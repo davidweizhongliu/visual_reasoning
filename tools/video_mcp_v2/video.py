@@ -18,6 +18,77 @@ HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
 SDR_PROXY_TIMEOUT = 900
 
 
+SEEK_GROUP_SECONDS = 4.0  # selected frames this close together are decoded after one seek
+SEEK_BACK_SECONDS = 1.0   # seek this far before a group's first frame (the demuxer backs up to a keyframe)
+
+
+def _half_gap(pts, i):
+    gaps = ([pts[i] - pts[i - 1]] if i > 0 else []) + ([pts[i + 1] - pts[i]] if i + 1 < len(pts) else [])
+    return min(gaps) / 2 if gaps else 0.5
+
+
+def _seek(video, first):
+    """Input options that start decoding just before frame `first` and keep source timestamps."""
+    return ['-ss', f'{max(0.0, video["pts"][first] - SEEK_BACK_SECONDS):.6f}', '-noaccurate_seek', '-copyts']
+
+
+def range_select(video, first, last):
+    """(input options, select expression) for source frames first..last. Decoding starts near the first
+    frame instead of at the start of the video; frames are picked by presentation time (timestamps kept
+    with -copyts), which identifies the same frames as counting from the start. HDR sources decode from a
+    re-encoded proxy whose timestamps are not the source's, so they keep the counting selection."""
+    if video['decode_path'] != video['path']:
+        return [], f'between(n\\,{first}\\,{last})'
+    pts = video['pts']
+    lo, hi = pts[first] - _half_gap(pts, first), pts[last] + _half_gap(pts, last)
+    return _seek(video, first), f'between(t\\,{lo:.6f}\\,{hi:.6f})'
+
+
+def decode_frames(run, video, indices, vf, out_dir):
+    """PNG paths of the selected source frames (in the order of `indices`), after the filter chain vf
+    ('' or e.g. a crop). Frames within SEEK_GROUP_SECONDS share one seek and each is picked by its
+    presentation time, so a frame deep into a long video costs one keyframe interval, not the whole
+    video. A group that does not return exactly its frames is decoded the exact slow way, counting
+    frames from the start; HDR proxies always are (see range_select)."""
+    pts, out_dir = video['pts'], Path(out_dir)
+    tail = (',' + vf) if vf else ''
+    proxy = video['decode_path'] != video['path']
+    groups = []
+    for i in sorted(set(indices)):
+        if groups and not proxy and pts[i] - pts[groups[-1][-1]] <= SEEK_GROUP_SECONDS:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    if proxy:
+        groups = [sorted(set(indices))]
+
+    def decode(group, name, seek):
+        pattern = out_dir / f'{name}_%05d.png'
+        if seek:
+            select = '+'.join(f'between(t\\,{pts[i] - _half_gap(pts, i):.6f}\\,{pts[i] + _half_gap(pts, i):.6f})'
+                              for i in group)
+            inputs = _seek(video, group[0])
+        else:
+            select, inputs = '+'.join(f'eq(n\\,{i})' for i in group), []
+        run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
+             '-noautorotate', *inputs, '-i', video['decode_path'], '-map', '0:v:0',
+             '-vf', f'select={select}{tail}', '-vsync', '0', '-frames:v', str(len(group)), '-threads', '1',
+             str(pattern)])
+        return sorted(out_dir.glob(f'{name}_*.png'))
+
+    paths = {}
+    for k, group in enumerate(groups):
+        files = decode(group, f'g{k:04d}', not proxy)
+        if len(files) != len(group):
+            for f in files:
+                f.unlink()
+            files = decode(group, f'x{k:04d}', False)  # exact fallback
+            if len(files) != len(group):
+                raise ValueError('Decoder returned an unexpected frame count')
+        paths.update(zip(group, files))
+    return [paths[i] for i in indices]
+
+
 def sdr_proxy(path: Path, stream: dict, frame_count: int, cache: Path) -> Path | None:
     """Tone-mapped BT.709 copy of an HDR video with the same frames (no resampling), cached
     under `cache`; None if the source is not HDR or the copy's frame count differs."""
@@ -51,19 +122,23 @@ def sdr_proxy(path: Path, stream: dict, frame_count: int, cache: Path) -> Path |
 class VideoInspector:
     """Inspect videos beneath one workdir; tools never accept network URLs."""
 
-    def __init__(self, workspace: Path, timeout: float = 30, max_duration: float = 600):
+    def __init__(self, workspace: Path, timeout: float = 30, max_duration: float | None = None):
         self.workspace = workspace.resolve(strict=True)
         self.timeout = timeout
-        # VR_MAX_VIDEO_SECONDS raises the limit for runs on long videos (e.g. Video-Index); unset, it is unchanged.
-        self.max_duration = max(max_duration, float(os.environ.get('VR_MAX_VIDEO_SECONDS') or 0))
+        # No duration limit by default. A caller's limit (e.g. SAM3/D4RT, which load the whole video) can be
+        # raised with VR_MAX_VIDEO_SECONDS.
+        self.max_duration = (math.inf if max_duration is None
+                             else max(max_duration, float(os.environ.get('VR_MAX_VIDEO_SECONDS') or 0)))
         self._cached_key = None
         self._cached_video = None
+        self._decode_timeout = timeout
 
-    def _run(self, args: list[str]) -> bytes:
+    def _run(self, args: list[str], timeout: float | None = None) -> bytes:
+        timeout = timeout or self._decode_timeout
         try:
-            result = subprocess.run(args, capture_output=True, timeout=self.timeout, check=True)
+            result = subprocess.run(args, capture_output=True, timeout=timeout, check=True)
         except subprocess.TimeoutExpired as exc:
-            raise ValueError(f"Video command exceeded {self.timeout} seconds") from exc
+            raise ValueError(f"Video command exceeded {timeout} seconds") from exc
         except subprocess.CalledProcessError as exc:
             raise ValueError(exc.stderr.decode(errors="replace")[-1500:]) from exc
         return result.stdout
@@ -87,8 +162,10 @@ class VideoInspector:
         duration = float(stream.get("duration") or info.get("format", {}).get("duration") or 0)
         if not math.isfinite(duration) or not 0 < duration <= self.max_duration:
             raise ValueError(f"Video duration must be positive and at most {self.max_duration}s")
+        # Listing every frame decodes the whole video (~250 s for a 100-minute video): scale the timeout.
         frames = json.loads(self._run(probe + ["-show_frames", "-show_entries",
-                            "frame=best_effort_timestamp_time", "-of", "json", str(path)]))["frames"]
+                            "frame=best_effort_timestamp_time", "-of", "json", str(path)],
+                            timeout=max(self.timeout, duration / 5)))["frames"]
         try:
             pts = [float(frame["best_effort_timestamp_time"]) for frame in frames]
         except (KeyError, ValueError) as exc:
@@ -110,6 +187,9 @@ class VideoInspector:
         if stream.get("color_transfer") in HDR_TRANSFERS:
             result["dynamic_range"] = ("HDR " + stream["color_transfer"] + (", frames tone-mapped to SDR"
                                        if proxy else ", tone-mapping failed: frames may look washed out"))
+        # Exact frame selection decodes from the first frame (seeking would renumber frames); one thread
+        # decodes 1080p HEVC at ~180 fps. Later decodes of this video get 50 frames per second of timeout.
+        self._decode_timeout = max(self.timeout, len(pts) / 50)
         self._cached_key, self._cached_video = key, result
         return result
 
@@ -173,15 +253,7 @@ class VideoInspector:
         if not 0 <= x0 < x1 <= video["width"] or not 0 <= y0 < y1 <= video["height"]:
             raise ValueError("roi lies outside the encoded frame")
         with tempfile.TemporaryDirectory(prefix="video-mcp-") as tmp:
-            pattern = str(Path(tmp) / "%03d.png")
-            select = "+".join(f"eq(n\\,{i})" for i in indices)
-            self._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                       "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
-                       "-map", "0:v:0", "-vf", f"select={select}", "-vsync", "0",
-                       "-frames:v", str(len(indices)), "-threads", "1", pattern])
-            files = sorted(Path(tmp).glob("*.png"))
-            if len(files) != len(indices):
-                raise ValueError("Decoder returned an unexpected frame count")
+            files = decode_frames(self._run, video, indices, '', tmp)
             tiles, mapping = [], []
             for index, file in zip(indices, files):
                 with Image.open(file) as raw:

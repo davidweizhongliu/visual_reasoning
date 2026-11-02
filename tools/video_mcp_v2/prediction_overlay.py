@@ -13,6 +13,7 @@ import tempfile
 from PIL import Image, ImageDraw
 
 from model_builder_worker import validate_overlay
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 PALETTE = [('lime', (60, 230, 60)), ('cyan', (40, 220, 240)), ('yellow', (250, 230, 40)),
            ('magenta', (240, 60, 240)), ('orange', (255, 150, 30)), ('red', (255, 50, 50)),
@@ -197,14 +198,8 @@ def render_predictions(inspector, video_path, records, frame_indices, roi=None, 
     sheet = Image.new('RGB', (2*tw, len(indices)*(th+30)), '#161616')
     draw = ImageDraw.Draw(sheet)
     frames, legend, sources, fields = [], {}, set(), {}
-    select = '+'.join(f'eq(n\\,{i})' for i in indices)
     with tempfile.TemporaryDirectory(prefix='prediction-overlay-') as tmp:
-        inspector._run(['ffmpeg', '-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'file,pipe',
-                        '-noautorotate', '-i', video['decode_path'], '-map', '0:v:0',
-                        '-vf', f'select={select},crop={cw}:{ch}:{roi[0]}:{roi[1]}:exact=1',
-                        '-vsync', '0', '-frames:v', str(len(indices)), '-threads', '1', str(Path(tmp)/'%03d.png')])
-        files = sorted(Path(tmp).glob('*.png'))
-        if len(files) != len(indices): raise ValueError('Decoder returned an unexpected frame count')
+        files = decode_frames(inspector._run, video, indices, f'crop={cw}:{ch}:{roi[0]}:{roi[1]}:exact=1', tmp)
         for row, (index, file) in enumerate(zip(indices, files)):
             with Image.open(file) as raw:
                 clean = raw.convert('RGB').resize((tw, th), Image.Resampling.LANCZOS)

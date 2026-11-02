@@ -89,6 +89,16 @@ env -i PATH=/usr/bin:/bin \
 # The caller sets CUDA_VISIBLE_DEVICES (empty = CPU) and skips with 0 frames.
 [[ -n "$smoke" ]] || exit 0
 mkdir -p "$smoke"
+# One GPU job at a time on this host: the smoke test, timing run and full local run hold slot 0, the
+# same lock as SAM3/D4RT local runs (run_local_gpu_job.sh; run those with VR_LOCAL_GPU_SLOTS=1).
+if (( smoke_frames > 0 )) && [[ "${CUDA_VISIBLE_DEVICES-unset}" != "" ]] && command -v nvidia-smi > /dev/null; then
+  gpu_slot_dir="${VR_LOCAL_GPU_SLOT_DIR:-/tmp/vr-gpu-slots-$(id -u)}"
+  mkdir -p "$gpu_slot_dir"; chmod 700 "$gpu_slot_dir"
+  exec {gpu_slot_fd}>"$gpu_slot_dir/slot0"
+  echo "Waiting for the host GPU slot at $(date -Is)"
+  flock "$gpu_slot_fd"
+  echo "Host GPU slot acquired at $(date -Is)"
+fi
 if (( smoke_frames > 0 )); then
   echo "Smoke test on $smoke_frames frame(s) started at $(date -Is)"
   smoke_code=0

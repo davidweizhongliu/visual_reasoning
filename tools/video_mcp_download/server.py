@@ -40,6 +40,13 @@ def create_server(workspace):
         return research.follow(document_id, url)
 
     @server.tool()
+    def model_repository_follow_id(document_id: str, model_id: str) -> dict:
+        """Pin a Hugging Face model that selected code/docs load by id rather than link (e.g. a
+        text encoder in from_pretrained("bert-base-uncased")); the id must appear quoted in that
+        document. Then plan its files like any pinned repository, so inference can load them offline."""
+        return research.follow_model_id(document_id, model_id)
+
+    @server.tool()
     def documentation_read(document_id: str, url: str) -> dict:
         """Follow a documented technical-page link; datasets and arbitrary URLs stay blocked."""
         return research.documentation_read(document_id, url)

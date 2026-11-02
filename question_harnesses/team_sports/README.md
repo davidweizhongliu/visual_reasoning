@@ -22,6 +22,8 @@ Covered questions keep the arm that covered them (mostly bare or fixed). No dedi
 
 ## Diagnoses and design notes
 
+- Trace reviews of covered questions (they quote answers) are kept out of this readable folder, in scripts/evaluation/results/analysis/train77_trace_reviews.md.
+
 - **Basketball Q3 (distinct players who get possession)** is a *distinct entities* question: list every
   possession with a magnified view of the holder, then group occurrences by appearance. Failures so far were
   merging look-alike team-mates and missing short possessions. The workflow harness has a

@@ -180,6 +180,9 @@ class PreparedJobs(ModelBuilderJobs):
         return result
 
 
+LONG_SPAN_FRAMES = 300       # processed frames above which a rerun needs a stated reason
+
+
 class ExternalReruns:
     def __init__(self, workspace):
         self.workspace = Path(workspace).resolve()
@@ -199,7 +202,7 @@ class ExternalReruns:
         jobs.queue_mode = recipe['queue_mode']
         return jobs
 
-    def submit(self, video_path, model_id, start_frame=0, end_frame=None, frame_step=1):
+    def submit(self, video_path, model_id, start_frame, end_frame, frame_step=1, span_reason=''):
         with locked(self.workspace):
             manifest, recipes = self.recipes(video_path)
             model = next((m for m in manifest['models'] if m.get('model_id') == model_id), None)
@@ -211,10 +214,15 @@ class ExternalReruns:
                 raise ValueError('Prepared build is unavailable; this model supports querying existing results only')
             recipe = recipes[recipe_id]
             n = self.inspector.info(video_path)['frame_count']
-            end_frame = n-1 if end_frame is None else end_frame
             if any(type(x) is not int for x in (start_frame,end_frame,frame_step)) or not (
                     0 <= start_frame <= end_frame < n and frame_step > 0):
-                raise ValueError('Use a valid source-frame interval and positive integer frame_step')
+                raise ValueError('Give start_frame and end_frame (the span this answer needs) and a positive frame_step')
+            frames = (end_frame - start_frame)//frame_step + 1
+            if frames > LONG_SPAN_FRAMES:
+                if len(str(span_reason).strip()) < 20:
+                    raise ValueError(f'{frames} frames is a long run (over {LONG_SPAN_FRAMES} processed frames): run '
+                                     'only the span the question needs (or a larger frame_step), or give span_reason '
+                                     'saying why the whole span is needed')
             if (model['start_frame'],model['end_frame'],model['frame_step']) == (start_frame,end_frame,frame_step):
                 return dict(status='complete', model_id=model_id, reused=True,
                             request_id=model['request_id'], note='The requested measurements already exist; use query/inspect.')

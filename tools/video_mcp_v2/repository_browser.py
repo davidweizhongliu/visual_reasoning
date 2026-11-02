@@ -227,7 +227,7 @@ class RepositoryBrowser:
         content = raw.decode("utf-8", errors="replace")
         document_id = "D" + hashlib.sha256(
             f"{repository_id}:{path}:".encode() + raw).hexdigest()[:20]
-        links = sorted({url.rstrip(".,;:") for url in URL_RE.findall(content)})[:100]
+        links = list(dict.fromkeys(url.rstrip(".,;:") for url in URL_RE.findall(content)))[:1000]  # document order
         data["documents"][document_id] = {"document_id": document_id, "repository_id": repository_id,
             "path": path, "sha256": hashlib.sha256(raw).hexdigest(), "links": links}
         data["history"].append({"action": "read", "repository_id": repository_id,

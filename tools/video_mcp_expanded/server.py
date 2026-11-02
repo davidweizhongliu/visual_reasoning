@@ -8,7 +8,7 @@ from external_results import ExternalModels
 from reruns import ExternalReruns
 
 
-def create_server(workspace, timeout=30, max_duration=600):
+def create_server(workspace, timeout=30, max_duration=None):
     server = shared.load('server').create_server(workspace, timeout, max_duration)
     # Model selection/setup is upstream; prepared adapters can rerun during QA.
     for name in ('specialist_search','specialist_card','specialist_download','specialist_submit',
@@ -129,15 +129,17 @@ def create_server(workspace, timeout=30, max_duration=600):
                                     revision_reason)
 
     @server.tool()
-    def external_model_submit(video_path: str, model_id: str, start_frame: int = 0,
-        end_frame: int | None = None, frame_step: int = 1) -> dict:
+    def external_model_submit(video_path: str, model_id: str, start_frame: int, end_frame: int,
+        frame_step: int = 1, span_reason: str = '') -> dict:
         """Rerun a prepared specialized model on a source-frame interval (host GPU first, else Slurm).
-        Reuses its checkpoint, adapter and environment; no downloads or installation.
+        start_frame/end_frame are required: run the span this question needs, not the whole video by
+        default. A run of more than 300 processed frames needs span_reason
+        (why that much is needed). Reuses its checkpoint, adapter and environment; no downloads or installation.
         Select a model with rerun_available in the catalog. Identical requests reuse
         saved jobs/results. Poll external_model_status; completed runs return a new
         model_id for external_model_query/inspect. No ROI or adapter changes here.
         """
-        return reruns.submit(video_path,model_id,start_frame,end_frame,frame_step)
+        return reruns.submit(video_path,model_id,start_frame,end_frame,frame_step,span_reason)
 
     @server.tool()
     def external_model_status(video_path: str, request_id: str, wait_seconds: float | None = None) -> dict:

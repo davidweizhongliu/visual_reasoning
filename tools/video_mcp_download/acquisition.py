@@ -7,12 +7,13 @@ from pathlib import Path, PurePosixPath
 import re
 import threading
 from typing import Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
 import bootstrap  # noqa: F401
 from research import ProbeResearch
+from web_research import raw_file_url
 from storage import ModelStore, atomic_json, config, digest
 from transport import ARTIFACT_SUFFIXES, Transport
 
@@ -39,7 +40,14 @@ that "download automatically from the latest release") are listed, with exact UR
 and SHA-256, by model_repository_releases: pass the selected repository_id, or a
 document_id and a github.com repository/releases link from that document. A
 documented Google Drive FOLDER link is listed file by file with
-documentation_drive_folder; cite the listing for the file you need. If the
+documentation_drive_folder; cite the listing for the file you need. Code that passes
+a bare Drive file id (e.g. gdown --id ID) documents that file: cite the quote holding the
+id with url https://drive.google.com/uc?id=ID. A host that serves weights only over plain
+HTTP may be used with the exact http:// URL that appears in the cited quote. Inference
+runs offline, so models the selected code loads by Hugging Face id at runtime (e.g. a
+text encoder in from_pretrained("bert-base-uncased")) are companion files: pin them with
+model_repository_follow_id from the document quoting the id, and plan their weight,
+config and tokenizer files under the same model. If the
 documentation states the method needs no downloaded weights (e.g. a tracker or
 algorithm that is not trained) and only optional weights are unavailable, record
 model_download_code_only with that verbatim statement instead of a blocker.
@@ -125,6 +133,21 @@ class DownloadResearch(ProbeResearch):
     def follow(self, document_id, url):
         self._document(document_id)
         repo = super().follow(document_id, url)
+        atomic_json(self.access_path, sorted(self.allowed() | {repo['repository_id']}))
+        return repo
+
+    def follow_model_id(self, document_id, model_id):
+        """Pin a Hugging Face model that the selected code or docs load by id (e.g. a text encoder named
+        in from_pretrained("bert-base-uncased")), so its files can be acquired for offline inference."""
+        doc = self._document(document_id)
+        if not isinstance(model_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?', model_id):
+            raise ValueError('Give a Hugging Face model id such as owner/name or a legacy name')
+        if not re.search(r'["\']' + re.escape(model_id) + r'["\']', doc['content']):
+            raise ValueError('The model id must appear as a quoted string in the cited document')
+        from huggingface_hub import HfApi
+        canonical = HfApi(endpoint='https://huggingface.co').model_info(model_id, timeout=30).id  # legacy ids resolve
+        capability = self._repo(self._read(), doc['repository_id'])['capability']
+        repo = self.open_repository(f'https://huggingface.co/{canonical}', capability)
         atomic_json(self.access_path, sorted(self.allowed() | {repo['repository_id']}))
         return repo
 
@@ -242,8 +265,9 @@ class Downloads:
         return dict(storage=self.store.status(), models=list(self.selected.values()),
                     saved_documents=[{k: d.get(k) for k in ('document_id', 'repository_id', 'path')}
                         for d in data['documents'].values() if d.get('repository_id') in self.research.allowed()],
-                    supported='Pinned HF/GitHub files, GitHub release assets, documented HTTPS/Google Drive file links '
-                              '(Drive folders via documentation_drive_folder); no setup or inference')
+                    supported='Pinned HF/GitHub files (including models the code loads by id, via model_repository_follow_id), '
+                              'GitHub release assets, documented HTTPS/Google Drive file links or Drive file ids, plain-HTTP '
+                              'URLs quoted in a document (Drive folders via documentation_drive_folder); no setup or inference')
 
     def _artifact(self, artifact):
         a = Artifact.model_validate(artifact).model_dump()
@@ -264,9 +288,24 @@ class Downloads:
         if a['url'] is not None:
             if a['path'] is not None or a['source_repository_id'] is not None:
                 raise ValueError('Use url OR source_repository_id/path')
-            if a['url'] not in doc.get('links', []):
-                raise ValueError('Artifact URL must occur exactly in the cited document')
-            url = self.transport.policy.url(a['url'])
+            # A documented blob page link documents its raw file; either form may be cited.
+            links = doc.get('links', [])
+            from transport import drive_id
+            try: file_id = drive_id(a['url'])
+            except ValueError: file_id = None
+            if a['url'] in links or a['url'] in {raw_file_url(l) for l in links}:
+                pass
+            elif a['url'].startswith('http://') and a['url'] in doc['content'] and a['url'] in a['quote']:
+                # Saved links are upgraded to https; a host serving only plain HTTP is cited from the text.
+                self.transport.policy.allow_plain_http(a['url'])
+            elif file_id and file_id in a['quote']:
+                # Code passing a bare Drive file id (e.g. gdown --id): cite the quote holding that id.
+                if a['url'] != 'https://drive.google.com/uc?' + urlencode({'id': file_id}):
+                    raise ValueError('For a documented Drive file id use https://drive.google.com/uc?id=FILE_ID')
+            else:
+                raise ValueError('Artifact URL must occur exactly in the cited document (a plain-HTTP URL or a '
+                                 'Google Drive file id may instead occur in the cited quote)')
+            url = self.transport.policy.url(raw_file_url(a['url']))
             # Release listings carry GitHub's own asset digests; use them for verification.
             published = doc.get('asset_sha256', {}).get(a['url'])
             if published and sha and sha != published:
@@ -275,7 +314,7 @@ class Downloads:
             # Public Drive IDs are resolved by the downloader, never guessed by the agent.
             from transport import drive_id
             drive_id(url)
-            source = dict(kind='https', url=url)
+            source = dict(kind='http' if url.startswith('http://') else 'https', url=url)
         else:
             if not a['source_repository_id'] or not a['path']:
                 raise ValueError('Supply a documented URL or pinned repository file')
@@ -370,6 +409,8 @@ class Downloads:
     def _execute(self, entry):
         try:
             for a in entry['artifacts']:
+                if a['source']['kind'] == 'http':  # checked at planning; re-registered after a restart
+                    self.transport.policy.allow_plain_http(a['source']['url'])
                 file = self.store.acquire(a['source'], a['filename'],
                     lambda: self.transport.open(a['source']['url']),
                     expected_sha256=a['verified_sha256'], expected_bytes=a['expected_bytes'])

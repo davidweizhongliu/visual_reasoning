@@ -17,7 +17,7 @@ from motion_review import MotionReports
 from sam3_jobs import Sam3Jobs
 
 
-def create_server(workspace: Path, timeout: float = 30, max_duration: float = 600) -> FastMCP:
+def create_server(workspace: Path, timeout: float = 30, max_duration: float | None = None) -> FastMCP:
     """Expose inspection tools scoped to a single session workspace."""
     inspector = VideoInspector(workspace, timeout, max_duration)
     jobs = Sam3Jobs(workspace, inspector)
@@ -592,8 +592,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--timeout", type=float, default=30)
-    parser.add_argument("--max-duration", type=float, default=600)
+    parser.add_argument("--max-duration", type=float, default=None, help="seconds; default unlimited")
     args = parser.parse_args()
-    if args.timeout <= 0 or args.max_duration <= 0:
+    if args.timeout <= 0 or (args.max_duration is not None and args.max_duration <= 0):
         parser.error("timeout and max-duration must be positive")
     create_server(args.workspace, args.timeout, args.max_duration).run(transport="stdio")

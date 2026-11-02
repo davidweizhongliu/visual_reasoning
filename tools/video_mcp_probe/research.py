@@ -10,9 +10,13 @@ from urllib.parse import quote, urlsplit
 from urllib.error import HTTPError
 
 from repository_browser import RepositoryBrowser, BANNED, URL_RE, _clean_path, _safe_repo_name, canonical_capability
-from web_research import (arxiv_key, READABLE_NAMES, ResearchPolicy, ResearchBlocked, fetch_public, extract_document,
+from web_research import (arxiv_key, secure_link, READABLE_NAMES, ResearchPolicy, ResearchBlocked, fetch_public, extract_document,
                           search_backend, search_error, MAX_TEXT)
 from document_access import document_page, search_document, document_links_page
+
+# Links kept per saved document, in document order (an alphabetical cut of 100 dropped weight links
+# that appear late in long READMEs).
+MAX_LINKS = 1000
 
 CAPABILITIES = {
     'ball_tracking': ('ball tracking', 'ball'),
@@ -159,14 +163,14 @@ class ProbeResearch(RepositoryBrowser):
         safe_links = []
         for link in links:
             try:
-                safe_links.append(self.policy.url(link))
+                safe_links.append(self.policy.url(secure_link(link)))
             except (ResearchBlocked, ValueError):
                 pass
         digest = hashlib.sha256(content.encode()).hexdigest()
         key = 'D' + hashlib.sha256((str(repository_id) + url + digest).encode()).hexdigest()[:20]
         doc = {'document_id': key, 'repository_id': repository_id, 'url': final_url,
                'requested_url': url, 'path': final_url, 'title': title, 'content': content,
-               'sha256': digest, 'links': sorted(set(safe_links))[:100], 'redirects': redirects,
+               'sha256': digest, 'links': list(dict.fromkeys(safe_links))[:MAX_LINKS], 'redirects': redirects,
                'retrieved_at': datetime.now(timezone.utc).isoformat()}
         data['documents'][key] = doc
         data['history'].append({'action': 'web_read', 'document_id': key, 'url': final_url})
@@ -323,7 +327,8 @@ class ProbeResearch(RepositoryBrowser):
         self.policy.content(content)
         digest = hashlib.sha256(raw).hexdigest()
         doc_id = 'D' + hashlib.sha256((repository_id + ':' + path + ':' + digest).encode()).hexdigest()[:20]
-        links = sorted({u.rstrip('.,;:') for u in URL_RE.findall(content) if len(u) <= 2048})[:100]
+        links = list(dict.fromkeys(secure_link(u.rstrip('.,;:')) for u in URL_RE.findall(content)
+                                   if len(u) <= 2048))[:MAX_LINKS]
         doc = {'document_id': doc_id, 'repository_id': repository_id, 'path': path,
                'url': f"{repo['url']}/blob/{repo['revision']}/{quote(path)}",
                'sha256': digest, 'links': links, 'content': content}

@@ -22,11 +22,22 @@ ARTIFACT_SUFFIXES = {'.pt', '.pth', '.ckpt', '.safetensors', '.onnx', '.bin', '.
 
 
 class ArtifactPolicy(ResearchPolicy):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Hosts that serve a documented artifact only over plain HTTP (registered per cited URL);
+        # the file's SHA-256 is recorded on download either way.
+        self.plain_http_hosts = set()
+
+    def allow_plain_http(self, url):
+        self.plain_http_hosts.add(urlsplit(url).hostname)
+
     def url(self, url):
         parsed = urlsplit(url)
         suffix = PurePosixPath(parsed.path.lower()).suffix
         # Retain all identity/host/path checks while enabling documented weights.
         checked = urlunsplit(parsed._replace(path=parsed.path + '.artifact')) if suffix in ARTIFACT_SUFFIXES else url
+        if parsed.scheme == 'http' and parsed.hostname in self.plain_http_hosts:
+            checked = 'https' + checked[len('http'):]  # every other check still applies
         super().url(checked)
         return urlunsplit(parsed._replace(fragment=''))
 

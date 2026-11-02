@@ -35,6 +35,22 @@ READABLE_NAMES = re.compile(r'^(?:license|licence|copying|notice|dockerfile|make
                             r'authors|changelog|model_card|requirements)(?:[._-][a-z0-9._-]*)?$|^\.git(?:modules|attributes)$', re.I)
 
 
+def secure_link(url):
+    """Documented http:// links are read over https (the policy only fetches https)."""
+    return 'https://' + url[len('http://'):] if url.lower().startswith('http://') else url
+
+
+def raw_file_url(url):
+    """The downloadable form of a documented Hugging Face or GitHub "blob" page link (an HTML viewer),
+    else the URL itself: huggingface.co/.../blob/REV/PATH -> .../resolve/REV/PATH and
+    github.com/O/R/blob/REV/PATH -> raw.githubusercontent.com/O/R/REV/PATH."""
+    m = re.match(r'(https://huggingface\.co/(?:(?:spaces|datasets)/)?[^/]+/[^/]+)/blob/(.+)$', url)
+    if m:
+        return f'{m.group(1)}/resolve/{m.group(2)}'
+    m = re.match(r'https://github\.com/([^/]+/[^/]+)/blob/(.+)$', url)
+    return f'https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}' if m else url
+
+
 def arxiv_key(url):
     """One identity for the abs/pdf/html/versioned forms of an arXiv paper, else the URL itself."""
     m = re.match(r'https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/?$', url, re.I)

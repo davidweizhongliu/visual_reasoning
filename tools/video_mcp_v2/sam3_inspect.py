@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from sam3_stage import file_sha256
+from video import decode_frames, range_select  # seek-based exact frame decoding
 
 
 def inspect_track(inspector, video_path, results_path, track_id, frame_indices,
@@ -97,16 +98,8 @@ def inspect_track(inspector, video_path, results_path, track_id, frame_indices,
     tw, th = max(1, round(cw*scale)), max(1, round(ch*scale))
     sheet = Image.new("RGB", (2*tw, len(indices)*(th+32)), "#161616")
     draw = ImageDraw.Draw(sheet)
-    select = "+".join(f"eq(n\\,{i})" for i in indices)
     with tempfile.TemporaryDirectory(prefix="sam3-inspect-") as tmp:
-        inspector._run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1",
-                        "-protocol_whitelist", "file,pipe", "-noautorotate", "-i", video["decode_path"],
-                        "-map", "0:v:0", "-vf", f"select={select},crop={cw}:{ch}:{x0}:{y0}:exact=1",
-                        "-vsync", "0", "-frames:v", str(len(indices)), "-threads", "1",
-                        str(Path(tmp) / "%03d.png")])
-        files = sorted(Path(tmp).glob("*.png"))
-        if len(files) != len(indices):
-            raise ValueError("Decoder returned an unexpected frame count")
+        files = decode_frames(inspector._run, video, indices, f"crop={cw}:{ch}:{x0}:{y0}:exact=1", tmp)
         for row, (file, mask, record) in enumerate(zip(files, masks, records)):
             with Image.open(file) as raw:
                 if raw.size != (cw, ch):

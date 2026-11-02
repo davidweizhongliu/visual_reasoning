@@ -69,6 +69,9 @@ class Sam3Jobs:
                label="object", negative_points_xy=None, threshold=0.5):
         video = self.inspector._load(video_path)
         source = Path(video["path"])
+        if video["duration_seconds"] > 600:  # sam3_inference.py's limit: it loads every frame.
+            raise ValueError("SAM3 runs on the whole source video (at most 600 s); "
+                             "cut the span you need into a shorter clip first")
         if not isinstance(prompt_frame, int) or not 0 <= prompt_frame < video["frame_count"]:
             raise ValueError("prompt_frame must be a zero-based source frame index")
         if not math.isfinite(threshold) or not 0 <= threshold <= 1:
@@ -137,7 +140,7 @@ class Sam3Jobs:
                             str(self.tool_dir / "run_sam3.sbatch"), "--video", str(persistent_video),
                             "--output", str(entry / "results"), "--checkpoint", str(checkpoint),
                             "--prompt-frame", str(prompt_frame), "--threshold", str(threshold),
-                            "--max-duration", str(self.inspector.max_duration)]
+                            "--max-duration", "600"]
                     if prompts is not None:
                         args += ["--prompts", *prompts]
                     else:

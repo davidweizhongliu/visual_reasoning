@@ -93,7 +93,8 @@ run_one() {
   if bash "$script_dir/run_deepseek_expanded_pipeline.sh" --tag "$tag" --root "$root/q$index" --workers 1 --index "$index" \
        --dataset "$dataset" --research-cache "$repo_root/scripts/evaluation/results/research_cache/training" \
        $dry_run >> "$logs/q$index.log" 2>&1; then
-    echo "[q$index] finished $(date '+%F %T')"
+    # The answering evaluator logs "<video> <secs>s: <prediction> (gold <answer>)"; show it here as the bare run does.
+    echo "[q$index] finished $(date '+%F %T'): $(grep -ho "[0-9.]*s: .*(gold .*" "$root/q$index/answer.log" 2>/dev/null | tail -1)"
   else
     echo "[q$index] NEEDS ATTENTION (exit $?) $(date '+%F %T'); see $logs/q$index.log; rerun to resume"
   fi
@@ -106,3 +107,17 @@ printf '%s\n' "${indices[@]}" | xargs -P "$parallel" -I{} bash -c 'run_one "$@"'
 [[ -n "$dry_run" ]] && exit 0
 echo "All launched questions have stopped; combining and grading."
 "$python" "$repo_root/scripts/evaluation/inference/combine_question_runs.py" --root "$root"
+# Per-question predictions next to the gold answers (as the bare launcher prints them while running).
+"$python" - "$root" <<'PY'
+import glob, json, sys
+rows = []
+for f in glob.glob(f'{sys.argv[1]}/agent_predictions_*.jsonl'):
+    if 'graded' in f:
+        continue
+    rows += [json.loads(line) for line in open(f) if line.strip()]
+for r in sorted(rows, key=lambda r: r.get('index', 0)):
+    print(f"Q{r.get('index')}: {str(r.get('prediction'))[:20]!r} (gold {r.get('answer')!r})" + (f"  ERROR {str(r['error'])[:80]}" if r.get('error') else ''))
+PY
+# Integrity audit of every session of every stage (research/download stages may use the web by design;
+# answering must not touch the network, dataset or answer files) -> $root/audit.json.
+"$python" "$repo_root/scripts/evaluation/audit_traces.py" "$root" --dataset "$dataset" || echo "audit failed to run" >&2

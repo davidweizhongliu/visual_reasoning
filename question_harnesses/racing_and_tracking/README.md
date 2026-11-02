@@ -21,6 +21,8 @@ Covered questions keep their arm. Horse racing Q27 and carousel Q9 are uncovered
 
 ## Diagnoses and design notes
 
+- Trace reviews of covered questions (they quote answers) are kept out of this readable folder, in scripts/evaluation/results/analysis/train77_trace_reviews.md.
+
 - **Horse racing Q27 (rank of rider #14 at the end)** is a *subject at a later moment* question. The
   failures were an **identity switch at a crossing**: around 10-11 s the blue-silked rider #14 passes
   behind another blue rider (who wears a white cap); trackers and the agent then followed the wrong rider
