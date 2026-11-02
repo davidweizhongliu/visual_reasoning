@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Expanding pipeline on the rest of Video-Index v1.1 (every question except the 20 of vidx20_expanding_whisper_02),
 # split into two halves so each can run on its own machine. Questions run 4 at a time with no batches: a new one
-# starts whenever one finishes. One GPU job at a time on this host (model builds, SAM3 and D4RT share slot 0). Every
+# starts whenever one finishes. GPU jobs (model builds, SAM3, D4RT) share local slots: 1 on Della, 4 elsewhere. Every
 # hour, gc_model_builds.py --apply collects build garbage (safe while runs are active), and the fileset's file count
 # is printed (free disk space where there is no checkquota). Setting up another machine: SETUP.md, section 6.
 #
@@ -16,9 +16,11 @@ python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
 half="${1:?give the half: 1 or 2}"
 [[ "$half" == 1 || "$half" == 2 ]] || { echo "half must be 1 or 2" >&2; exit 2; }
 [[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
-export VR_LOCAL_GPU_SLOTS=1
-# Without Slurm (another machine), GPU jobs run on this host only; one that does not finish locally fails.
-command -v sbatch >/dev/null || export VR_GPU_QUEUE=local
+# Della (shared login-node GPU): one GPU job at a time. Without Slurm (another machine with its own GPU), GPU jobs
+# run on this host only, one slot per worker (each job still waits for VR_LOCAL_MIN_FREE_GPU_MIB of free memory),
+# and one that does not finish locally fails. An exported VR_LOCAL_GPU_SLOTS wins.
+if command -v sbatch >/dev/null; then export VR_LOCAL_GPU_SLOTS="${VR_LOCAL_GPU_SLOTS:-1}"
+else export VR_GPU_QUEUE=local VR_LOCAL_GPU_SLOTS="${VR_LOCAL_GPU_SLOTS:-4}"; fi
 
 # The halves are frozen in vidx_rest_halves.json (computed from vidx20_expanding_whisper_02's sample, which
 # exists only on Della) so another machine runs exactly the same questions.

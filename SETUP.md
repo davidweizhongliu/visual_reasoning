@@ -61,12 +61,21 @@ with `checkquota`.
 expanding evaluation) behaves as on Della:
 
 ```bash
-git clone git@github.com:davidweizhongliu/visual_reasoning.git <root>/visual_reasoning   # exactly this path
+# 1. clone at exactly <root>/visual_reasoning (add -b portable until that branch is merged)
+git clone git@github.com:davidweizhongliu/visual_reasoning.git <root>/visual_reasoning
 cd <root>/visual_reasoning
-hf auth login                        # a token with access to the gated facebook/sam3
-bash scripts/setup/setup_site.sh     # resumable; ~35 GB of videos and ~18 GB of checkpoints
-bash scripts/setup/check_site.sh     # one line per check; must end "all required checks passed"
-bash scripts/evaluation/run_vidx_expanding_continuous.sh 2   # after exporting DEEPSEEK_API_KEY
+# 2. a Hugging Face token with access to the gated facebook/sam3. Without an hf CLI on the host, run
+#    setup_site.sh once (it stops at the SAM3 download), then tools/video_mcp_v2/.venv/bin/hf auth login
+hf auth login
+# 3. set up (resumable: rerun after a failure; ~35 GB of videos, ~18 GB of checkpoints)
+bash scripts/setup/setup_site.sh
+# 4. check: one line per item; it must end "all required checks passed"
+bash scripts/setup/check_site.sh
+# 5. run half 2 inside tmux, in a shell where you have exported DEEPSEEK_API_KEY yourself
+#    (a session started with `tmux new '<command>'` does not inherit it); rerunning the same command resumes
+bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 2>&1 | tee vidx_h2.log
+# 6. when it finishes (it grades itself), copy results/expanded/agent_traces/vidx_rest_expanding_whisper_01_h2/
+#    back to the same path on Della to compare with half 1
 ```
 
 What `setup_site.sh` does, in order (each step is skipped when its result exists):
@@ -87,9 +96,13 @@ What `setup_site.sh` does, in order (each step is skipped when its result exists
 
 The host needs conda (or mamba), git-lfs, `bwrap` with unprivileged user namespaces (the answer sandbox; checked),
 ffmpeg, an NVIDIA GPU whose driver supports CUDA 12.8, and network access to api.deepseek.com, npm, Hugging Face,
-GitHub and PyPI (the agents research and install models). Without `sbatch` the Video-Index launcher sets
-`VR_GPU_QUEUE=local`: SAM3, D4RT and model-build GPU jobs run on the host only (one at a time), and one that does
-not finish within the local cap (`VR_LOCAL_GPU_MAX_SECONDS`, 2 h) fails instead of going to Slurm. The halves are
-frozen in `scripts/evaluation/vidx_rest_halves.json`. Results land in
-`scripts/evaluation/results/expanded/agent_traces/vidx_rest_expanding_whisper_01_h2/`; the run grades itself there; copy
-that folder back to Della to compare with half 1 (the run writes nothing to the shared research cache).
+GitHub and PyPI (the agents research and install models).
+
+GPU: without `sbatch` on the PATH the Video-Index launcher sets `VR_GPU_QUEUE=local` and 4 GPU slots (one per
+worker; each job still waits for 20 GB of free GPU memory; model builds take slot 0): SAM3, D4RT and model-build GPU
+jobs run on the host only, and one that does not finish within the local cap (`VR_LOCAL_GPU_MAX_SECONDS`, 2 h; Della's
+Slurm fallback allows 1 h) fails instead of going to Slurm. A host with `sbatch` is treated like Della (1 slot);
+export `VR_LOCAL_GPU_SLOTS=4` there if the GPU is yours alone.
+
+The halves are frozen in `scripts/evaluation/vidx_rest_halves.json`. The run writes nothing to the shared research
+cache, so the two machines' results merge by copying the half-2 folder back.
