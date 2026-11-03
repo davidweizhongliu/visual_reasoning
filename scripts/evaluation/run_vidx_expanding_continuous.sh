@@ -20,8 +20,10 @@ python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
 half="${1:?give the half: 1, 2 or all}"
 [[ "$half" == 1 || "$half" == 2 || "$half" == all ]] || { echo "half must be 1, 2 or all" >&2; exit 2; }
 # Optional second argument v2: the v2 research stage (run_deepseek_full_sample_v2.sh; other stages identical).
+# v4: v2 research with routes, plus a build stage whose validated tools the answering agent can call
+# (run_deepseek_full_sample_v4.sh; no logic reviewer).
 variant="${2:-}"
-[[ -z "$variant" || "$variant" == v2 ]] || { echo "variant must be empty or v2" >&2; exit 2; }
+[[ -z "$variant" || "$variant" == v2 || "$variant" == v4 ]] || { echo "variant must be empty, v2 or v4" >&2; exit 2; }
 # Either key: DEEPSEEK_API_KEY (DeepSeek's API) or OPENROUTER_API_KEY (same model via OpenRouter; see
 # inference/llm_route.py and openrouter.patch.yml).
 [[ -n "${DEEPSEEK_API_KEY:-}${OPENROUTER_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY or OPENROUTER_API_KEY first" >&2; exit 2; }
