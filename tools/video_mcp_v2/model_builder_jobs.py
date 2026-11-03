@@ -201,6 +201,11 @@ class ModelBuilderJobs(Sam3Jobs):
         command = ["flock", "--nonblock", str(entry / "build.lock"), "bash", str(entry / "build.sh"),
                    "--plan", str(entry / "plan.json"), "--output", str(entry / "build")]
         env = dict(record["builder"], PATH="/usr/bin:/bin")
+        # The host's GPU sharing settings (slot count and directory, free-memory floor, wait budget), so builds
+        # share the same slots as SAM3/D4RT local runs (run_local_gpu_job.sh).
+        for name in ("VR_LOCAL_GPU_SLOTS", "VR_LOCAL_GPU_SLOT_DIR", "VR_LOCAL_MIN_FREE_GPU_MIB", "VR_LOCAL_GPU_WAIT_SECONDS"):
+            if os.environ.get(name):
+                env[name] = os.environ[name]
         if record.get("smoke_frames"):
             frames = record["smoke_frames"]
             # The host GPU (when present and permitted) matches Slurm and keeps local runs short.

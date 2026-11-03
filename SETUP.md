@@ -129,11 +129,13 @@ The host needs conda (or mamba), git-lfs, `bwrap` with unprivileged user namespa
 ffmpeg, an NVIDIA GPU whose driver supports CUDA 12.8, and network access to api.deepseek.com (or openrouter.ai), npm, Hugging Face,
 GitHub and PyPI (the agents research and install models).
 
-GPU: without `sbatch` on the PATH the Video-Index launcher sets `VR_GPU_QUEUE=local` and 4 GPU slots (one per
-worker; each job still waits for 20 GB of free GPU memory; model builds take slot 0): SAM3, D4RT and model-build GPU
-jobs run on the host only, and one that does not finish within the local cap (`VR_LOCAL_GPU_MAX_SECONDS`, 2 h; Della's
-Slurm fallback allows 1 h) fails instead of going to Slurm. A host with `sbatch` is treated like Della (1 slot);
-export `VR_LOCAL_GPU_SLOTS=4` there if the GPU is yours alone.
+GPU: without `sbatch` on the PATH the Video-Index launcher sets `VR_GPU_QUEUE=local` and no limit on the number of
+GPU jobs (64 slots, shared by SAM3, D4RT and model builds): each job only waits until `VR_LOCAL_MIN_FREE_GPU_MIB`
+(20000) of GPU memory is free. Jobs that start together can both see the same free memory, so raise that floor if a
+burst runs out of memory. GPU jobs run on the host only, and one that does not finish within the local cap
+(`VR_LOCAL_GPU_MAX_SECONDS`, 2 h; model builds' full local run `VR_MODEL_BUILDER_LOCAL_MAX_SECONDS`, 15 min) fails
+instead of going to Slurm. `VR_WORKERS=8` runs 8 questions at once (default 4). A host with `sbatch` is treated like
+Della (1 slot); export `VR_LOCAL_GPU_SLOTS` there if the GPU is yours alone.
 
 The halves are frozen in `scripts/evaluation/vidx_rest_halves.json`. The expanding pipeline WRITES the research cache
 (`results/research_cache/training`): it publishes new research and recipe entries and deletes the ones they supersede,

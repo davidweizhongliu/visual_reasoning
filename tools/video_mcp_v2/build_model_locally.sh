@@ -104,15 +104,22 @@ env -i PATH=/usr/bin:/bin "${proxy_env[@]}" \
 # The caller sets CUDA_VISIBLE_DEVICES (empty = CPU) and skips with 0 frames.
 [[ -n "$smoke" ]] || exit 0
 mkdir -p "$smoke"
-# One GPU job at a time on this host: the smoke test, timing run and full local run hold slot 0, the
-# same lock as SAM3/D4RT local runs (run_local_gpu_job.sh; run those with VR_LOCAL_GPU_SLOTS=1).
+# The smoke test, timing run and full local run hold one of VR_LOCAL_GPU_SLOTS slot locks, shared with SAM3/D4RT
+# local runs (run_local_gpu_job.sh). Unset means 1: one GPU job at a time (Della's login node).
 if (( smoke_frames > 0 )) && [[ "${CUDA_VISIBLE_DEVICES-unset}" != "" ]] && command -v nvidia-smi > /dev/null; then
   gpu_slot_dir="${VR_LOCAL_GPU_SLOT_DIR:-/tmp/vr-gpu-slots-$(id -u)}"
   mkdir -p "$gpu_slot_dir"; chmod 700 "$gpu_slot_dir"
-  exec {gpu_slot_fd}>"$gpu_slot_dir/slot0"
-  echo "Waiting for the host GPU slot at $(date -Is)"
-  flock "$gpu_slot_fd"
-  echo "Host GPU slot acquired at $(date -Is)"
+  gpu_slots="${VR_LOCAL_GPU_SLOTS:-1}"; gpu_slot=""
+  echo "Waiting for a host GPU slot (of $gpu_slots) at $(date -Is)"
+  while [[ -z "$gpu_slot" ]]; do
+    for ((i = 0; i < gpu_slots; i++)); do
+      exec {gpu_slot_fd}>"$gpu_slot_dir/slot$i"
+      if flock -n "$gpu_slot_fd"; then gpu_slot="$i"; break; fi
+      exec {gpu_slot_fd}>&-
+    done
+    [[ -n "$gpu_slot" ]] || sleep 2
+  done
+  echo "Host GPU slot $gpu_slot acquired at $(date -Is)"
 fi
 if (( smoke_frames > 0 )); then
   echo "Smoke test on $smoke_frames frame(s) started at $(date -Is)"
