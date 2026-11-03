@@ -121,7 +121,7 @@ class EventTests(Fixture):
 class ReviewerTests(Fixture):
     def test_short_request_no_thinking(self):
         req=make_request(self.packet(),self.root,'deepseek-flash')
-        self.assertEqual(req['thinking'],{'type':'disabled'});self.assertEqual(req['max_tokens'],2048)
+        self.assertEqual(req['thinking'],{'type':'disabled'});self.assertEqual(req['max_tokens'],16384)
         self.assertNotIn('output_config',req)
     def test_bad_finding_does_not_drop_valid_finding(self):
         packet=self.packet()

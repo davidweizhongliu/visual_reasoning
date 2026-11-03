@@ -54,6 +54,17 @@ if env -i PATH=/usr/bin:/bin "${proxy_env[@]}" bwrap --die-with-parent --unshare
   ok "model-build sandbox resolves pypi.org, github.com, huggingface.co"
 else bad "model-build sandbox cannot resolve hosts: every model build would fail"; fi
 [[ ${#proxy_env[@]} -gt 0 ]] && note "proxy variables set: passed into model builds"
+# Builds also need HTTPS: their Python is mounted at /runner_python and reads certificates from its original prefix,
+# which build_model_locally.sh mounts at that path (a prefix outside /usr, e.g. Miniforge, otherwise fails every download).
+runner_base="$("$venv" -c 'import pathlib,sys; print(pathlib.Path(sys.base_prefix).resolve())')"
+runner_rel="$("$venv" -c 'import pathlib,sys; print(pathlib.Path(sys._base_executable).resolve().relative_to(pathlib.Path(sys.base_prefix).resolve()))')"
+if https=$(env -i PATH=/usr/bin:/bin "${proxy_env[@]}" bwrap --die-with-parent --unshare-pid --ro-bind /usr /usr --ro-bind /bin /bin \
+     --ro-bind /lib /lib "${lib64_mount[@]}" --ro-bind /etc /etc "${net_mounts[@]}" --proc /proc --dev /dev --tmpfs /tmp \
+     --ro-bind "$runner_base" /runner_python --ro-bind-try "$runner_base/ssl" "$runner_base/ssl" \
+     "/runner_python/$runner_rel" -I -c 'import urllib.request; print(urllib.request.urlopen("https://pypi.org/simple/pip/", timeout=30).status)' 2>&1) \
+   && [[ "$https" == 200 ]]; then
+  ok "model-build sandbox downloads over HTTPS (certificates verified)"
+else bad "model-build sandbox HTTPS fails: ${https##*$'\n'}"; fi
 
 if command -v nvidia-smi >/dev/null; then
   ok "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | head -1)"

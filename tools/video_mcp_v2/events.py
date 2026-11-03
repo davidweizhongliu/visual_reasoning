@@ -4,6 +4,7 @@ State lives inside the existing evidence ledger, so its original provenance
 checks and trace preservation also cover the v2 record. No reference answers.
 """
 from copy import deepcopy
+import re
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
@@ -58,6 +59,23 @@ def compute(events, operation, ids, decimals=0):
     value = value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
     return format(value, 'f')
 
+
+
+NUMBER_WORDS = {'zero': 0, 'none': 0, 'no': 0, 'once': 1, 'one': 1, 'single': 1, 'twice': 2, 'two': 2,
+                'thrice': 3, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
+                'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15,
+                'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20}
+
+
+def option_number(option_text):
+    """The single number an answer option states ("5", "Five times", "twice"), or None when it states none or several."""
+    found = re.findall(r'-?\d+(?:\.\d+)?', str(option_text))
+    if len(found) == 1:
+        return float(found[0])
+    if found:
+        return None
+    words = [NUMBER_WORDS[w] for w in re.findall(r'[a-z]+', str(option_text).lower()) if w in NUMBER_WORDS]
+    return float(words[0]) if len(words) == 1 else None
 
 class EventLedger:
     def __init__(self, inspector, evidence=None):
@@ -251,7 +269,8 @@ class EventLedger:
 
     def submit(self, video_path, derivation, coverage, operation='manual', event_ids=None,
                answer=None, observation_ids=None, confidence='low', unresolved_event_ids=None,
-               no_further_check_reason='', revision_reason='', alternate_answers=None, count_summary=None):
+               no_further_check_reason='', revision_reason='', alternate_answers=None, count_summary=None,
+               answer_option=None, option_text=''):
         _, digest = self.evidence.source(video_path)
         if confidence not in {'low','medium','high'}: raise ValueError('Invalid confidence')
         text(derivation, 'derivation'); text(coverage, 'coverage')
@@ -301,6 +320,22 @@ class EventLedger:
                     raise ValueError('count_summary is only for count operations')
                 validate_count_summary(count_summary, answer=answer,
                                        included_count=subtotal)
+            computed_value = None
+            if answer_option is not None:
+                # Multiple-choice question whose options are numbers: the computed value picks an option, and
+                # the reply is that option's letter (the benchmark key), not the number.
+                if operation == 'manual':
+                    raise ValueError('answer_option is for computed answers; for manual answers give the letter as answer')
+                if not re.fullmatch(r'[A-Z]', str(answer_option)):
+                    raise ValueError('answer_option must be a single option letter, e.g. "E"')
+                stated = option_number(option_text)
+                if stated is None:
+                    raise ValueError('option_text must be the chosen option as written, stating a number '
+                                     '(digits, or words such as "Five times", "once", "twice")')
+                if float(stated) != float(answer):
+                    raise ValueError(f'The chosen option states {stated}, but the computed answer is {answer}; '
+                                     'choose the option that matches, or revise the count')
+                computed_value, answer = answer, str(answer_option)
             unresolved = list(unresolved_event_ids or [])
             unresolved = sorted(set(unresolved) | {k for k,e in events.items() if e['decision']=='uncertain'})
             if any(k not in events for k in unresolved): raise ValueError('Unknown unresolved event ID')
@@ -348,7 +383,7 @@ class EventLedger:
             answer=answer, claim_reviews=claims, decision_entry_ids=targets,
             conclusion_update=revision_reason, answer_support=answer_support)
         submission = dict(answer=answer, operation=operation, event_ids=ids, observation_ids=selected,
-            included_count=subtotal,
+            included_count=subtotal, computed_value=computed_value, option_text=option_text if answer_option else '',
             answer_basis=answer_support['kind'], count_summary=deepcopy(count_summary),
             confidence=confidence, unresolved_event_ids=unresolved, coverage=coverage,
             no_further_check_reason=no_further_check_reason, alternate_answers=alternate_answers or [],

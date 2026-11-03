@@ -83,6 +83,12 @@ for name in http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_
 done
 lib64_mount=()
 [[ -e /lib64 ]] && lib64_mount=(--ro-bind /lib64 /lib64)
+# HTTPS certificates: the runner and conda Pythons are mounted at /runner_python and /conda, but their OpenSSL
+# reads certificates from <original prefix>/ssl. On Della that prefix lies under /usr (mounted); elsewhere (e.g.
+# Miniforge under another path) every download would fail with CERTIFICATE_VERIFY_FAILED. Mount each ssl folder
+# at its original path; --ro-bind-try skips a prefix that has none.
+cert_mounts=(--ro-bind-try "$runner_base_root/ssl" "$runner_base_root/ssl")
+[[ -n "${conda_root:-}" ]] && cert_mounts+=(--ro-bind-try "$conda_root/ssl" "$conda_root/ssl")
 
 # Online stage: only the immutable plan and an empty build directory are visible.
 # The evaluation video, dataset tree, DSH sessions, and credentials are not mounted.
@@ -90,7 +96,7 @@ env -i PATH=/usr/bin:/bin "${proxy_env[@]}" \
   bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib "${lib64_mount[@]}" \
   --ro-bind /etc /etc "${net_mounts[@]}" --proc /proc --dev /dev --tmpfs /tmp \
-  --ro-bind "$runner_base_root" /runner_python "${conda_mounts[@]}" \
+  --ro-bind "$runner_base_root" /runner_python "${conda_mounts[@]}" "${cert_mounts[@]}" \
   --dir /uv --dir /request \
   --ro-bind "$base_root" /base --ro-bind "$runner_root" /runner_venv \
   --ro-bind "$VR_BUILDER_TOOL_DIR" /runner --ro-bind "$VR_BUILDER_UV" /uv/uv \

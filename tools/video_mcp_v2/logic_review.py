@@ -199,7 +199,7 @@ def validate_review(result,packet):
 
 def make_request(packet,workspace,model):
     request=_make_request(packet,workspace,model)
-    request.update(system=SYSTEM,max_tokens=2048,thinking={'type':'disabled'})
+    request.update(system=SYSTEM,max_tokens=16384,thinking={'type':'disabled'})
     request.pop('output_config',None)
     return request
 
@@ -208,7 +208,7 @@ def call_json(request,env,deadline):
     """Calls no tools. Retry transport/429/5xx once, within a single deadline."""
     errors=[]
     for attempt in range(2):
-        budget=min(120.,deadline-time.monotonic())
+        budget=deadline-time.monotonic()   # only the shared answer deadline bounds a review call
         if budget<=0: raise TimeoutError('Shared deadline exhausted')
         try:
             proc=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--api-worker'],
