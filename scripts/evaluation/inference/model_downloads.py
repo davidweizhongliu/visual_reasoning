@@ -33,6 +33,7 @@ from model_library import publication_audit, publish_downloads
 from model_quality import QUALITY_POLICY_VERSION, license_permits_use, quality_for
 from research_workflow import WORKFLOW_VERSION
 from web_research import RESEARCH_POLICY_VERSION
+import llm_route  # noqa: E402
 
 
 def runnable(candidate):
@@ -148,14 +149,14 @@ def run(rows, out, settings, workers, timeout):
     if not pending:
         print('All selected model downloads are already complete and verified.')
         return
-    if not os.environ.get('DEEPSEEK_API_KEY'):
-        raise ValueError('Export DEEPSEEK_API_KEY in your shell before launching the download agent')
+    if not llm_route.has_key():
+        raise ValueError(f'Export {llm_route.key_name()} in your shell before launching the download agent')
     env = dict(os.environ)
     env.update(VR_VIDEO_TOOL_DIR=str(TOOL), VR_VIDEO_PYTHON=str(ROOT / 'tools/video_mcp_v2/.venv/bin/python'),
                VR_MODEL_DOWNLOAD_CONFIG=settings['path'], DSH_HOME=str(TOOL / 'dsh_home'),
                OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
     command = [str(Path(__file__).resolve().parents[1] / 'sandboxed_npx'), '-y', env.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2'),
-               '--profile', 'headless', '--patch', str(ROOT / 'tools/video_mcp_v2/deepseek.patch.yml')]
+               '--profile', 'headless', '--patch', str(ROOT / 'tools/video_mcp_v2/deepseek.patch.yml')] + llm_route.dsh_patch_args(env)
     checked = subprocess.run(command + ['--dump-config'], capture_output=True, text=True, timeout=90,
         env={k: v for k, v in env.items() if not any(s in k.upper() for s in ('TOKEN', 'SECRET', 'API_KEY'))})
     if checked.returncode:

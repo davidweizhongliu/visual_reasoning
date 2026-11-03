@@ -19,7 +19,9 @@ half="${1:?give the half: 1 or 2}"
 # Optional second argument v2: the v2 research stage (run_deepseek_full_sample_v2.sh; other stages identical).
 variant="${2:-}"
 [[ -z "$variant" || "$variant" == v2 ]] || { echo "variant must be empty or v2" >&2; exit 2; }
-[[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
+# Either key: DEEPSEEK_API_KEY (DeepSeek's API) or OPENROUTER_API_KEY (same model via OpenRouter; see
+# inference/llm_route.py and openrouter.patch.yml).
+[[ -n "${DEEPSEEK_API_KEY:-}${OPENROUTER_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY or OPENROUTER_API_KEY first" >&2; exit 2; }
 # Della (shared login-node GPU): one GPU job at a time. Without Slurm (another machine with its own GPU), GPU jobs
 # run on this host only, one slot per worker (each job still waits for VR_LOCAL_MIN_FREE_GPU_MIB of free memory),
 # and one that does not finish locally fails. An exported VR_LOCAL_GPU_SLOTS wins.

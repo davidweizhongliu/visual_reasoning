@@ -1,0 +1,45 @@
+# Serve the evaluation model through OpenRouter instead of DeepSeek's own API (llm_route.py adds this patch
+# last when the route is openrouter). Same model as the direct route's `deepseek-flash` (DeepSeek V4.1 Flash,
+# native vision), at the settings the direct route uses by default: thinking on at effort "high", 1M context,
+# 256k output cap. No credentials are stored here: the key is read from OPENROUTER_API_KEY.
+#
+# The direct DeepSeek client cannot be re-pointed at OpenRouter (it uploads images through DeepSeek's Files
+# API), so this uses dsh's generic client (llm-pi-ai, loaded in the headless profile) over OpenRouter's
+# OpenAI-compatible endpoint. The dated slug is the one DeepSeek itself serves on OpenRouter; most other
+# OpenRouter hosts of V4.1 Flash run fp4/fp8 quantizations. dsh cannot send OpenRouter's per-request
+# provider routing, so restrict the account to the DeepSeek provider (SETUP.md); check_site.sh verifies it.
+- id: llm-pi-ai
+  config:
+    providers:
+      openrouter:
+        apiKeyEnv: OPENROUTER_API_KEY
+        # The installed catalog does not describe this model, so the wire protocol must be named.
+        api: openai-completions
+        # Same retries as tools/video_mcp_v2/deepseek.patch.yml gives the direct route.
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+          retryableCodes:
+            - EMPTY_RESPONSE
+            - RATE_LIMIT
+            - SERVER
+            - TIMEOUT
+            - TRANSPORT
+            - MALFORMED_RESPONSE
+        models:
+          - id: deepseek/deepseek-v4.1-flash-1017
+            name: DeepSeek-V4.1-Flash (OpenRouter)
+            # The catalog would otherwise treat an undescribed model as text-only and drop every frame.
+            input: [text, image]
+            contextWindow: 1000000
+            maxTokens: 256000
+            reasoningEfforts:
+              high: high
+            compat:
+              thinkingFormat: openrouter
+# A patch entry replaces the target's config, so provider and model are both restated.
+- id: agent-default-model
+  config:
+    provider: openrouter
+    model: deepseek/deepseek-v4.1-flash-1017
+    reasoningEffort: high

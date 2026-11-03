@@ -15,7 +15,9 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
 python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
 first="${1:-1}"
-[[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
+# Either key: DEEPSEEK_API_KEY (DeepSeek's API) or OPENROUTER_API_KEY (same model via OpenRouter; see
+# inference/llm_route.py and openrouter.patch.yml).
+[[ -n "${DEEPSEEK_API_KEY:-}${OPENROUTER_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY or OPENROUTER_API_KEY first" >&2; exit 2; }
 export VR_LOCAL_GPU_SLOTS=1
 
 mapfile -t batches < <("$python" - "$repo_root" <<'EOF'

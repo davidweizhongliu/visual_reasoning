@@ -47,6 +47,8 @@ import uuid
 import yaml
 from pathlib import Path
 
+import llm_route
+
 # config.yaml sits in the evaluation/ dir, one level up from inference/, so
 # this resolves from any working directory.
 EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -726,6 +728,8 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None, tools=None, patch
         env["VR_VIDEO_TOOL_DIR"] = DSH_VIDEO_TOOL_DIR
         env["VR_VIDEO_PYTHON"] = python
         cmd += ["--patch", os.environ.get('DEEPSEEK_VIDEO_PATCH', os.path.join(DSH_VIDEO_TOOL_DIR, "deepseek.patch.yml"))]
+    # OpenRouter route (llm_route.py): its patch goes last so it sets the model.
+    cmd += llm_route.dsh_patch_args(env)
     trace_dir = os.path.dirname(trace_path)
     stdout_path = os.path.join(trace_dir, "stdout.txt")
     stderr_path = os.path.join(trace_dir, "stderr.txt")

@@ -33,6 +33,20 @@ one from its recorded plan into `tools/video_mcp_inference/jobs/<hash>/build` an
 ## 3. Credentials and run settings
 
 - `export DEEPSEEK_API_KEY=...` in the shell that launches runs; it is never written to the repo.
+- Or OpenRouter instead of DeepSeek's API: export only `OPENROUTER_API_KEY=...` (with both keys set, choose with
+  `VR_LLM_ROUTE=openrouter`). The model is the same, DeepSeek V4.1 Flash with thinking at effort "high"
+  (`scripts/evaluation/openrouter.patch.yml`; the switch is `scripts/evaluation/inference/llm_route.py`). Before
+  the first run:
+  1. In the OpenRouter account settings, restrict allowed providers to **DeepSeek**. OpenRouter otherwise picks
+     a host per request, most of which serve fp4/fp8 quantizations, and dsh cannot send per-request routing.
+  2. `bash scripts/setup/check_site.sh` sends one tiny request with an image. It must report the model "served by
+     DeepSeek" and an answer of red.
+  3. Run one bare question and check its trace's `model_served` is `deepseek/deepseek-v4.1-flash-1017` and that the
+     agent described frames it read (dsh's own image path is only exercised by a real run).
+
+  Routed: research, download, inference and answer stages of the expanding pipeline, the bare runner
+  (`agent_evaluation.py`) and the answer stage's logic review. Not routed: the per-question workflow harnesses
+  (`agent_evaluation_v2_workflow_*`), which still need `DEEPSEEK_API_KEY`.
 - Hugging Face downloads use the token from `hf auth login` when a model needs one.
 - One GPU job at a time on the login node: the batch driver sets `VR_LOCAL_GPU_SLOTS=1`, and model builds take the
   same slot (`/tmp/vr-gpu-slots-<uid>`).
@@ -71,7 +85,7 @@ hf auth login
 bash scripts/setup/setup_site.sh
 # 4. check: one line per item; it must end "all required checks passed"
 bash scripts/setup/check_site.sh
-# 5. run half 2 inside tmux, in a shell where you have exported DEEPSEEK_API_KEY yourself
+# 5. run half 2 inside tmux, in a shell where you have exported DEEPSEEK_API_KEY (or OPENROUTER_API_KEY, section 3) yourself
 #    (a session started with `tmux new '<command>'` does not inherit it); rerunning the same command resumes
 bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 2>&1 | tee vidx_h2.log
 #    v2 research stage instead (same questions; run folder vidx_rest_expanding_v2_whisper_01_h2):
@@ -112,7 +126,7 @@ What `setup_site.sh` does, in order (each step is skipped when its result exists
    `vstat_qa_clean.json` sha256, so question indices match.
 
 The host needs conda (or mamba), git-lfs, `bwrap` with unprivileged user namespaces (the answer sandbox; checked),
-ffmpeg, an NVIDIA GPU whose driver supports CUDA 12.8, and network access to api.deepseek.com, npm, Hugging Face,
+ffmpeg, an NVIDIA GPU whose driver supports CUDA 12.8, and network access to api.deepseek.com (or openrouter.ai), npm, Hugging Face,
 GitHub and PyPI (the agents research and install models).
 
 GPU: without `sbatch` on the PATH the Video-Index launcher sets `VR_GPU_QUEUE=local` and 4 GPU slots (one per

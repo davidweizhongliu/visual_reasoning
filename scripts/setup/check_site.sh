@@ -63,10 +63,16 @@ else bad "no nvidia-smi: SAM3, D4RT and model builds need a GPU"; fi
 if command -v sbatch >/dev/null; then note "Slurm found: GPU jobs that do not finish locally go to Slurm"
 else note "no Slurm: the launcher sets VR_GPU_QUEUE=local (GPU jobs run on this host only)"; fi
 
-for url in https://api.deepseek.com https://registry.npmjs.org https://huggingface.co https://github.com https://pypi.org; do
+for url in https://api.deepseek.com https://openrouter.ai https://registry.npmjs.org https://huggingface.co https://github.com https://pypi.org; do
   check "reach $url" curl -sS -m 15 -o /dev/null "$url"
 done
-if [[ -n "${DEEPSEEK_API_KEY:-}" ]]; then ok "DEEPSEEK_API_KEY is set"; else note "DEEPSEEK_API_KEY is not set in this shell"; fi
+# The model is reached with either key (scripts/evaluation/inference/llm_route.py). With only OPENROUTER_API_KEY set,
+# runs use OpenRouter: one tiny request checks that it serves the model from DeepSeek itself and sees images.
+if [[ "${VR_LLM_ROUTE:-}" != openrouter && -n "${DEEPSEEK_API_KEY:-}" ]]; then ok "DEEPSEEK_API_KEY is set (route: DeepSeek's API)"
+elif [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
+  if out=$("$venv" "$repo/scripts/setup/check_openrouter.py" 2>&1); then ok "OpenRouter route: $out"
+  else bad "OpenRouter route: ${out//$'\n'/; }"; fi
+else note "neither DEEPSEEK_API_KEY nor OPENROUTER_API_KEY is set in this shell"; fi
 command -v checkquota >/dev/null || note "free space at $root: $(df -h --output=avail "$root" | tail -1 | tr -d ' ')"
 
 [[ $failed == 0 ]] && echo "all required checks passed" || echo "some checks failed"

@@ -30,6 +30,7 @@ from probe_recovery import select_recovery, restore_research, RECOVERY_GUIDANCE
 from verify_profile import verify
 from json_recovery import run_with_json_recovery
 from model_library import publication_audit, publish_research
+import llm_route  # noqa: E402
 
 
 def select_questions(dataset, *, tasks='', video='', qgrep='', limit=0):
@@ -308,8 +309,8 @@ def main():
     print('Video inspection + general model web research; dataset/VSTAT lookup blocked. No answers, model downloads or GPU jobs.', flush=True)
     if os.environ.get('DRY_RUN') == '1':
         return
-    if not os.environ.get('DEEPSEEK_API_KEY'):
-        raise SystemExit('Export DEEPSEEK_API_KEY in your shell before launching the probe')
+    if not llm_route.has_key():
+        raise SystemExit(f'Export {llm_route.key_name()} in your shell before launching the probe')
     out.mkdir(parents=True, exist_ok=True)
     with (out / 'run.lock').open('a') as lock:
         try:
@@ -336,7 +337,7 @@ def run(rows, dataset, out, workers, timeout):
                DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
                MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     package = env.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2')
-    command = [str(Path(__file__).resolve().parents[1] / 'sandboxed_npx'), '-y', package, '--profile', 'headless', '--patch', str(V2 / 'deepseek.patch.yml')]
+    command = [str(Path(__file__).resolve().parents[1] / 'sandboxed_npx'), '-y', package, '--profile', 'headless', '--patch', str(V2 / 'deepseek.patch.yml')] + llm_route.dsh_patch_args(env)
     config_env = {k: v for k, v in env.items() if not any(s in k.upper() for s in ('TOKEN', 'SECRET', 'API_KEY'))}
     checked = subprocess.run(command + ['--dump-config'], env=config_env,
                              capture_output=True, text=True, timeout=90)

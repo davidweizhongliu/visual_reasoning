@@ -17,6 +17,7 @@ TOOL = ROOT / 'tools/video_mcp_expanded'
 sys.path.insert(0, str(TOOL))
 from external_results import ExternalResultsIndex, question_key
 from sam3_jobs import write_json
+import llm_route  # noqa: E402
 
 
 def prepare(report, dataset, indices=None):
@@ -89,7 +90,7 @@ def main():
     print(json.dumps(dict(questions=len(selected),indices=[r['index'] for r in selected],workers=args.workers,
         predictions=str(predictions),inference_report=str(external.path)),indent=2),flush=True)
     if args.dry_run:return
-    if not os.environ.get('DEEPSEEK_API_KEY'): raise ValueError('Export DEEPSEEK_API_KEY before answering')
+    if not llm_route.has_key(): raise ValueError(f'Export {llm_route.key_name()} before answering')
     out.mkdir(parents=True,exist_ok=True)
     with (out/f'{tag}.run.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

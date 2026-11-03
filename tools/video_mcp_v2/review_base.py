@@ -217,23 +217,69 @@ def focused_feedback(check, remaining_seconds):
             str(max(0, int(remaining_seconds))) + ' seconds remaining.')
 
 
+def llm_route(env):
+    """deepseek or openrouter; mirrors scripts/evaluation/inference/llm_route.py (VR_LLM_ROUTE, else openrouter
+    when only OPENROUTER_API_KEY is exported)."""
+    chosen = env.get('VR_LLM_ROUTE') or (
+        'openrouter' if env.get('OPENROUTER_API_KEY') and not env.get('DEEPSEEK_API_KEY') else 'deepseek')
+    if chosen not in ('deepseek', 'openrouter'):
+        raise ValueError('VR_LLM_ROUTE must be deepseek or openrouter')
+    return chosen
+
+
+OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+
+
+def openrouter_body(body):
+    """The Messages request as an OpenRouter chat request: same model (DeepSeek V4.1 Flash), images as data
+    URLs, the low reasoning effort as OpenRouter's reasoning field."""
+    content = []
+    for block in body['messages'][0]['content']:
+        if block['type'] == 'text':
+            content.append(dict(type='text', text=block['text']))
+        else:
+            source = block['source']
+            content.append(dict(type='image_url', image_url=dict(
+                url='data:' + source['media_type'] + ';base64,' + source['data'])))
+    model = OPENROUTER_MODEL if body['model'] == 'deepseek-flash' else body['model']
+    return dict(model=model, max_tokens=body['max_tokens'], stream=False,
+                reasoning=dict(effort=body.get('output_config', {}).get('effort', 'low')),
+                messages=[dict(role='system', content=body['system']), dict(role='user', content=content)])
+
+
+def messages_response(chat):
+    """An OpenRouter chat response in the Messages shape review_candidate reads."""
+    choice = chat['choices'][0]
+    usage = chat.get('usage') or {}
+    return dict(model=chat.get('model'), provider=chat.get('provider'),
+                stop_reason='end_turn' if choice.get('finish_reason') == 'stop' else choice.get('finish_reason'),
+                content=[dict(type='text', text=choice['message'].get('content') or '')],
+                usage=dict(input_tokens=usage.get('prompt_tokens'), output_tokens=usage.get('completion_tokens')))
+
+
 def api_worker():
     """Use the existing evaluation provider, with no tools or session history."""
     import os
     import sys
     import urllib.request
-    key = os.environ.get('DEEPSEEK_API_KEY')
+    route = llm_route(os.environ)
+    key = os.environ.get('OPENROUTER_API_KEY' if route == 'openrouter' else 'DEEPSEEK_API_KEY')
     if not key:
-        raise ValueError('DEEPSEEK_API_KEY is required for logic review')
+        raise ValueError('An API key is required for logic review')
     body = json.load(sys.stdin)
-    request = urllib.request.Request('https://api.deepseek.com/anthropic/v1/messages',
+    if route == 'openrouter':
+        url, body = 'https://openrouter.ai/api/v1/chat/completions', openrouter_body(body)
+    else:
+        url = 'https://api.deepseek.com/anthropic/v1/messages'
+    request = urllib.request.Request(url,
         data=json.dumps(body).encode(), headers={'Content-Type': 'application/json',
         'x-api-key': key, 'Authorization': 'Bearer ' + key, 'anthropic-version': '2023-06-01'})
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             raise ValueError('Reviewer endpoint redirect refused')
     with urllib.request.build_opener(NoRedirect).open(request, timeout=110) as response:
-        sys.stdout.write(response.read().decode())
+        text = response.read().decode()
+    sys.stdout.write(json.dumps(messages_response(json.loads(text))) if route == 'openrouter' else text)
 
 
 def review_candidate(workspace, digest, question, check, trace_dir, attempt, env, deadline):
@@ -265,8 +311,8 @@ def review_candidate(workspace, digest, question, check, trace_dir, attempt, env
             raise ValueError('Invalid review evidence: ' + str(exc)) from exc
         prefix.with_suffix('.request.json').write_text(json.dumps(dict(system=SYSTEM, packet=packet), indent=2)+'\n')
         request = make_request(packet, workspace, result['model'])
-        if not env.get('DEEPSEEK_API_KEY'):
-            raise ValueError('DEEPSEEK_API_KEY is required for logic review')
+        if not env.get('OPENROUTER_API_KEY' if llm_route(env) == 'openrouter' else 'DEEPSEEK_API_KEY'):
+            raise ValueError('An API key is required for logic review')
         budget = min(120., deadline-time.monotonic())
         if budget <= 0:
             raise TimeoutError('Shared evaluation deadline exhausted')
