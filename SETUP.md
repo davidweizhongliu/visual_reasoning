@@ -90,6 +90,8 @@ bash scripts/setup/check_site.sh
 bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 2>&1 | tee vidx_h2.log
 #    v2 research stage instead (same questions; run folder vidx_rest_expanding_v2_whisper_01_h2):
 #    bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 v2 2>&1 | tee vidx_v2_h2.log
+#    all 150 questions (the 20 + both halves; run folder vidx_all_expanding_v2_whisper_01), 8 at a time:
+#    VR_WORKERS=8 bash scripts/evaluation/run_vidx_expanding_continuous.sh all v2 2>&1 | tee vidx_v2_all.log
 # 6. when it finishes (it grades itself), copy results/expanded/agent_traces/<run folder>/
 #    back to the same path on Della to compare with half 1
 ```

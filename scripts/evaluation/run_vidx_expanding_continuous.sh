@@ -10,14 +10,15 @@
 #   bash scripts/evaluation/run_vidx_expanding_continuous.sh 2     # second half -> vidx_rest_expanding_whisper_01_h2
 #   bash scripts/evaluation/run_vidx_expanding_continuous.sh 1 v2  # v2 research stage -> vidx_rest_expanding_v2_whisper_01_h1
 #   VR_WORKERS=8 bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 v2   # 8 questions at once
+#   bash scripts/evaluation/run_vidx_expanding_continuous.sh all v2 # all 150 (the 20 + both halves) -> vidx_all_expanding_v2_whisper_01
 #
 # Rerunning the same command resumes (finished questions are skipped).
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
 python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
-half="${1:?give the half: 1 or 2}"
-[[ "$half" == 1 || "$half" == 2 ]] || { echo "half must be 1 or 2" >&2; exit 2; }
+half="${1:?give the half: 1, 2 or all}"
+[[ "$half" == 1 || "$half" == 2 || "$half" == all ]] || { echo "half must be 1, 2 or all" >&2; exit 2; }
 # Optional second argument v2: the v2 research stage (run_deepseek_full_sample_v2.sh; other stages identical).
 variant="${2:-}"
 [[ -z "$variant" || "$variant" == v2 ]] || { echo "variant must be empty or v2" >&2; exit 2; }
@@ -35,11 +36,14 @@ else export VR_GPU_QUEUE=local VR_LOCAL_GPU_SLOTS="${VR_LOCAL_GPU_SLOTS:-64}"; f
 
 # The halves are frozen in vidx_rest_halves.json (computed from vidx20_expanding_whisper_02's sample, which
 # exists only on Della) so another machine runs exactly the same questions.
-indices=$("$python" -c 'import json, sys; print(" ".join(map(str, json.load(open(sys.argv[1]))["half" + sys.argv[2]])))' \
+# all = every Video-Index question: the 20 of vidx20_expanding_whisper_02 ("excluded") plus both halves.
+indices=$("$python" -c 'import json, sys; d = json.load(open(sys.argv[1]))
+print(" ".join(map(str, sorted(d["excluded"] + d["half1"] + d["half2"]) if sys.argv[2] == "all" else d["half" + sys.argv[2]])))' \
   "$script_dir/vidx_rest_halves.json" "$half")
 args=()
 for i in $indices; do args+=(--index "$i"); done
-base="vidx_rest_expanding${variant:+_$variant}_whisper_01_h$half"
+if [[ "$half" == all ]]; then base="vidx_all_expanding${variant:+_$variant}_whisper_01"
+else base="vidx_rest_expanding${variant:+_$variant}_whisper_01_h$half"; fi
 echo "half $half: $(wc -w <<< "$indices") questions -> $base, $workers at a time, GPU slots $VR_LOCAL_GPU_SLOTS, started $(date -Is)"
 
 usage() { if command -v checkquota >/dev/null; then checkquota 2>/dev/null | grep -E "KARTHIKN" | tail -1 || true
