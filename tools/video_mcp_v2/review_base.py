@@ -232,7 +232,7 @@ OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
 
 def openrouter_body(body):
     """The Messages request as an OpenRouter chat request: same model (DeepSeek V4.1 Flash), images as data
-    URLs, the low reasoning effort as OpenRouter's reasoning field."""
+    URLs, and the same reasoning setting (off when the request disables thinking, else its effort)."""
     content = []
     for block in body['messages'][0]['content']:
         if block['type'] == 'text':
@@ -242,8 +242,13 @@ def openrouter_body(body):
             content.append(dict(type='image_url', image_url=dict(
                 url='data:' + source['media_type'] + ';base64,' + source['data'])))
     model = OPENROUTER_MODEL if body['model'] == 'deepseek-flash' else body['model']
-    return dict(model=model, max_tokens=body['max_tokens'], stream=False,
-                reasoning=dict(effort=body.get('output_config', {}).get('effort', 'low')),
+    # Same reasoning setting as the Messages request: off when it disables thinking (the short reviewer calls),
+    # else its effort. Forcing reasoning on made reviews spend their whole output budget before answering.
+    if (body.get('thinking') or {}).get('type') == 'disabled':
+        reasoning = dict(enabled=False)
+    else:
+        reasoning = dict(effort=body.get('output_config', {}).get('effort', 'low'))
+    return dict(model=model, max_tokens=body['max_tokens'], stream=False, reasoning=reasoning,
                 messages=[dict(role='system', content=body['system']), dict(role='user', content=content)])
 
 
