@@ -7,6 +7,7 @@
 #
 #   bash scripts/evaluation/run_vidx_expanding_continuous.sh 1     # first half  -> vidx_rest_expanding_whisper_01_h1
 #   bash scripts/evaluation/run_vidx_expanding_continuous.sh 2     # second half -> vidx_rest_expanding_whisper_01_h2
+#   bash scripts/evaluation/run_vidx_expanding_continuous.sh 1 v2  # v2 research stage -> vidx_rest_expanding_v2_whisper_01_h1
 #
 # Rerunning the same command resumes (finished questions are skipped).
 set -euo pipefail
@@ -15,6 +16,9 @@ repo_root="$(cd -- "$script_dir/../.." && pwd)"
 python="$repo_root/tools/video_mcp_v2/.venv/bin/python"
 half="${1:?give the half: 1 or 2}"
 [[ "$half" == 1 || "$half" == 2 ]] || { echo "half must be 1 or 2" >&2; exit 2; }
+# Optional second argument v2: the v2 research stage (run_deepseek_full_sample_v2.sh; other stages identical).
+variant="${2:-}"
+[[ -z "$variant" || "$variant" == v2 ]] || { echo "variant must be empty or v2" >&2; exit 2; }
 [[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
 # Della (shared login-node GPU): one GPU job at a time. Without Slurm (another machine with its own GPU), GPU jobs
 # run on this host only, one slot per worker (each job still waits for VR_LOCAL_MIN_FREE_GPU_MIB of free memory),
@@ -28,7 +32,7 @@ indices=$("$python" -c 'import json, sys; print(" ".join(map(str, json.load(open
   "$script_dir/vidx_rest_halves.json" "$half")
 args=()
 for i in $indices; do args+=(--index "$i"); done
-base="vidx_rest_expanding_whisper_01_h$half"
+base="vidx_rest_expanding${variant:+_$variant}_whisper_01_h$half"
 echo "half $half: ${#args[@]} flags for $(wc -w <<< "$indices") questions -> $base, started $(date -Is)"
 
 usage() { if command -v checkquota >/dev/null; then checkquota 2>/dev/null | grep -E "KARTHIKN" | tail -1 || true
@@ -41,7 +45,7 @@ usage() { if command -v checkquota >/dev/null; then checkquota 2>/dev/null | gre
 cleaner=$!
 trap 'kill "$cleaner" 2>/dev/null || true' EXIT
 
-bash "$script_dir/run_deepseek_full_sample.sh" --dataset "$repo_root/datasets/video_index_v1_1" \
+bash "$script_dir/run_deepseek_full_sample${variant:+_$variant}.sh" --dataset "$repo_root/datasets/video_index_v1_1" \
   --base "$base" --shell --whisper --parallel 4 "${args[@]}"
 echo "half $half finished $(date -Is); final clean-up"
 "$python" "$script_dir/gc_model_builds.py" --apply 2>&1 | grep -v Warning || true

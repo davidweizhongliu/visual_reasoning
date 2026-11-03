@@ -41,6 +41,20 @@ inside=$(VR_SANDBOX_CHECK=1 "$repo/scripts/evaluation/sandboxed_npx" bash -c "ls
 if [[ "$inside" == 0 ]]; then ok "answer sandbox hides datasets/ (bwrap + user namespaces)"
 else bad "answer sandbox: bwrap failed or datasets/ visible inside ($inside)"; fi
 
+# The model builder's online stage runs in its own minimal sandbox (build_model_locally.sh): check that it resolves
+# hosts too (a /etc/resolv.conf linked into /run, or a proxy-only network, breaks every model build).
+resolv="$(readlink -f /etc/resolv.conf 2>/dev/null || true)"; net_mounts=()
+[[ -n "$resolv" && "$resolv" != /etc/* && -e "$resolv" ]] && net_mounts=(--ro-bind "$(dirname "$resolv")" "$(dirname "$resolv")")
+proxy_env=(); for name in http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY; do
+  [[ -n "${!name:-}" ]] && proxy_env+=("$name=${!name}"); done
+lib64_mount=(); [[ -e /lib64 ]] && lib64_mount=(--ro-bind /lib64 /lib64)
+if env -i PATH=/usr/bin:/bin "${proxy_env[@]}" bwrap --die-with-parent --unshare-pid --ro-bind /usr /usr --ro-bind /bin /bin \
+     --ro-bind /lib /lib "${lib64_mount[@]}" --ro-bind /etc /etc "${net_mounts[@]}" --proc /proc --dev /dev --tmpfs /tmp \
+     getent hosts pypi.org github.com huggingface.co >/dev/null 2>&1; then
+  ok "model-build sandbox resolves pypi.org, github.com, huggingface.co"
+else bad "model-build sandbox cannot resolve hosts: every model build would fail"; fi
+[[ ${#proxy_env[@]} -gt 0 ]] && note "proxy variables set: passed into model builds"
+
 if command -v nvidia-smi >/dev/null; then
   ok "GPU: $(nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | head -1)"
   check "sam3 env sees CUDA" "$root/conda/envs/sam3/bin/python" -c 'import torch; assert torch.cuda.is_available()'

@@ -74,9 +74,26 @@ bash scripts/setup/check_site.sh
 # 5. run half 2 inside tmux, in a shell where you have exported DEEPSEEK_API_KEY yourself
 #    (a session started with `tmux new '<command>'` does not inherit it); rerunning the same command resumes
 bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 2>&1 | tee vidx_h2.log
-# 6. when it finishes (it grades itself), copy results/expanded/agent_traces/vidx_rest_expanding_whisper_01_h2/
+#    v2 research stage instead (same questions; run folder vidx_rest_expanding_v2_whisper_01_h2):
+#    bash scripts/evaluation/run_vidx_expanding_continuous.sh 2 v2 2>&1 | tee vidx_v2_h2.log
+# 6. when it finishes (it grades itself), copy results/expanded/agent_traces/<run folder>/
 #    back to the same path on Della to compare with half 1
 ```
+
+Updating a machine that is already set up: `relocate.py` edits files in place, so on that machine `git status` shows
+every relocated file as modified, and `git pull` refuses when the pulled commit changes one of them ("Your local
+changes to the following files would be overwritten"). Those local changes are only the path rewrite, so discard
+them for exactly the files git names, pull, and rerun setup, which relocates the pulled files again (including new
+ones) and skips every finished step:
+
+```bash
+git pull                          # if refused: git checkout -- <each file it names>, then git pull again
+bash scripts/setup/setup_site.sh  # re-relocates; finished steps are skipped
+bash scripts/setup/check_site.sh
+```
+
+Do not keep real edits in relocated files on that machine: the discard above would drop them. Files under
+`scripts/setup/` are never relocated, so they always pull cleanly.
 
 What `setup_site.sh` does, in order (each step is skipped when its result exists):
 

@@ -69,12 +69,27 @@ if [[ -n "${VR_BUILDER_CONDA_PYTHON:-}" ]]; then
   conda_mounts=(--ro-bind "$conda_root" /conda)
 fi
 
+# Name resolution and proxies, so the online stage resolves hosts as the host does: /etc/resolv.conf is a plain file
+# on Della but a link into /run on systemd-resolved hosts (e.g. Ubuntu), so its target directory is mounted too;
+# proxy settings, when the host has them, are passed through env -i. Neither changes anything on Della.
+net_mounts=()
+resolv="$(readlink -f /etc/resolv.conf 2>/dev/null || true)"
+if [[ -n "$resolv" && "$resolv" != /etc/* && -e "$resolv" ]]; then
+  net_mounts=(--ro-bind "$(dirname "$resolv")" "$(dirname "$resolv")")
+fi
+proxy_env=()
+for name in http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY; do
+  [[ -n "${!name:-}" ]] && proxy_env+=("$name=${!name}")
+done
+lib64_mount=()
+[[ -e /lib64 ]] && lib64_mount=(--ro-bind /lib64 /lib64)
+
 # Online stage: only the immutable plan and an empty build directory are visible.
 # The evaluation video, dataset tree, DSH sessions, and credentials are not mounted.
-env -i PATH=/usr/bin:/bin \
+env -i PATH=/usr/bin:/bin "${proxy_env[@]}" \
   bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
-  --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-  --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp \
+  --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib "${lib64_mount[@]}" \
+  --ro-bind /etc /etc "${net_mounts[@]}" --proc /proc --dev /dev --tmpfs /tmp \
   --ro-bind "$runner_base_root" /runner_python "${conda_mounts[@]}" \
   --dir /uv --dir /request \
   --ro-bind "$base_root" /base --ro-bind "$runner_root" /runner_venv \
