@@ -44,7 +44,8 @@ except Exception: net = 'blocked'
 seen = sorted(os.listdir('/'))
 home = sorted(os.path.join('/home', u, e) for u in (os.listdir('/home') if os.path.isdir('/home') else [])
               for e in os.listdir(os.path.join('/home', u)))
-json.dump(dict(output_description='probe', summary=dict(network=net, root=seen, home=home,
+forbidden = [f for f in json.load(open(a.params)).get('forbidden', []) if os.path.exists(f)]
+json.dump(dict(output_description='probe', summary=dict(network=net, root=seen, home=home, forbidden_seen=forbidden,
                                                         claude=any(os.path.exists(h + '/.claude') for h in {os.path.dirname(x) for x in home}))),
           open(a.out + '/measurement.json', 'w'))
 '''
@@ -73,14 +74,23 @@ class BuildTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_sandbox_has_no_network_and_sees_only_its_job(self):
-        run = self.builder.run('SR1', PROBE)
+        repo = HERE.parents[1]
+        forbidden = [str(repo), str(repo / 'datasets'), str(repo / 'scripts/evaluation/results'), str(Path.home() / '.claude')]
+        run = self.builder.run('SR1', PROBE, dict(forbidden=forbidden))
         self.assertEqual(run['status'], 'ok', run.get('stderr_tail'))
         summary = run['summary']
         self.assertEqual(summary['network'], 'blocked')
         self.assertIn('job', summary['root'])
-        self.assertNotIn('scratch', summary['root'])
-        # Only the interpreter's user site-packages may appear under /home (mounted read-only at its own path).
-        self.assertTrue(all(h.endswith('/.local') for h in summary['home']), summary['home'])
+        self.assertEqual(summary['forbidden_seen'], [])          # no repo, datasets, results or Claude notes
+        # Beyond the system folders, only the interpreter's own folders (and its user site) may be mounted, at the
+        # paths the interpreter uses (e.g. a virtual environment and the base python it links to).
+        python = measure.measure_python()
+        allowed = {'bin', 'dev', 'etc', 'job', 'lib', 'lib64', 'proc', 'tmp', 'usr'}
+        allowed |= {Path(p).parts[1] for p in measure._prefix(python) + measure._site_dirs(python)}
+        self.assertTrue(set(summary['root']) <= allowed, sorted(set(summary['root']) - allowed))
+        mounted = measure._prefix(python) + measure._site_dirs(python)
+        self.assertTrue(all(h.endswith('/.local') or any(m.startswith(h) or h.startswith(m) for m in mounted)
+                            for h in summary['home']), summary['home'])
         self.assertFalse(summary['claude'])
 
     def test_correct_script_passes_and_image_blind_script_fails_mirror(self):

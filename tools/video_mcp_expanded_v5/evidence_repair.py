@@ -8,6 +8,11 @@ original_check = base.check_evidence
 
 def check_evidence(workspace, source_sha256, raw, claim_review_context=None):
     result = original_check(workspace, source_sha256, raw, claim_review_context)
+    # v5: answering has no model_builder_* tools; pending reruns are waited for or withdrawn with external_model_* tools.
+    result['hard_errors'] = [e.replace('Await model_builder_status for: ', 'A model rerun you started has not '
+                                       'finished: wait with external_model_status, or withdraw it with '
+                                       'external_model_withdraw (request_id, reason): ')
+                             for e in result['hard_errors']]
     try:
         result['external_models'] = audit_external(workspace, source_sha256)
     except (OSError, ValueError, KeyError, TypeError) as exc:

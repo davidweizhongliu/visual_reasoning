@@ -281,7 +281,7 @@ def audit_external(workspace, source_hash, require_terminal=True):
     if requests_path.exists():
         pending = [r['request_id'] for r in read_json(requests_path)['requests']
                    if r.get('prepared_model_id') and r.get('status') not in {'complete','failed'}]
-        if pending and require_terminal: raise ValueError('Await requested external inference before answering: '+', '.join(pending))
+        if pending and require_terminal: raise ValueError('A model rerun you started has not finished: wait with external_model_status, or withdraw it with external_model_withdraw (request_id, reason) and answer from your other evidence: '+', '.join(pending))
     by_id = {m['model_id']:m for m in manifest['models'] if m.get('model_id')}
     for m in by_id.values():
         for name, expected in m['files_sha256'].items():

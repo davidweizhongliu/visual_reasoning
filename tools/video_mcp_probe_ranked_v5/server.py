@@ -15,7 +15,6 @@ from video_evidence import EvidenceLedger
 from sam3_jobs import write_json
 from research import ProbeResearch, CAPABILITIES
 from ranked_report import DOMAIN_SEARCH   # v5: free-text domains (presets not shown)
-import footage as _footage  # noqa: E402
 from web_research import register_web_tools, RESEARCH_POLICY_VERSION
 from report_draft import ReportDraft, register_draft_tools
 from model_quality import QUALITY_POLICY_VERSION
@@ -42,17 +41,9 @@ def create_server(workspace):
     def probe_catalog() -> dict:
         """Read the current capability inventory and free-text domain search policy."""
         return {'current_tools': CATALOG, 'capabilities': CAPABILITIES, 'domain_search': DOMAIN_SEARCH,
-                'footage_types': _footage.all_types(),
                 'report_schema_version': 4, 'workflow_version': WORKFLOW_VERSION, 'max_shortlisted_models': 3, 'quality_policy_version': QUALITY_POLICY_VERSION, 'research_policy_version': RESEARCH_POLICY_VERSION,
                 'policy': 'Rank future tests per requirement. Only inspection/documentation research executes. No downloads/install/inference/answers.',
                 'training_evidence': training_evidence()}
-
-    @server.tool()
-    def footage_type_create(name: str, definition: str, why_no_existing_fits: str) -> dict:
-        """Create a footage type when none in probe_catalog.footage_types fits this video: name in snake_case
-        (how the footage is filmed or produced, e.g. dashcam_driving), a definition of such footage, and which
-        existing types come closest and why they do not fit. Kept in the research cache for later research."""
-        return _footage.create_type(name, definition, why_no_existing_fits)
 
     import sys as _sys
     _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'video_mcp_build_v2'))

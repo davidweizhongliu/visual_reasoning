@@ -56,16 +56,31 @@ def measure_python(environ=None):
     found = environ.get('VR_MEASURE_PYTHON') or shutil.which('python3', path=environ.get('PATH'))
     if not found:
         raise RuntimeError('No python3 for measurement scripts; set VR_MEASURE_PYTHON')
-    found = str(Path(found).resolve())
+    # Keep the path as given: a virtual environment's python is a symlink, and only started through that path does it
+    # load the environment's packages (resolving it would start the bare base interpreter).
+    found = os.path.abspath(found)
     if subprocess.run([found, '-c', 'import numpy, cv2'], capture_output=True, timeout=120).returncode != 0:
         raise RuntimeError(f'{found} cannot import numpy and cv2; set VR_MEASURE_PYTHON to the agent python3')
     return found
 
 
 def _prefix(python):
+    """Every folder the interpreter needs, as the paths it uses: sys.base_prefix and sys.prefix both as given and
+    resolved, plus the install folder of each symlink hop from the interpreter path (a virtual environment's python
+    links to a base python, possibly through symlinked folders). The sandbox mounts each at that path."""
     out = subprocess.run([python, '-c', 'import sys; print(sys.base_prefix); print(sys.prefix)'],
                          capture_output=True, text=True, timeout=60, check=True).stdout.split()
-    return [str(Path(p).resolve()) for p in dict.fromkeys(out)]
+    dirs = []
+    for p in out:
+        dirs += [os.path.abspath(p), str(Path(p).resolve())]
+    path, seen = os.path.abspath(python), set()
+    while path not in seen:
+        seen.add(path)
+        dirs.append(os.path.dirname(os.path.dirname(path)))       # <prefix>/bin/python -> <prefix>
+        if not os.path.islink(path):
+            break
+        path = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+    return [d for d in dict.fromkeys(dirs) if d not in ('/', '')]
 
 
 def _site_dirs(python):
@@ -116,8 +131,8 @@ def sandbox_command(python, script, video, out_dir, params, start_frame=None, en
     if Path('/lib64').exists():
         mounts += ['--ro-bind', '/lib64', '/lib64']
     for prefix in _prefix(python):
-        if not prefix.startswith('/usr/'):
-            mounts += ['--ro-bind', prefix, prefix]
+        if not prefix.startswith('/usr/') and prefix != '/usr':
+            mounts += ['--ro-bind', str(Path(prefix).resolve()), prefix]   # real folder at the path python uses
     sites = _site_dirs(python)
     for site in sites:
         mounts += ['--ro-bind', site, site]

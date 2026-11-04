@@ -151,6 +151,13 @@ def create_server(workspace, timeout=30, max_duration=None):
         return reruns.status(video_path,request_id,wait_seconds)
 
     @server.tool()
+    def external_model_withdraw(video_path: str, request_id: str, reason: str) -> dict:
+        """Set aside a rerun you started that has not finished (e.g. it stays queued), with a concrete reason: what
+        you will rely on instead, or why its result is not needed. The evidence audit then stops waiting for it and its
+        outputs are never used. Prefer waiting (external_model_status) when the result would decide the answer."""
+        return reruns.withdraw(video_path, request_id, reason)
+
+    @server.tool()
     def external_model_logs(video_path: str, request_id: str, tail_bytes: int = 8000) -> dict:
         """Read bounded local-GPU/Slurm logs for this question's specialized-model rerun."""
         return reruns.logs(video_path,request_id,tail_bytes)

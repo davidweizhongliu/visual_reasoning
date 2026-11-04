@@ -11,8 +11,7 @@ v5 changes from v4, all general (no dataset- or benchmark-specific content):
 - examples in the guidance are neutral instead of drawn from sports footage;
 - domains are free text (the preset list is not shown);
 - built tools may output spans (events with end_frame);
-- footage is labelled '<footage type>: <activity>' (footage.py: fixed types from the VSTAT review, plus types
-  research creates when none fits), so cache ratings group by how footage was filmed instead of a sports list."""
+- cache ratings are grouped by the words of research's free-text domain (domain_words.py), not a preset list."""
 from pathlib import Path
 import sys
 from typing import Literal
@@ -29,8 +28,8 @@ from report import (CATALOG as BASE_CATALOG, GUIDANCE as BASE_GUIDANCE, ProbeRep
 from sam3_jobs import write_json
 from model_quality import quality_for
 import research as _research
-import footage as _footage
-_footage.install()   # v5 footage labels in this process's model_library
+import domain_words as _domain_words
+_domain_words.install()   # v5: cache ratings grouped by domain words (this process)
 
 # v5: general video-understanding capabilities beside the original perception list (process-local: the shared
 # research.CAPABILITIES dict is extended in this process only). (web search phrase, GitHub/HF search phrase)
@@ -47,7 +46,7 @@ EXTRA_CAPABILITIES = {
     'other': ('', ''),
 }
 _research.CAPABILITIES.update({k: v for k, v in EXTRA_CAPABILITIES.items() if k not in _research.CAPABILITIES})
-DOMAIN_SEARCH = ('Optional domain: free text derived from the inspected video and requirement (the kind of footage, '
+DOMAIN_SEARCH = ('Optional domain: lower-case free text derived from the inspected video and requirement (the kind of footage, '
                  'setting and conditions that matter for this capability). Dataset, question, video-ID and answer '
                  'lookups remain blocked.')
 
@@ -125,6 +124,12 @@ must not be shortlisted, however well documented. If no deciding observation nee
 specialised model, say so in research_summary and select no model (statuses
 use_current_tools / no_suitable_candidate, no first/fallback/complement repositories);
 the pipeline then skips download and inference. Selecting nothing is a valid outcome.
+
+FOOTAGE DOMAIN (v5). Write video_assessment.domain in lower-case generic words for the kind of
+footage and activity (e.g. "hands stacking cups on a table", "first-person wall painting",
+"aerial view of a busy street"); no names of people, places, teams or events and no numbers. Cached
+model ratings are grouped by these words, and model_library_capability matches ratings on footage
+that shares words with the domain you give it.
 
 DO NOT PREPARE WHAT THE ANSWERING AGENT ALREADY HAS:
 - Speech transcription (Whisper and similar ASR) is already available to the answering
@@ -224,18 +229,8 @@ def _general_base(text):
     return text
 
 
-FOOTAGE_GUIDANCE = '''
-FOOTAGE LABEL (v5). Write video_assessment.domain as "<footage type>: <activity>": the footage type
-says how the video was filmed or produced (probe_catalog.footage_types lists them with definitions;
-earlier research may have created more), the activity is 1-5 plain words for what is happening
-(e.g. "first_person: wall painting", "overhead_workspace: packing orders"), lower-case. No names, places,
-dates or numbers. If no footage type fits, create one with footage_type_create (a definition of
-how such footage is filmed or produced, and why the closest existing types do not fit); it is
-kept for later research. Cached model ratings are grouped by footage type, then activity: give
-model_library_capability the same label as domain.
-'''
 
-GUIDANCE = _general_base(BASE_GUIDANCE) + FOOTAGE_GUIDANCE + DECIDING_GUIDANCE + ROUTE_GUIDANCE + BUILD_GUIDANCE + '''
+GUIDANCE = _general_base(BASE_GUIDANCE) + DECIDING_GUIDANCE + ROUTE_GUIDANCE + BUILD_GUIDANCE + '''
 RANKED TESTING PLAN (required for every requirement):
 Return exactly one requirement_plan per requirement, using its requirement_id.
 Choose test_external_candidates, build_custom_measurement, use_current_tools,
@@ -465,7 +460,6 @@ def validate_plans(report):
 
 def validate_report(report, workspace):
     report = ProbeReport.model_validate(report)
-    _footage.check_domain(report.video_assessment.domain)   # v5: "<footage type>: <activity>"
     catalog = current_catalog()
     for r in report.requirements:
         if not set(r.current_tools) <= catalog.keys():

@@ -78,7 +78,7 @@ class RerunTests(fixture.Fixture):
         command=self.submitted[0];self.assertEqual(command[command.index('--build')+1],str(self.build))
         with self.assertRaisesRegex(ValueError,'pending rerun'):
             self.reruns.submit('clip.mp4',self.model_id,6,16,1)
-        with self.assertRaisesRegex(ValueError,'Await requested'):audit_external(self.workspace,self.digest)
+        with self.assertRaisesRegex(ValueError,'has not finished'):audit_external(self.workspace,self.digest)
         trace=self.root/'pending-trace';trace.mkdir()
         preserve_external(self.workspace,trace)
         self.assertTrue((trace/'model_builder_requests.json').is_file())
@@ -183,5 +183,30 @@ class RerunTests(fixture.Fixture):
         self.assertTrue(result['reused']);self.assertEqual(self.submitted,[])
         self.assertTrue(self.external.catalog('clip.mp4')['models'][0]['rerun_available'])
 
+
+    def test_withdrawn_rerun_no_longer_blocks_the_audit(self):
+        """v5: an agent can set aside a rerun it started that stays pending; the audit then stops waiting."""
+        key = self.submit()['request_id']
+        source = json.loads((self.workspace/'external_models.json').read_text())['source_sha256']
+        with self.assertRaisesRegex(ValueError, 'external_model_withdraw'):
+            audit_external(self.workspace, source)
+        with self.assertRaisesRegex(ValueError, 'concrete reason'):
+            self.reruns.withdraw('clip.mp4', key, 'no')
+        result = ExternalReruns(self.workspace).withdraw('clip.mp4', key, 'Still queued after the wait budget; the '
+                                                         'answer rests on the staged predictions instead.')
+        self.assertTrue(result['withdrawn'])
+        audit_external(self.workspace, source)                       # no longer pending
+        status = ExternalReruns(self.workspace).status('clip.mp4', key, 0)
+        self.assertEqual((status['status'], status['withdrawn']), ('failed', True))
+        self.finish(key)                                             # a late result is never adopted
+        self.assertNotIn('model_id', ExternalReruns(self.workspace).status('clip.mp4', key, 0))
+        with self.assertRaisesRegex(ValueError, 'already finished'):
+            self.reruns.withdraw('clip.mp4', key, 'Withdrawing a second time should be refused.')
+
+    def test_local_failure_without_slurm_fails_clearly(self):
+        with patch.dict('os.environ', VR_GPU_QUEUE='local'):
+            _, _, result = self.local(124)
+        self.assertEqual(self.submitted, []); self.assertEqual(result['status'], 'failed')
+        self.assertIn('No Slurm on this host', json.dumps(result) + (self.jobroot/result['request_id']/'job.json').read_text())
 
 if __name__=='__main__':unittest.main()

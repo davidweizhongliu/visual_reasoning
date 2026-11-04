@@ -340,6 +340,8 @@ class ExternalReruns:
                 requests = load(self.workspace/'model_builder_requests.json')['requests']
                 request = next((r for r in requests if r['request_id']==request_id and r.get('prepared_model_id') in recipes),None)
                 if request is None: raise ValueError('Unknown rerun request for this question')
+                if request.get('withdrawn'):   # v5: withdrawn by the agent; its outputs are never adopted
+                    return {k: request.get(k) for k in ('request_id', 'status', 'withdrawn', 'error')}
                 jobs = self.jobs(recipes[request['prepared_model_id']])
                 if jobs.requests[request_id]['parameters']['source_sha256'] != manifest['source_sha256']:
                     raise ValueError('Rerun request belongs to another source video')
@@ -351,6 +353,28 @@ class ExternalReruns:
                 print('Waiting for specialized inference '+request_id[:12]+': '+result['status'],file=sys.stderr,flush=True)
                 last_log = time.monotonic()
             time.sleep(min(10,max(0,deadline-time.monotonic())))
+
+    def withdraw(self, video_path, request_id, reason):
+        """v5: set aside a rerun this agent started that has not finished, with a concrete reason. It becomes
+        terminal for the evidence audit, its outputs are never adopted, and the answer stays the agent's call."""
+        reason = ' '.join(str(reason or '').split())
+        if len(reason) < 20:
+            raise ValueError('Give a concrete reason (what you will rely on instead, or why the result is not needed)')
+        with locked(self.workspace):
+            _, recipes = self.recipes(video_path)
+            requests = load(self.workspace/'model_builder_requests.json')['requests']
+            request = next((r for r in requests if r['request_id'] == request_id and r.get('prepared_model_id') in recipes), None)
+            if request is None:
+                raise ValueError('Unknown rerun request for this question')
+            if request.get('status') in {'complete', 'failed', 'submission_failed'}:
+                raise ValueError(f"This rerun already finished ({request['status']}); nothing to withdraw")
+            jobs = self.jobs(recipes[request['prepared_model_id']])
+            jobs.requests[request_id].update(status='failed', withdrawn=True, withdrawn_at=time.time(),
+                                             error='Withdrawn by the answering agent: ' + reason)
+            jobs._audit()
+        return dict(request_id=request_id, status='failed', withdrawn=True,
+                    note='Withdrawn: the evidence audit no longer waits for it and its outputs will not be used. A job '
+                         'already running may still finish in the background.')
 
     def logs(self, video_path, request_id, tail_bytes=8000):
         _,recipes = self.recipes(video_path)

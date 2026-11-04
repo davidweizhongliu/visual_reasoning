@@ -176,12 +176,12 @@ class CacheTests(unittest.TestCase):
 
     def test_ratings_aggregate_by_coarse_domain_without_video_details(self):
         from model_library import coarse_domain, training_evidence
-        # v5 (footage.py): text without a footage type keeps only its pre-v5 preset word, never other details.
-        self.assertEqual(coarse_domain('Indoor professional volleyball broadcast, Japan vs Germany, VNL'), 'unknown:volleyball')
-        self.assertEqual(coarse_domain('beach volleyball, sunny'), 'unknown:beach volleyball')
-        self.assertEqual(coarse_domain('table tennis rally'), 'unknown:table tennis')
-        self.assertEqual(coarse_domain('underwater microscopy'), 'unknown:')
-        self.assertEqual(coarse_domain('first_person: Wall painting, Lisbon 2024'), 'first_person:wall painting lisbon')
+        # v5 (domain_words.py): keys are the generic words of the domain; names, numbers and abbreviations are dropped.
+        self.assertEqual(coarse_domain('Indoor professional volleyball broadcast, Japan vs Germany, VNL'), 'broadcast professional volleyball')
+        self.assertEqual(coarse_domain('beach volleyball, sunny'), 'beach sunny volleyball')
+        self.assertEqual(coarse_domain('table tennis rally'), 'rally table tennis')
+        self.assertEqual(coarse_domain('underwater microscopy'), 'microscopy underwater')
+        self.assertEqual(coarse_domain('indoor_volleyball'), 'indoor volleyball')   # a pre-v5 key
         saved = self.library.read(self.ids[0])['payload']
         def rate(verdict, label, observation):
             payload = dict(kind='rating', names=[saved['repository']['repo_id']], repository=saved['repository'],
@@ -194,8 +194,8 @@ class CacheTests(unittest.TestCase):
         write_json(self.library.root/'recommendations.json', dict(recommendations=[dict(domain='indoor_volleyball')]))
         evidence = training_evidence(self.env)
         rows = {r['domain']: r for r in evidence['ratings']}
-        self.assertEqual(rows['unknown:volleyball']['ratings'], dict(useful=2, uncertain=0, unusable=0))
-        self.assertEqual(rows['unknown:tennis']['ratings']['uncertain'], 1)
+        self.assertEqual(rows['indoor volleyball']['ratings'], dict(useful=2, uncertain=0, unusable=0))
+        self.assertEqual(rows['tennis']['ratings']['uncertain'], 1)
         self.assertEqual(evidence['recommendations'], [dict(domain='indoor_volleyball')])
         self.assertNotIn('observation', json.dumps(evidence))  # Run identities are not exposed.
 
@@ -214,7 +214,7 @@ class CacheTests(unittest.TestCase):
         rate('uncertain', 'run3', 'q1', now.isoformat())   # Latest rerun of q1 replaces the two above.
         rate('useful', 'run3', 'q2', now.isoformat())
         rows = {r['domain']: r for r in training_evidence(self.env)['ratings']}
-        self.assertEqual(rows['unknown:volleyball']['ratings'], dict(useful=1, uncertain=1, unusable=0))
+        self.assertEqual(rows['indoor volleyball']['ratings'], dict(useful=1, uncertain=1, unusable=0))
         self.assertNotIn('q1', json.dumps(training_evidence(self.env)))
 
     def test_research_evidence_carries_no_grading_or_question_link(self):
@@ -280,8 +280,8 @@ class CacheTests(unittest.TestCase):
         result = self.access.capability_check('object_state', 'indoor volleyball broadcast')
         first = result['models'][0]
         self.assertEqual(first['model'], 'org/cached-only')   # Useful on the matching domain ranks first.
-        self.assertEqual(first['matching_domain_ratings'], dict(same_activity=dict(useful=1)))
-        self.assertEqual(first['ratings']['unknown:tennis'], dict(unusable=1))
+        self.assertEqual(first['matching_domain_ratings'], dict(useful=1))
+        self.assertEqual(first['ratings']['tennis'], dict(unusable=1))
         self.assertIn(saved['repository']['repo_id'], [m['model'] for m in result['models']])
         checks = json.loads((self.root/'model_library_access.json').read_text())['capability_checks']
         self.assertEqual([c['capability'] for c in checks], ['object_state'])

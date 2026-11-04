@@ -35,7 +35,7 @@ class RankedProbeTests(Fixture):
             refs.append(self.evidence.register('input.mp4', 'video_frames', metadata, jpeg)['inspection_id'])
         (self.root / 'probe_inspections.json').write_text(json.dumps({'overview': True, 'detail': True}))
         self.payload = dict(
-            video_assessment=dict(domain='synthetic_render: colour pattern', domain_evidence='Synthetic color pattern',
+            video_assessment=dict(domain='general', domain_evidence='Synthetic color pattern',
                 image_quality='Sharp', camera_and_cuts='Static', target_visibility='Visible',
                 temporal_resolution='10 fps', inspection_ids=refs, limits_of_inspection='Sampled frames'),
             question_semantics='Determine necessary motion evidence without counting events.', ambiguities=[],
@@ -728,13 +728,12 @@ class RankedProbeTests(Fixture):
                     self.assertNotIn('domains', catalog)   # v5: free-text domains, no preset list shown
                     self.assertIn('temporal_grounding', catalog['capabilities'])
                     self.assertIn('other', catalog['capabilities'])
-                    self.assertIn('first_person', catalog['footage_types'])
                     self.assertIn('domain_search', catalog)
                     self.assertIn('small_fast_object_tracking', catalog['capabilities'])
                     self.assertIn('ball_tracking', catalog['capabilities'])
                     self.assertEqual({t.name for t in tools}, {'probe_catalog', 'video_info', 'video_frames',
                         'model_repository_search', 'model_repository_files', 'model_repository_read',
-                        'model_repository_follow', 'web_search', 'web_read', 'model_repository_open', 'document_read', 'document_search', 'document_links', 'probe_report_read', 'probe_report_patch', 'probe_research_stage', 'probe_candidates_add', 'probe_candidates_read', 'submit_probe_report', 'custom_recipe_search', 'footage_type_create'})
+                        'model_repository_follow', 'web_search', 'web_read', 'model_repository_open', 'document_read', 'document_search', 'document_links', 'probe_report_read', 'probe_report_patch', 'probe_research_stage', 'probe_candidates_add', 'probe_candidates_read', 'submit_probe_report', 'custom_recipe_search'})
                     schema = next(t for t in tools if t.name == 'submit_probe_report').inputSchema
                     self.assertIn('requirement_plans', json.dumps(schema))
                     self.assertTrue((await session.call_tool('model_builder_submit', {})).isError)

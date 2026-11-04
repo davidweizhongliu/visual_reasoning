@@ -1,4 +1,4 @@
-# v5 copy of model_inference.py (with the OpenRouter route): identical except sandboxed_npx_v5 and v5 footage labels.
+# v5 copy of model_inference.py (with the OpenRouter route): identical except sandboxed_npx_v5 and domain-word rating keys.
 """Integrate acquired checkpoints with the existing Slurm executor; no task answering."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -29,10 +29,10 @@ from model_downloads import preserve_session
 from orchestration import drive
 from json_recovery import run_with_json_recovery
 from model_library import publication_audit, publish_attempts, publish_inference, publish_ratings
-# v5: footage labels '<type>:<activity>' for the ratings published to the research cache (process-local).
+# v5: ratings published to the research cache are keyed by domain words (process-local).
 sys.path.append(str(ROOT / 'tools/video_mcp_probe_ranked_v5'))
-import footage  # noqa: E402
-footage.install()
+import domain_words  # noqa: E402
+domain_words.install()
 import llm_route  # noqa: E402
 
 
