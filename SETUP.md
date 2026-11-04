@@ -144,3 +144,23 @@ The halves are frozen in `scripts/evaluation/vidx_rest_halves.json`. The expandi
 so each machine's cache drifts from the committed one during a run, and later questions on that machine reuse what
 earlier ones found. The two halves therefore start from different caches. Copy the half-2 results folder back to
 compare; do not commit either machine's changed cache without deciding which entries to keep.
+
+For the 104 VideoIndex questions outside the original 46-question measurement group, use:
+
+```bash
+export OPENROUTER_API_KEY=...  # or use the key already exported in your shell
+bash scripts/evaluation/run_vidx_remaining104_v5_snapshot.sh
+```
+
+This launches full v5 with shell and Whisper, 10 parallel questions, and local GPU jobs.
+It creates `results/research_cache/vidx_remaining104_v5_previdx_snapshot_01` from commit
+`f4c303c99f2e06f446c235ec4bd2ce1ebe66eb19`: the October 31, 2026, 00:35 UTC snapshot
+from before the first VideoIndex run. Every initial file is verified against its Git blob
+or Git LFS SHA-256 and recorded in `snapshot_origin.json`. The existing `training` cache
+is never used by this launcher. Add `--prepare-only` to create the cache without evaluation.
+
+The new run base is `vidx_remaining104_v5_previdx_snapshot_01`. Subsequent invocations resume
+that run and its evolving working cache; they do not reset it between questions or resumes.
+Unmarked existing caches and simultaneous invocations are refused. Stop any previous launcher
+and its remaining jobs before starting this replacement if they share the GPU. This does not
+retroactively change results produced by `vidx_remaining104_v5_openrouter_01`.
