@@ -245,6 +245,10 @@ def build_prompt(q, video_name):
             )
             question = f"{question}\n\n{options}"
         instruction = "Answer with the letter of the correct option."
+    elif q["answer_type"] == "ordering":
+        instruction = "Answer with all event labels from earliest to latest, separated by commas."
+    elif q["answer_type"] == "count_bucket":
+        instruction = "Answer with exactly one of the allowed count answers listed in the question."
     else:
         instruction = "Answer with a single number."
 

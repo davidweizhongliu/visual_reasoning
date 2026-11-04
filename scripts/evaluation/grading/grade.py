@@ -5,6 +5,7 @@ import re
 import sys
 
 import yaml
+from structured_answers import structured_correct
 
 # config.yaml sits in the evaluation/ dir, one level up from grading/, so
 # this resolves from any working directory.
@@ -23,6 +24,8 @@ with open(PREDICTIONS) as f:
 
 def is_correct(record):
     prediction = record["prediction"].strip()
+    if record["answer_type"] in {"ordering", "count_bucket"}:
+        return structured_correct(record)
     if record["answer_type"] == "mcq":
         # The model often explains its choice ("(A) ball_2"), so compare on the
         # first uppercase letter only.
