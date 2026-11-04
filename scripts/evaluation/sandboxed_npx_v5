@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# v5 agent sandbox: sandboxed_npx plus three isolations, so an agent sees only its own run.
+#   1. Research cache: only the configured cache ($VR_RESEARCH_CACHE). Other caches under results/research_cache
+#      (e.g. one that holds test-set research) are hidden; with no cache configured, all are hidden.
+#   2. Question folders: only this run's own question folder ($VR_SANDBOX_QDIR, else the parent of $VR_STAGE_OUT
+#      when that is results/expanded/agent_traces/<base>/q<N>/<stage>), still without its answer/ folder,
+#      pipeline.json and grade logs. Other runs' question folders (their research, builds and answering traces)
+#      are hidden.
+#   3. Agent session histories: other stages' dsh_home folders are hidden; in this stage's $DSH_HOME only the
+#      sessions of the current workspace (the agent's working directory) are visible, and its storages/ (every
+#      session's opening prompt, plan and todos) starts empty.
+# Everything else is as in sandboxed_npx: datasets, notes, logs, predictions and grades are hidden.
+#   VR_SANDBOX_CHECK=1 sandboxed_npx_v5 bash -c '...'   runs the given command (not npx) in the same sandbox
+set -euo pipefail
+# The repository is the one this script lives in (scripts/evaluation/), wherever it is checked out; root is the
+# folder that holds it (hf_cache/ and .uv/tmp/ live there on a site set up by scripts/setup/setup_site.sh).
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+root=$(dirname -- "$repo")
+results=$repo/scripts/evaluation/results
+args=(--dev-bind / / --die-with-parent)
+declare -A hidden=()   # real paths already hidden (symlinked locations resolve to one target)
+hide_dir()  { [[ -d "$1" ]] || return 0; local r; r=$(realpath "$1"); [[ -n "${hidden[$r]:-}" ]] && return 0
+              hidden[$r]=1; args+=(--tmpfs "$r"); }
+hide_file() { [[ -f "$1" ]] || return 0; local r; r=$(realpath "$1"); [[ -n "${hidden[$r]:-}" ]] && return 0
+              hidden[$r]=1; args+=(--ro-bind /dev/null "$r"); }
+
+hide_dir "$repo/datasets"
+hide_dir "$repo/question_harnesses"
+hide_dir "$repo/tools/run_archives"
+hide_dir "$repo/scripts/evaluation/docs"
+for d in "$root"/hf_cache/hub/datasets--* "$HOME"/.cache/huggingface/hub/datasets--*; do hide_dir "$d"; done
+hide_dir "$HOME/.claude"
+hide_dir "$root/.uv/tmp"
+for f in "$repo"/PROJECT_OVERVIEW.md "$repo"/*.log "$results"/*.jsonl; do hide_file "$f"; done
+
+# results/: everything is blanked except the configured research cache and this run's question folder.
+for d in "$results"/*/; do
+  [[ "$(basename "$d")" == research_cache ]] || hide_dir "${d%/}"
+done
+
+# 1. Research cache: hide every entry of results/research_cache except the configured cache (and its ancestors).
+cache=""
+if [[ -n "${VR_RESEARCH_CACHE:-}" && -d "$VR_RESEARCH_CACHE" ]]; then cache=$(realpath "$VR_RESEARCH_CACHE"); fi
+for d in "$results"/research_cache/* "$results"/research_cache/.[!.]*; do
+  [[ -e "$d" ]] || continue
+  r=$(realpath "$d")
+  if [[ -n "$cache" && ( "$cache" == "$r" || "$cache" == "$r"/* ) ]]; then continue; fi
+  if [[ -d "$d" ]]; then hide_dir "$d"; else hide_file "$d"; fi
+done
+
+# 2. This run's own question folder only.
+qdir="${VR_SANDBOX_QDIR:-}"
+if [[ -z "$qdir" && -n "${VR_STAGE_OUT:-}" ]]; then
+  parent=$(dirname "$VR_STAGE_OUT")
+  [[ "$parent" =~ /agent_traces/[^/]+/q[0-9]+$ ]] && qdir=$parent
+fi
+if [[ -n "$qdir" && -d "$qdir" ]]; then
+  q=$(realpath "$qdir")
+  case "$q" in
+    "$results"/expanded/agent_traces/*/q[0-9]*)
+      args+=(--bind "$q" "$q")
+      for p in "$q"/answer "$q"/label_pass "$q"/pipeline.json "$q"/grade_*.log "$q"/answer.log; do
+        if [[ -d "$p" ]]; then args+=(--tmpfs "$p"); elif [[ -f "$p" ]]; then args+=(--ro-bind /dev/null "$p"); fi
+      done ;;
+    *) echo "sandboxed_npx_v5: ignoring question folder outside results/expanded/agent_traces: $q" >&2 ;;
+  esac
+fi
+
+# 3. Session histories: only this stage's dsh_home, and in it only this workspace's sessions.
+home=""
+if [[ -n "${DSH_HOME:-}" ]]; then mkdir -p "$DSH_HOME/sessions"; home=$(realpath "$DSH_HOME"); fi
+for d in "$repo"/tools/*/dsh_home "$repo"/scripts/evaluation/dsh_*; do
+  [[ -d "$d" ]] || continue
+  [[ -n "$home" && "$(realpath "$d")" == "$home" ]] && continue
+  hide_dir "$d"
+done
+if [[ -n "$home" ]]; then
+  mine="$home/sessions/--$(pwd -P | sed 's#^/##; s#/$##; s#/#-#g')--"
+  mkdir -p "$mine"
+  args+=(--tmpfs "$home/sessions" --bind "$mine" "$mine")
+  # storages/ holds per-session metadata of every earlier session (each one's opening prompt, plan and todos).
+  mkdir -p "$home/storages"
+  args+=(--tmpfs "$home/storages")
+fi
+
+if [[ -n "${VR_SANDBOX_CHECK:-}" ]]; then exec bwrap "${args[@]}" -- "$@"; fi
+exec bwrap "${args[@]}" -- npx "$@"
