@@ -84,6 +84,13 @@ def _clean_path(value: str, *, allow_empty: bool = False) -> str:
     return path.as_posix() if value else ""
 
 
+def _github_repo_name(value: str) -> str:
+    """owner/name as GitHub's archive URLs need it: links copied from git submodules or clone
+    commands end in .git (github.com/owner/name.git), which the API accepts but archive URLs 404 on."""
+    value = value.strip().rstrip("/")
+    return value[:-4] if value.lower().endswith(".git") else value
+
+
 def _safe_repo_name(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) or BANNED.search(value):
         raise ValueError("Invalid or benchmark-related repository name")
@@ -118,6 +125,8 @@ class RepositoryBrowser:
         return "Q" + hashlib.sha256(f"{kind}:{repo_id}@{revision}".encode()).hexdigest()[:20]
 
     def _register(self, data, *, kind, repo_id, revision, capability, url, metadata=None):
+        if kind == "github":
+            repo_id = _github_repo_name(repo_id)
         _safe_repo_name(repo_id)
         if not re.fullmatch(r"[0-9a-f]{40}", revision):
             raise ValueError("Repository must resolve to a full immutable commit")
@@ -244,7 +253,8 @@ class RepositoryBrowser:
         parsed = urlparse(url); parts = [p for p in parsed.path.split("/") if p]
         if len(parts) < 2:
             raise ValueError("Link does not identify a repository")
-        repo_id = _safe_repo_name("/".join(parts[:2]))
+        repo_id = "/".join(parts[:2])
+        repo_id = _safe_repo_name(_github_repo_name(repo_id) if parsed.netloc == "github.com" else repo_id)
         capability = self._repo(data, doc["repository_id"])["capability"]
         if parsed.netloc == "github.com":
             meta = self._request_json(f"https://api.github.com/repos/{repo_id}")

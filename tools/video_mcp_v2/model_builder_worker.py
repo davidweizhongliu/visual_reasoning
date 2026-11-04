@@ -206,6 +206,14 @@ def safe_extract(archive: Path, destination: Path):
         roots[0].rmdir()
 
 
+def github_archive_url(repo) -> str:
+    # Plans pinned before repository names were normalised may still carry a submodule-style .git suffix,
+    # which GitHub's archive endpoint answers with 404.
+    name = repo["repo_id"].strip().rstrip("/")
+    name = name[:-4] if name.lower().endswith(".git") else name
+    return f"https://github.com/{name}/archive/{repo['revision']}.zip"
+
+
 def download(url: str, destination: Path, maximum: int):
     request = urllib.request.Request(url, headers={"User-Agent": "visual-reasoning-model-builder/1"})
     with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as output:
@@ -259,7 +267,7 @@ def build(plan_path: Path, output: Path):
         destination.mkdir()
         if repo["kind"] == "github":
             archive = output / (repo["repository_id"] + ".zip")
-            url = f"https://github.com/{repo['repo_id']}/archive/{repo['revision']}.zip"
+            url = github_archive_url(repo)
             downloaded += download(url, archive, maximum - downloaded)
             safe_extract(archive, destination)
             archive.unlink()

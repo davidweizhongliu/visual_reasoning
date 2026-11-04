@@ -47,6 +47,36 @@ class RepositoryTests(unittest.TestCase):
             capability='ball_tracking',url='https://github.com/org/model')
         self.browser._save(data);return repo
 
+    def test_github_git_suffix_is_stripped(self):
+        """Submodule links (github.com/owner/name.git) must pin owner/name: archive URLs 404 with .git."""
+        from model_builder_worker import github_archive_url
+        data=self.browser._read()
+        repo=self.browser._register(data,kind='github',repo_id='princeton-vl/lietorch.git',revision='b'*40,
+            capability='camera_pose',url='https://github.com/princeton-vl/lietorch.git')
+        self.assertEqual(repo['repo_id'],'princeton-vl/lietorch')
+        same=self.browser._register(data,kind='github',repo_id='princeton-vl/lietorch',revision='b'*40,
+            capability='camera_pose',url='https://github.com/princeton-vl/lietorch')
+        self.assertEqual(same['repository_id'],repo['repository_id'])
+        hf=self.browser._register(data,kind='huggingface',repo_id='org/weights.git',revision='c'*40,
+            capability='camera_pose',url='https://huggingface.co/org/weights.git')
+        self.assertEqual(hf['repo_id'],'org/weights.git')  # only GitHub names are rewritten
+        old_plan=dict(repo_id='princeton-vl/lietorch.git',revision='b'*40)
+        self.assertEqual(github_archive_url(old_plan),
+            'https://github.com/princeton-vl/lietorch/archive/'+'b'*40+'.zip')
+
+    def test_follow_strips_git_suffix_from_submodule_link(self):
+        repo=self.seed(); link='https://github.com/princeton-vl/lietorch.git'
+        data=self.browser._read()
+        data['documents']['D1']=dict(repository_id=repo['repository_id'],links=[link]); self.browser._save(data)
+        calls=[]
+        def api(url):
+            calls.append(url); return {'default_branch':'main','sha':'d'*40}
+        with patch.object(self.browser,'_request_json',side_effect=api):
+            result=self.browser.follow('D1',link)
+        followed=result.get('repository',result)
+        self.assertEqual(followed['repo_id'],'princeton-vl/lietorch')
+        self.assertTrue(all('lietorch.git' not in u for u in calls),calls)
+
     def test_full_pinned_read_and_exact_link_follow_policy(self):
         repo=self.seed();readme=b'# Install\npip install -r requirements.txt\nhttps://huggingface.co/org/weights\n'
         with patch.object(self.browser,'_request_json',return_value={

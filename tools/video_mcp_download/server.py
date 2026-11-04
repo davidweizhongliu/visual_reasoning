@@ -42,8 +42,9 @@ def create_server(workspace):
     @server.tool()
     def model_repository_follow_id(document_id: str, model_id: str) -> dict:
         """Pin a Hugging Face model that selected code/docs load by id rather than link (e.g. a
-        text encoder in from_pretrained("bert-base-uncased")); the id must appear quoted in that
-        document. Then plan its files like any pinned repository, so inference can load them offline."""
+        text encoder in from_pretrained("bert-base-uncased")). The id must appear quoted, or be
+        composed from a quoted owner-prefix template and quoted model name in that same document.
+        The Hub must confirm it exists. Then plan its files at the pinned revision for offline use."""
         return research.follow_model_id(document_id, model_id)
 
     @server.tool()
@@ -90,7 +91,9 @@ def create_server(workspace):
         """Save a documented checkpoint plan before downloading.
         Choose the exact variant matching the probe's requirements. Each file needs
         its documented basename, role, purpose and a verbatim source quote. Use an
-        exact document URL OR source_repository_id/path for pinned repository files.
+        exact document URL, a URL composed from a directory link, checkpoint name and extension
+        in that same document, OR source_repository_id/path for pinned repository files.
+        Composed URLs must pass an existence check; pieces from different documents are refused.
         Expected SHA-256 is optional; never invent a checksum. No shell commands.
         licenses: the license(s) permitting use of these files, each quoted verbatim
         from a read document, with what it covers (code, weights, which files).

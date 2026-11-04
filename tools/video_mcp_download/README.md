@@ -89,7 +89,11 @@ models. No automatic repair/reviewer loop runs in this stage.
 3. `model_download_plan` requires a checkpoint name, variant-fit explanation and
    documented source for each required weight/config file. For model-zoo tables,
    the agent must align both model row and domain column. An external URL must
-   occur in the cited document; a repository-file request uses its pinned revision.
+   occur in the cited document, or combine an HTTPS directory link, checkpoint name
+   and extension all present in that same document. The latter is checked with a
+   streamed request that closes without reading the weights before saving the plan.
+   Names or URL pieces from different documents cannot be combined. A repository-file
+   request uses its pinned revision.
 4. `model_download_start` starts acquisition; `model_download_status` can wait up
    to 20 seconds per call. Download byte transfers serialize under a cross-process
    lock while the agents can research separate models concurrently.
@@ -101,6 +105,11 @@ models. No automatic repair/reviewer loop runs in this stage.
 Hugging Face files are selected explicitly at immutable commit revisions. HF LFS
 SHA-256 and size metadata are checked when available, following the Hub's
 [revision-pinned download interface](https://huggingface.co/docs/huggingface_hub/guides/download).
+`model_repository_follow_id` accepts a quoted full model ID, or an owner-prefix
+template and quoted model name from the same cited file. It confirms the model
+exists on the Hub before pinning it. These composition checks read documentation
+as text; they never execute download scripts. Citation and license requirements,
+destination restrictions, and file verification still apply.
 Transfers stream through our byte counter instead of an unrestricted repository
 snapshot, avoiding downloads to an unaccounted global HF cache. Existing HF_TOKEN
 or local HF authentication is used only for requests to huggingface.co; credentials
