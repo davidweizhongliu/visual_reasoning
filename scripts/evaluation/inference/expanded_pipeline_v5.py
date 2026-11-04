@@ -184,6 +184,8 @@ def execute(args, cfg, selected, out):
         inference_config_sha256=hashlib.sha256(Path(cfg['inference_config']).read_bytes()).hexdigest())
     if cfg.get('research_cache'):
         identity['research_cache'] = cfg['research_cache']
+    if cfg.get('prepare', 'full') != 'full':
+        identity['prepare'] = cfg['prepare']   # an arm's folder can never be resumed as another arm
     fingerprint=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     run_path=out/'pipeline.json'
     state=json.loads(run_path.read_text()) if run_path.exists() else dict(fingerprint=fingerprint,stages={})
@@ -216,6 +218,27 @@ def execute(args, cfg, selected, out):
         return code
 
     keys={r['key'] for r in selected}
+
+    def answer_and_grade(handoff):
+        if command('answer',[PYTHON,EVAL/'inference/expanded_evaluation_v5.py','--inference',handoff,
+            '--dataset',cfg['dataset'],'--workers',cfg['workers'],'--timeout',cfg['timeouts']['answer'],'--tag',args.tag]):
+            raise ValueError('Answering needs attention; see answer.log and saved traces')
+        predictions=(stage_dir('answer') or EVAL/'results/expanded/agent_traces'/f'deepseek_{args.tag}')/f'agent_predictions_deepseek_{args.tag}.jsonl'
+        for label,script in [('strict','grade.py'),('mra','grade_lmms_eval.py')]:
+            if cfg['grading'].get(label,False):
+                if command('grade_'+label,[PYTHON,EVAL/'grading'/script,predictions]):raise ValueError('Grading failed: '+label)
+        state['status']='complete';state['predictions']=str(predictions);write_json(run_path,state)
+        print('Pipeline complete: '+str(predictions),flush=True)
+
+    # Arm B (--prepare none): no research, downloads or builds. The answering stage is the same (prompt, tools incl.
+    # SAM3/D4RT, audit, sandbox) with an empty handoff: no models, no built tools, no research brief.
+    if cfg.get('prepare')=='none':
+        handoff=out/'handoff.json'
+        write_json(handoff,[dict(index=q['index'],key=q['key'],status='not_needed',models=[],
+            source_sha256=hashlib.sha256((Path(cfg['dataset'])/q['video_path']).read_bytes()).hexdigest(),
+            trace_dir=None,requirements=[],remaining_gaps=[],built_tools=[],research_brief={}) for q in selected])
+        answer_and_grade(handoff)
+        return
     probe=report_path(args.probe,'reports.json') if args.probe else (stage_dir('research') or EVAL/'results/requirements_probe'/f'{args.tag}_probe')/'reports.json'
     if not args.probe:
         if command('probe',[PYTHON,EVAL/'inference/expanded_probe_v5.py'],
@@ -239,6 +262,9 @@ def execute(args, cfg, selected, out):
     except ValueError as exc:
         if str(exc).startswith('No selected shortlisted models.'):chosen=[]
         else:raise
+    # Arm C (--prepare build): research is unchanged, but no model is downloaded or run; only built tools are added.
+    if cfg.get('prepare')=='build':
+        chosen=[]
     expected={r['key']:{c['repository_id'] for c in r['candidates']} for r in chosen}
     download=report_path(args.downloads,'downloads.json') if args.downloads else (stage_dir('downloads') or EVAL/'results/model_downloads'/f'{args.tag}_downloads')/'downloads.json'
     if chosen and not args.downloads:
@@ -278,15 +304,7 @@ def execute(args, cfg, selected, out):
     build_rows=[r for r in read_rows(builds_path) if r['key'] in keys] if wanted_builds else []
     handoff=out/'handoff.json'
     write_json(handoff,make_handoff(probe_rows,download_rows,inference_rows,expected,build_rows))
-    if command('answer',[PYTHON,EVAL/'inference/expanded_evaluation_v5.py','--inference',handoff,
-        '--dataset',cfg['dataset'],'--workers',cfg['workers'],'--timeout',cfg['timeouts']['answer'],'--tag',args.tag]):
-        raise ValueError('Answering needs attention; see answer.log and saved traces')
-    predictions=(stage_dir('answer') or EVAL/'results/expanded/agent_traces'/f'deepseek_{args.tag}')/f'agent_predictions_deepseek_{args.tag}.jsonl'
-    for label,script in [('strict','grade.py'),('mra','grade_lmms_eval.py')]:
-        if cfg['grading'].get(label,False):
-            if command('grade_'+label,[PYTHON,EVAL/'grading'/script,predictions]):raise ValueError('Grading failed: '+label)
-    state['status']='complete';state['predictions']=str(predictions);write_json(run_path,state)
-    print('Pipeline complete: '+str(predictions),flush=True)
+    answer_and_grade(handoff)
 
 
 def main():
@@ -301,14 +319,19 @@ def main():
     p.add_argument('--inference',type=Path,help='Reuse completed inference directory/report')
     p.add_argument('--tag',default=os.environ.get('TAG'))
     p.add_argument('--root',type=Path,help='Keep the run state and every stage in this folder (default: results/<stage>/<TAG> per stage)')
+    p.add_argument('--prepare',choices=('full','build','none'),default='full',
+        help='full: research, model downloads/inference and built tools (v5); build: research and built tools, no model '
+             'downloads; none: answer with the fixed toolset only (SAM3/D4RT and the viewing tools), no research brief')
     p.add_argument('--dry-run',action='store_true')
-    args=p.parse_args();cfg=settings(args.config)
+    args=p.parse_args();cfg=settings(args.config);cfg['prepare']=args.prepare
     if args.research_cache: cfg['research_cache']=str(args.research_cache.expanduser().resolve())
     if args.dataset:cfg['dataset']=str(args.dataset.resolve())
     cfg['workers']=args.workers if args.workers is not None else int(os.environ.get('WORKERS',cfg['workers']))
     if cfg['workers']<1:raise ValueError('workers must be positive')
     args.tag=args.tag or 'expanded_'+datetime.now().strftime('%Y%m%d_%H%M%S')
     if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]*',args.tag):raise ValueError('TAG must be a safe name')
+    if args.prepare=='none' and (args.probe or args.downloads or args.inference):
+        raise ValueError('--prepare none uses no research or model stages; do not pass --probe/--downloads/--inference')
     if (args.downloads or args.inference) and not args.probe:
         raise ValueError('Supply --probe when reusing downstream stages, to preserve question coverage and model selection')
     if args.inference and not args.downloads:raise ValueError('Supply --downloads with --inference')
@@ -319,7 +342,8 @@ def main():
     if not selected:raise ValueError('No matching questions')
     out=args.root.expanduser().resolve() if args.root else EVAL/'results/expanded_pipeline'/args.tag
     print(json.dumps(dict(tag=args.tag,questions=len(selected),indices=[r['index'] for r in selected],
-        workers=cfg['workers'],research_cache=cfg.get('research_cache'),stages=['probe','download','inference','build','answer','grading'],
+        workers=cfg['workers'],research_cache=cfg.get('research_cache'),prepare=cfg['prepare'],stages=dict(full=['probe','download','inference','build','answer','grading'],
+        build=['probe','build','answer','grading'],none=['answer','grading'])[cfg['prepare']],
         reused=[k for k in ('probe','downloads','inference') if getattr(args,k)],output=str(out)),indent=2),flush=True)
     if args.dry_run:return
     out.mkdir(parents=True,exist_ok=True)

@@ -42,7 +42,7 @@ export VR_MEASURE_PYTHON="${VR_MEASURE_PYTHON:-/usr/licensed/anaconda3/2026.7.1/
 if command -v sbatch >/dev/null 2>&1; then export VR_LOCAL_GPU_SLOTS="${VR_LOCAL_GPU_SLOTS:-1}"
 else export VR_GPU_QUEUE="${VR_GPU_QUEUE:-local}" VR_LOCAL_GPU_SLOTS="${VR_LOCAL_GPU_SLOTS:-64}"; fi
 
-base="" dataset="" parallel=4 dry_run="" all=""
+base="" dataset="" parallel=4 dry_run="" all="" prepare=full
 unset VR_PROMPT_EXTRA_FILE  # only --whisper sets it; a stray value would change the prompt
 picked=()
 while [[ $# -gt 0 ]]; do
@@ -52,6 +52,9 @@ while [[ $# -gt 0 ]]; do
     --index) picked+=("$2"); shift 2 ;;
     --all) all=1; shift ;;
     --parallel) parallel="$2"; shift 2 ;;
+    # --prepare full (default, v5) | build (research + built tools, no model downloads) | none (fixed toolset:
+    # SAM3/D4RT and the viewing tools, no research brief). Use a different --base per arm.
+    --prepare) prepare="$2"; shift 2 ;;
     --shell) export VR_DEEPSEEK_PATCH="$repo_root/tools/video_mcp_v2/deepseek_shell.patch.yml"; shift ;;
     --whisper) export PATH="$script_dir/whisper_shim:$PATH" VR_PROMPT_EXTRA_FILE="$script_dir/inference/video_index_environment.txt"
                python3 -c 'import faster_whisper, cv2, numpy' || { echo "--whisper: the shim's python3 cannot import faster_whisper/cv2/numpy" >&2; exit 2; }
@@ -108,7 +111,7 @@ run_one() {
   # sandboxed_npx_v5 shows agents only this question folder of this run.
   if VR_SANDBOX_QDIR="$root/q$index" bash "$script_dir/run_deepseek_expanded_pipeline_v5.sh" --tag "$tag" --root "$root/q$index" --workers 1 --index "$index" \
        --dataset "$dataset" --research-cache "${VR_RESEARCH_CACHE_DIR:-$repo_root/scripts/evaluation/results/research_cache/training}" \
-       $dry_run >> "$logs/q$index.log" 2>&1; then
+       --prepare "$prepare" $dry_run >> "$logs/q$index.log" 2>&1; then
     # The answering evaluator logs "<video> <secs>s: <prediction> (gold <answer>)"; show it here as the bare run does.
     echo "[q$index] finished $(date '+%F %T'): $(grep -ho "[0-9.]*s: .*(gold .*" "$root/q$index/answer.log" 2>/dev/null | tail -1)"
   else
@@ -116,9 +119,10 @@ run_one() {
   fi
 }
 export -f run_one
-export base script_dir repo_root dataset root logs dry_run
+export base script_dir repo_root dataset root logs dry_run prepare
 
-echo "Per-question pipelines: ${#indices[@]} questions (at most $parallel at once); run folder $root"
+[[ "$prepare" =~ ^(full|build|none)$ ]] || { echo "--prepare must be full, build or none" >&2; exit 2; }
+echo "Per-question pipelines: ${#indices[@]} questions (at most $parallel at once), preparation: $prepare; run folder $root"
 printf '%s\n' "${indices[@]}" | xargs -P "$parallel" -I{} bash -c 'run_one "$@"' _ {}
 [[ -n "$dry_run" ]] && exit 0
 echo "All launched questions have stopped; combining and grading."
