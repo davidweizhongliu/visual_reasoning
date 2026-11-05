@@ -201,7 +201,7 @@ def audit_built(workspace, source_hash):
 
 
 def preserve_built(workspace, trace):
-    """Trace copy: tool definitions and, per run, raw/measurement.json and overlays/ sheets of sampled frames."""
+    """Trace copy: tool definitions and, per run, raw/measurement.json (no overlays are rendered after answering)."""
     workspace = Path(workspace); trace = Path(trace)
     path = artifact_path(workspace, MANIFEST)
     if not path.exists():
@@ -214,23 +214,10 @@ def preserve_built(workspace, trace):
         target = folder / t['tool_id']; target.mkdir(exist_ok=True)
         shutil.copy2(artifact_path(workspace, t['script_path']), target / 'script.py')
     saved = []
-    inspector = VideoInspector(workspace, timeout=900)
     for run_id, run in _read(workspace, RUNS, {}).items():
         raw = folder / 'runs' / run_id / 'raw'; raw.mkdir(parents=True, exist_ok=True)
         source = artifact_path(workspace, f'built_tool_runs/{run_id}') / 'out' / 'measurement.json'
         shutil.copy2(source, raw / 'measurement.json')
         write_json(raw / 'run.json', run)
-        overlays = folder / 'runs' / run_id / 'overlays'
-        try:
-            records = {r['frame_index']: r for r in json.loads(source.read_text()).get('records', [])}
-            indices = sorted(records)
-            picks = sorted({indices[round(i * (len(indices) - 1) / 15)] for i in range(min(16, len(indices)))})
-            overlays.mkdir(exist_ok=True)
-            for number, offset in enumerate(range(0, len(picks), 8), 1):
-                _, jpeg = render_predictions(inspector, run['video_path'], records, picks[offset:offset + 8])
-                (overlays / f'sheet_{number:02d}.jpg').write_bytes(jpeg)
-            status = 'complete' if picks else 'no_records'
-        except Exception as exc:
-            status = 'failed: ' + type(exc).__name__ + ': ' + str(exc)[:300]
-        saved.append(dict(run_id=run_id, overlays=status))
+        saved.append(dict(run_id=run_id))
     return dict(runs=saved)

@@ -8,7 +8,7 @@ import shutil
 
 import shared
 from model_builder_worker import validate_predictions
-from prediction_overlay import compact_predictions, render_overlay_video, render_predictions
+from prediction_overlay import compact_predictions, render_predictions
 from sam3_stage import file_sha256
 from sam3_jobs import write_json
 from video import VideoInspector
@@ -312,41 +312,18 @@ def preserve_external(workspace, trace):
     for name in ('external_model_recipes.json','model_builder_requests.json'):
         extra = workspace/name
         if extra.is_file(): shutil.copy2(extra,trace/name)
-    video = next((p for p in sorted(workspace.iterdir()) if p.is_file() and not p.is_symlink()
-                  and p.suffix.lower() in {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v'}
-                  and file_sha256(p) == manifest['source_sha256']), None)
     saved = []
     for model in manifest['models']:
         if not model.get('results_path'): continue
-        # One folder per model run: raw outputs and drawn overlays kept apart.
+        # One folder per model run: raw outputs only (no overlays are rendered after answering).
         folder = trace/'external_models'/(re.sub(r'[^A-Za-z0-9._-]+', '_', model['model'])[:60] + '__' + model['model_id'])
         raw = folder/'raw'; raw.mkdir(parents=True, exist_ok=True)
         for name in model['files_sha256']:
             shutil.copy2(artifact_path(workspace, Path(model['results_path']) / name), raw / name)
         write_json(raw/'model.json', {k: model.get(k) for k in ('model_id', 'model', 'checkpoint', 'status', 'validation',
             'start_frame', 'end_frame', 'frame_step', 'record_count', 'prepared_model_id', 'output_description')})
-        saved.append(dict(model_id=model['model_id'], folder=str(folder.relative_to(trace)),
-                          overlays=preserve_overlays(workspace, video, raw/'predictions.json', folder/'overlays')))
+        saved.append(dict(model_id=model['model_id'], folder=str(folder.relative_to(trace))))
     return dict(**audit, models_available=[m['model'] for m in manifest['models'] if m['status']=='available'],
                 question_key=manifest['question_key'], source_report_sha256=manifest['source_report_sha256'],
                 saved=saved)
 
-
-def preserve_overlays(workspace, video, predictions, folder):
-    """Overlay video of every processed frame plus clean/overlay sheets; failures never lose the trace."""
-    if video is None: return dict(status='skipped', reason='Source video not found in the workspace')
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        inspector = VideoInspector(workspace, timeout=900)
-        records = {r['frame_index']: r for r in read_json(predictions)['records']}
-        info = render_overlay_video(inspector, video.name, records, folder/'overlay.mp4')
-        indices = sorted(records)
-        picks = sorted({indices[round(i*(len(indices)-1)/31)] for i in range(min(32, len(indices)))})
-        for number, offset in enumerate(range(0, len(picks), 8), 1):
-            _, jpeg = render_predictions(inspector, video.name, records, picks[offset:offset+8])
-            (folder/f'sheet_{number:02d}.jpg').write_bytes(jpeg)
-        info.update(status='complete', sheets=sorted(p.name for p in folder.glob('sheet_*.jpg')))
-    except Exception as exc:
-        info = dict(status='failed', error=type(exc).__name__ + ': ' + str(exc)[:500])
-    write_json(folder/'overlay_info.json', info)
-    return info['status']

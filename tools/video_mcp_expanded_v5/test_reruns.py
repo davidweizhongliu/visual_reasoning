@@ -98,7 +98,7 @@ class RerunTests(fixture.Fixture):
         trace=self.root/'trace';trace.mkdir();preserve_external(self.workspace,trace)
         self.assertTrue((trace/'model_builder_requests.json').is_file())
         self.assertEqual(len(list((trace/'external_models').glob('*/raw/predictions.json'))),2)
-        self.assertEqual(len(list((trace/'external_models').glob('*/overlays/overlay.mp4'))),2)
+        self.assertEqual(list((trace/'external_models').glob('*/overlays')),[])
         manifest=self.workspace/'external_models.json'
         saved=json.loads(manifest.read_text());self.assertEqual(saved['models'][-1]['validation']['verdict'],'uncertain')
 

@@ -152,8 +152,8 @@ class VideoInspector:
         self._cached_video = None
         self._decode_timeout = timeout
 
-    def _run(self, args: list[str], timeout: float | None = None) -> bytes:
-        timeout = timeout or self._decode_timeout
+    def _run(self, args: list[str], timeout: float | None = None, unlimited: bool = False) -> bytes:
+        timeout = None if unlimited else (timeout or self._decode_timeout)
         try:
             result = subprocess.run(args, capture_output=True, timeout=timeout, check=True)
         except subprocess.TimeoutExpired as exc:
@@ -191,10 +191,11 @@ class VideoInspector:
         if not math.isfinite(duration) or not 0 < duration <= self.max_duration:
             raise ValueError(f"Video duration must be positive and at most {self.max_duration}s")
         if not cached:
-            # Listing every frame decodes the whole video (~250 s for a 100-minute video): scale the timeout.
+            # Listing every frame decodes the whole video (~250 s for a 100-minute video, longer for high-resolution
+            # HEVC). No time limit: a video that is merely slow to decode must not fail here.
             frames = json.loads(self._run(probe + ["-show_frames", "-show_entries",
                                 "frame=best_effort_timestamp_time", "-of", "json", str(path)],
-                                timeout=max(self.timeout, duration / 5)))["frames"]
+                                unlimited=True))["frames"]
             try:
                 pts = [float(frame["best_effort_timestamp_time"]) for frame in frames]
             except (KeyError, ValueError) as exc:

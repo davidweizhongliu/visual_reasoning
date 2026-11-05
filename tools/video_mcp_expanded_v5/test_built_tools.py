@@ -114,15 +114,15 @@ class BuiltToolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'provenance mismatch'):
             bt.stage(bad, self.workspace)
 
-    def test_trace_keeps_tools_runs_raw_and_overlays(self):
+    def test_trace_keeps_tools_and_raw_runs_without_overlays(self):
         run = self.tools.run('clip.mp4', self.tid, 0, 39)
         trace = Path(self.tmp.name) / 'trace'; trace.mkdir()
         saved = bt.preserve_built(self.workspace, trace)
         folder = trace / 'built_tools'
         self.assertTrue((folder / self.tid / 'script.py').is_file())
         self.assertTrue((folder / 'runs' / run['run_id'] / 'raw' / 'measurement.json').is_file())
-        self.assertTrue(sorted((folder / 'runs' / run['run_id'] / 'overlays').glob('sheet_*.jpg')))
-        self.assertEqual(saved['runs'][0]['overlays'], 'complete')
+        self.assertFalse((folder / 'runs' / run['run_id'] / 'overlays').exists())  # nothing rendered after answering
+        self.assertEqual(saved['runs'][0], dict(run_id=run['run_id']))
 
 
 if __name__ == '__main__':

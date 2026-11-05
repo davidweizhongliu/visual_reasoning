@@ -102,9 +102,7 @@ class BridgeTests(Fixture):
         folder=next((trace/'external_models').glob('*__'+self.model_id))
         self.assertTrue((folder/'raw/predictions.json').is_file())
         self.assertEqual(json.loads((folder/'raw/model.json').read_text())['model_id'],self.model_id)
-        self.assertEqual(saved['saved'][0]['overlays'],'complete')
-        self.assertTrue((folder/'overlays/overlay.mp4').stat().st_size>0)
-        self.assertTrue(list((folder/'overlays').glob('sheet_*.jpg')))
+        self.assertFalse((folder/'overlays').exists())  # nothing is rendered after answering
         staged=self.workspace/'external_model_results'/self.model_id/'predictions.json';staged.write_text('{}')
         self.assertEqual(check_evidence(self.workspace,self.digest,'ANSWER: A')['status'],'needs_repair')
 
