@@ -124,6 +124,21 @@ def prior_video_names():
     return names, inputs
 
 
+def frozen_sample(benchmark, rows, annotation):
+    """The sample frozen on the machine that first prepared it (scripts/evaluation/frozen_samples/), so another
+    machine reproduces it exactly without the overlap datasets (Video-Index items, train-77) that defined its
+    exclusions. Holds only ids, indices and hashes; refused unless the annotations and ids match."""
+    path = ROOT / "scripts/evaluation/frozen_samples" / f"{SOURCES[benchmark][0]}.json"
+    if not path.exists():
+        return None
+    sample = json.loads(path.read_text())
+    if sample["annotation_sha256"] != sha256(annotation):
+        raise ValueError(f"{path} was frozen from different annotations")
+    if [rows[i - 1]["item_id"] for i in sample["indices"]] != sample["item_ids"]:
+        raise ValueError(f"{path} indices do not select its recorded questions")
+    return sample
+
+
 def select_sample(benchmark, rows, excluded_names, seed=SEED):
     eligible, excluded = [], []
     for index, q in enumerate(rows, 1):
@@ -165,26 +180,30 @@ def prepare(benchmark, verify=True):
             raise ValueError("Video path escapes dataset directory")
         if verify and (not path.is_file() or path.stat().st_size == 0):
             raise ValueError(f"Video missing or empty: {path}")
-    excluded_names, overlap_inputs = prior_video_names()
-    indices, excluded = select_sample(benchmark, rows, excluded_names)
     dataset = dict(dataset_name="TOC-Bench" if benchmark == "toc" else "FAVOR-Bench",
                    version=revision, video_root=".", data=data)
-    sample = dict(seed=SEED, repo_id=repo_id, revision=revision,
-                  annotation_sha256=sha256(annotation),
-                  sampling="10 per diagnostic dimension" if benchmark == "toc" else "uniform 200 questions",
-                  exclusion_policy="Exclude source video filenames present in Video-Index v1.1 or train-77 (normalize Charades and Perception Test prefixes), and structurally invalid event-order annotations. No result-based filtering.",
-                  overlap_metadata_sha256=overlap_inputs,
-                  excluded_item_ids=[rows[i-1]["item_id"] for i in excluded],
-                  annotation_issues={q["item_id"]: q["annotation_issue"] for q in rows if q.get("annotation_issue")},
-                  total_questions=len(rows), eligible_questions=len(rows)-len(excluded),
-                  indices=indices, item_ids=[rows[i-1]["item_id"] for i in indices],
-                  counts_by_dimension=dict(sorted(Counter(rows[i-1]["source_task"] for i in indices).items())),
-                  counts_by_answer_type=dict(sorted(Counter(rows[i-1]["answer_type"] for i in indices).items())))
+    sample = frozen_sample(benchmark, rows, annotation)
+    if sample is not None:
+        indices = sample["indices"]
+    else:
+        excluded_names, overlap_inputs = prior_video_names()
+        indices, excluded = select_sample(benchmark, rows, excluded_names)
+        sample = dict(seed=SEED, repo_id=repo_id, revision=revision,
+                      annotation_sha256=sha256(annotation),
+                      sampling="10 per diagnostic dimension" if benchmark == "toc" else "uniform 200 questions",
+                      exclusion_policy="Exclude source video filenames present in Video-Index v1.1 or train-77 (normalize Charades and Perception Test prefixes), and structurally invalid event-order annotations. No result-based filtering.",
+                      overlap_metadata_sha256=overlap_inputs,
+                      excluded_item_ids=[rows[i-1]["item_id"] for i in excluded],
+                      annotation_issues={q["item_id"]: q["annotation_issue"] for q in rows if q.get("annotation_issue")},
+                      total_questions=len(rows), eligible_questions=len(rows)-len(excluded),
+                      indices=indices, item_ids=[rows[i-1]["item_id"] for i in indices],
+                      counts_by_dimension=dict(sorted(Counter(rows[i-1]["source_task"] for i in indices).items())),
+                      counts_by_answer_type=dict(sorted(Counter(rows[i-1]["answer_type"] for i in indices).items())))
     write_frozen(out / "vstat_qa_clean.json", dataset)
     write_frozen(out / "sample.json", sample)
     (out / "sample_args.txt").write_text(" ".join(f"--index {i}" for i in indices) + "\n")
     print(json.dumps({"benchmark": benchmark, "questions": len(rows), "sample": len(indices),
-                      "excluded_questions": len(excluded), "sample_counts": sample["counts_by_dimension"]}, indent=2))
+                      "excluded_questions": len(sample["excluded_item_ids"]), "sample_counts": sample["counts_by_dimension"]}, indent=2))
 
 
 def main():
