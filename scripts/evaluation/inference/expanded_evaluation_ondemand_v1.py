@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import expanded_evaluation_v5 as base  # noqa: E402
 
 base.TOOL = base.ROOT / 'tools/video_mcp_ondemand_v1'
+(base.TOOL / 'dsh_home' / 'sessions').mkdir(parents=True, exist_ok=True)   # gitignored; created per checkout
 
 if __name__ == '__main__':
     base.main()
