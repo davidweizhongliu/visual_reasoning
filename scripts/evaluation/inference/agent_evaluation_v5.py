@@ -233,6 +233,11 @@ ANSWER_LINE = re.compile(r"^[ \t>*-]*ANSWER:\s*(.+?)\s*$", re.M)
 
 
 PROMPT_SUFFIX = (config["agents"][AGENT].get("prompt_suffix") or "").strip()
+# VR_ANSWER_GUIDANCE=general: the rules paragraph is the bare baseline's, word for word (config.yaml), so the
+# prompt differs from bare only by the tools and their guidance. "full" keeps config_v2.yaml's rules (v5/v6).
+if os.environ.get("VR_ANSWER_GUIDANCE", "full") == "general":
+    with open(os.path.join(EVAL_DIR, "config.yaml")) as f:
+        PROMPT_SUFFIX = (yaml.safe_load(f)["agents"][AGENT].get("prompt_suffix") or "").strip()
 # VR_PROMPT_EXTRA_FILE: a text file placed before the answer contract (after the tool text), e.g. the
 # Video-Index environment line. Unset, the prompt is unchanged.
 PROMPT_EXTRA = ""
