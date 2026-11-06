@@ -81,6 +81,17 @@ SAM3_WAIT_SECONDS = int(os.environ.get("VR_SAM3_WAIT_SECONDS", "0")) if VIDEO_TO
 EVIDENCE_MAX_REPAIRS = int(os.environ.get("VR_EVIDENCE_MAX_REPAIRS", "0")) if VIDEO_TOOLS else 0
 if not 0 <= EVIDENCE_MAX_REPAIRS <= 20:
     raise SystemExit("VR_EVIDENCE_MAX_REPAIRS must be 0..20")
+# v6 switches; the defaults reproduce v5. VR_EVIDENCE_GATE=off: no repair turns, and the agent's own final ANSWER is
+# always the one scored (the evidence check still runs once, as a record only); a run with no ANSWER line at all
+# still fails so it can be rerun. VR_RESEARCH_BRIEF=tools: the brief lists only the prepared models and built tools.
+EVIDENCE_GATE = os.environ.get("VR_EVIDENCE_GATE", "on")
+if EVIDENCE_GATE not in {"on", "off"}:
+    raise SystemExit("VR_EVIDENCE_GATE must be on or off")
+if EVIDENCE_GATE == "off":
+    EVIDENCE_MAX_REPAIRS = 0
+RESEARCH_BRIEF = os.environ.get("VR_RESEARCH_BRIEF", "full")
+if RESEARCH_BRIEF not in {"full", "tools"}:
+    raise SystemExit("VR_RESEARCH_BRIEF must be full or tools")
 if not 0 <= SAM3_WAIT_SECONDS <= 86400:
     raise SystemExit("VR_SAM3_WAIT_SECONDS must be 0..86400")
 if SAM3_WAIT_SECONDS and TIMEOUT < SAM3_WAIT_SECONDS + 300:
@@ -893,6 +904,8 @@ def research_brief_text(row, workdir):
     """The research brief (v4): a plan prepared before answering by a stage that inspected this video but never saw
     the answer. Information, not obligation: the agent verifies, uses or sets aside each part."""
     brief = row.get('research_brief') or {}
+    if RESEARCH_BRIEF == 'tools':
+        return prepared_tools_text(row, workdir)
     if not brief:
         return ''
     lines = ['RESEARCH BRIEF. Before answering, a research stage inspected this video (it never saw the answer) and '
@@ -933,6 +946,22 @@ def research_brief_text(row, workdir):
     if built:
         lines.append('built_tool_list describes the built tools; built_tool_run runs one on a span you choose. Run and '
                      'inspect, or dismiss with a reason, each built tool validated as useful.')
+    return '\n'.join(lines)
+
+
+def prepared_tools_text(row, workdir):
+    """v6 brief (VR_RESEARCH_BRIEF=tools): only which models and built tools were prepared - none of research's reading
+    of the question, definitions, routes, plans or suggested steps, and no rule to run or dismiss each tool."""
+    tools_path = workdir / 'built_tools.json'
+    built = json.loads(tools_path.read_text())['tools'] if tools_path.exists() else []
+    models = [m.get('model') for m in row.get('models', []) if m.get('status') == 'inferred']
+    if not built and not models:
+        return ''
+    lines = ['Prepared for this video before answering (optional to use):']
+    if models:
+        lines.append('Acquired models (external_model_catalog): ' + ', '.join(models))
+    for t in built:
+        lines.append(f"Built tool {t['tool_id']}: {t['description']} (built_tool_list, built_tool_run)")
     return '\n'.join(lines)
 
 
@@ -1114,11 +1143,15 @@ def evaluate(q):
                               + ", ".join(unresolved) if unresolved else
                               "SAM3AuditError: unable to verify the SAM3 request audit")
 
-    if VIDEO_TOOLS and not MINIMAL_GUIDANCE and (
+    if VIDEO_TOOLS and not MINIMAL_GUIDANCE and EVIDENCE_GATE == "on" and (
             meta.get("evidence_gate", {}).get("status") not in {"accepted", "accepted_with_uncertainty"}
             or meta.get("video_evidence_log_error")):
         meta["evidence_unresolved"] = True
         error = error or ("EvidenceUnresolved: " + json.dumps(meta.get("evidence_gate", {})))
+    if EVIDENCE_GATE == "off":
+        meta["evidence_gate_mode"] = "record_only"
+        if not ANSWER_LINE.search(raw or ""):
+            error = error or "NoAnswerLine: the run ended without a final ANSWER line"
 
     if VIDEO_TOOLS:
         meta["evidence_rating"] = meta.get("evidence_gate", {}).get("evidence_rating", "invalid")
