@@ -49,6 +49,9 @@ if [[ -n "$whisper" ]]; then
 fi
 # 3600 s per question (the Video-Index protocol's limit); config.yaml's 1200 s killed agents that were on track.
 export TIMEOUT="${TIMEOUT:-3600}"
+# The bare agent's sandbox hides every harness component (tools, built models, checkpoints, other checkouts),
+# besides answers and results: bare has only its own shell, its video and the system/conda software.
+export VR_AGENT_CMD="$script_dir/sandboxed_npx_bare"
 export AGENT=deepseek DATASET="$dataset" WORKERS="$workers" TAG="$base" \
        INDICES="$(IFS=,; echo "${picked[*]}")" RESULTS_SUBDIR="expanded/agent_traces/$base"
 cd "$repo_root/scripts/evaluation"

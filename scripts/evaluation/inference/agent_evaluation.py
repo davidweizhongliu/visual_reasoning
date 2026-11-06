@@ -82,7 +82,8 @@ if SAM3_WAIT_SECONDS and TIMEOUT < SAM3_WAIT_SECONDS + 300:
 AGENT = os.environ.get("AGENT")
 if AGENT not in config["agents"]:
     raise SystemExit(f"set AGENT to one of {sorted(config['agents'])}")
-CLI = config["agents"][AGENT]["cmd"]
+# VR_AGENT_CMD: another agent command (run_deepseek_bare_sample.sh sets the bare sandbox); default config.yaml.
+CLI = os.environ.get("VR_AGENT_CMD") or config["agents"][AGENT]["cmd"]
 MODEL = config["agents"][AGENT]["model"]
 
 # One output file and one trace directory per agent (and per TAG), so the
