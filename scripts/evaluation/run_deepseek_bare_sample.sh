@@ -36,7 +36,13 @@ done
 (( ${#picked[@]} )) || { echo "Give one or more --index" >&2; exit 2; }
 # Either key: DEEPSEEK_API_KEY (DeepSeek's API) or OPENROUTER_API_KEY (same model via OpenRouter; see
 # inference/llm_route.py and openrouter.patch.yml).
-[[ -n "${DEEPSEEK_API_KEY:-}${OPENROUTER_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY or OPENROUTER_API_KEY first" >&2; exit 2; }
+if [[ "${VR_LLM_ROUTE:-}" == kaggle ]]; then
+  [[ -n "${MODEL_PROXY_API_KEY:-}" && -n "${MODEL_PROXY_URL:-}" ]] || { echo "VR_LLM_ROUTE=kaggle: export MODEL_PROXY_URL and MODEL_PROXY_API_KEY first" >&2; exit 2; }
+elif [[ "${VR_LLM_ROUTE:-}" == openai ]]; then
+  [[ -n "${OPENAI_API_KEY:-}" ]] || { echo "VR_LLM_ROUTE=openai: export OPENAI_API_KEY first" >&2; exit 2; }
+else
+  [[ -n "${DEEPSEEK_API_KEY:-}${OPENROUTER_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY or OPENROUTER_API_KEY first" >&2; exit 2; }
+fi
 
 export PATH="${DSH_BIN_DIR:-/scratch/gpfs/KARTHIKN/dl3533/conda/envs/dsh/bin}:$PATH"
 unset VIDEO TASKS QGREP LIMIT DEEPSEEK_VIDEO_TOOLS VR_DEEPSEEK_PATCH VR_STAGE_OUT VR_PROMPT_EXTRA_FILE
