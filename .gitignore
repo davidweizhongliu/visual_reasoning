@@ -112,3 +112,6 @@ vt_out/
 harness/agent-env/
 harness/.agent_bin/
 /runs/
+# harness prompt texts are code
+!harness/*.txt
+!harness/agent/*.txt
