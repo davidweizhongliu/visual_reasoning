@@ -72,7 +72,15 @@ def transcribe(path):
                                             cpu_threads=int(os.environ.get('VT_CPU_THREADS', '8')),
                                             local_files_only=offline)
         name = f'{WHISPER_CPU_MODEL} (CPU)'
-    segs, info = model.transcribe(path, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+    # Decode the audio with ffmpeg (16 kHz mono float32) instead of faster-whisper's PyAV path, whose API changes
+    # between PyAV releases (PyAV 19 dropped an argument faster-whisper 1.2 passes).
+    import numpy as np
+    raw = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '16000',
+                          '-f', 'f32le', '-'], capture_output=True, check=True).stdout
+    audio = np.frombuffer(raw, np.float32)
+    if audio.size == 0:
+        return [], dict(model=name, language=None, language_probability=0.0, note='no decodable audio')
+    segs, info = model.transcribe(audio, beam_size=1, vad_filter=True, condition_on_previous_text=False)
     lines = [dict(start=round(s.start, 2), end=round(s.end, 2), text=s.text.strip()) for s in segs if s.text.strip()]
     return lines, dict(model=name, language=info.language, language_probability=round(info.language_probability, 2))
 

@@ -15,6 +15,16 @@ index = ["faster-whisper>=1.1"]
 depth = ["torch>=2.3", "transformers>=4.45"]
 all = ["faster-whisper>=1.1", "torch>=2.3", "transformers>=4.45"]
 
+# PyTorch from the CUDA 12.8 wheel index: the default PyPI wheels are built for CUDA 13 and need a newer driver
+# (keen-fermi's driver supports 12.8, so they fell back to CPU). Override with UV_INDEX if a machine needs another build.
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
 [project.scripts]
 vt = "vtools.cli:main"
 
