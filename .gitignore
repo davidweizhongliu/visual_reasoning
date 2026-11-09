@@ -109,3 +109,6 @@ tools/*/*_track_cache/
 harness/.venv/
 vt_out/
 *.egg-info/
+harness/agent-env/
+harness/.agent_bin/
+/runs/

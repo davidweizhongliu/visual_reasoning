@@ -6,6 +6,7 @@ requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26",
   "pillow>=10",
+  "zstandard>=0.22",     # run_eval.py: decompress the agent's session log into the trace
 ]
 
 [project.optional-dependencies]

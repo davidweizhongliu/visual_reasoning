@@ -51,7 +51,33 @@ Settings: `VT_CACHE` (index cache; the runner uses `<root>/vt_cache`), `VT_WHISP
 | `vt depth VIDEO --at T --box ... --point ...` | relative nearness of boxes/points |
 | `vt index build\|search\|scene\|transcript\|overview VIDEO ...` | transcript + scene index for long videos |
 
-## Running an evaluation
+## Running an evaluation (any machine: `run_eval.py`)
+
+One-time machine setup (agent environment, Whisper and depth models, the pinned agent CLI, HSS and Video-Index):
+
+```bash
+bash harness/setup_remote.sh          # SKIP_DATA=1 to skip the dataset downloads
+```
+
+Then, with the DeepSeek key in `~/.secrets/deepseek.env` (mode 600):
+
+```bash
+source ~/.secrets/deepseek.env
+cd harness
+.venv/bin/python run_eval.py --dataset ../datasets/hss --name hss44_bare_01   --workers 8 --index 2 --index 3 ...
+.venv/bin/python run_eval.py --dataset ../datasets/hss --name hss44_vtools_01 --workers 8 --vtools --index 2 --index 3 ...
+```
+
+`run_eval.py` reproduces the Della bare baseline exactly (prompt verified identical on 40 Video-Index questions; same
+dsh 0.2.1-rc.2, headless profile, web tools off, 3600 s). `--vtools` adds only `vt` on PATH and
+`prompt_vtools.txt`, and pre-builds the index for videos over 10 minutes. Each agent runs in bubblewrap with its own PID
+namespace (no orphaned agents) and with the dataset, all run folders except its workspace, `~/.secrets` and Hugging
+Face dataset caches hidden. Results: `runs/<name>/predictions.jsonl` (closed-form answers are scored; open HSS answers
+need the rubric judge, `scripts/evaluation/grading/grade_hss.py`) and `runs/<name>/traces/q<N>/` (prompt, stdout,
+stderr, full session log, any vt images). Rerunning a name resumes. Frozen HSS-44 indices:
+`scripts/evaluation/frozen_samples/hss_video44.json`.
+
+## Running on Della (old runner)
 
 Bare vs bare + tools differ only in `--vtools` (same model, prompt and sandbox; the tools paragraph is
 `prompt_vtools.txt`):
