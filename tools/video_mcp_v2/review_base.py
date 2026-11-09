@@ -232,7 +232,7 @@ def api_worker():
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             raise ValueError('Reviewer endpoint redirect refused')
-    with urllib.request.build_opener(NoRedirect).open(request, timeout=110) as response:
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=1800) as response:
         sys.stdout.write(response.read().decode())
 
 
@@ -267,7 +267,7 @@ def review_candidate(workspace, digest, question, check, trace_dir, attempt, env
         request = make_request(packet, workspace, result['model'])
         if not env.get('DEEPSEEK_API_KEY'):
             raise ValueError('DEEPSEEK_API_KEY is required for logic review')
-        budget = min(120., deadline-time.monotonic())
+        budget = deadline-time.monotonic()   # only the shared answer deadline bounds a review call
         if budget <= 0:
             raise TimeoutError('Shared evaluation deadline exhausted')
         process = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--api-worker'],

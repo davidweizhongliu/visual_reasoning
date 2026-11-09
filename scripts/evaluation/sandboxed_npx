@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs the agent CLI (npx @deepseek-ai/dsh ...) inside a bubblewrap mount namespace in which every file that
+# holds or quotes gold answers is hidden: datasets (and their Hugging Face cache copies), every prediction,
+# grade and summary file, each question's pipeline.json and answer/ folder, analysis notes, project docs that
+# quote results, and the operator's Claude notes and scratchpads. Everything else (tools, venvs, models, the
+# copied video, research cache, model outputs) stays visible and writable as before. The evaluator itself
+# runs outside and still reads the answers for grading. config.yaml agents.deepseek.cmd points here.
+#   VR_SANDBOX_CHECK=1 sandboxed_npx bash -c '...'   runs the given command (not npx) in the same sandbox
+set -euo pipefail
+root=/scratch/gpfs/KARTHIKN/dl3533
+repo=$root/visual_reasoning
+results=$repo/scripts/evaluation/results
+args=(--dev-bind / / --die-with-parent)
+declare -A hidden=()   # real paths already hidden (symlinked locations resolve to one target)
+hide_dir()  { [[ -d "$1" ]] || return 0; local r; r=$(realpath "$1"); [[ -n "${hidden[$r]:-}" ]] && return 0
+              hidden[$r]=1; args+=(--tmpfs "$r"); }
+hide_file() { [[ -f "$1" ]] || return 0; local r; r=$(realpath "$1"); [[ -n "${hidden[$r]:-}" ]] && return 0
+              hidden[$r]=1; args+=(--ro-bind /dev/null "$r"); }
+
+hide_dir "$repo/datasets"
+hide_dir "$repo/question_harnesses"
+hide_dir "$repo/tools/run_archives"
+hide_dir "$repo/scripts/evaluation/docs"
+for d in "$root"/hf_cache/hub/datasets--* "$HOME"/.cache/huggingface/hub/datasets--*; do hide_dir "$d"; done
+hide_dir "$HOME/.claude"
+hide_dir "$HOME/.secrets"   # API tokens for the harness routes (e.g. kaggle_proxy.env)
+hide_dir "$root/remote_imports"   # downloaded run traces (Video-Index questions and gold answers)
+hide_dir "$root/.uv/tmp"
+for f in "$repo"/PROJECT_OVERVIEW.md "$repo"/*.log "$results"/*.jsonl; do hide_file "$f"; done
+# results/: everything is blanked except the research cache (minus snapshots) and, by allow-list, each
+# expanding question's own stage folder results/expanded/agent_traces/<base>/q<N>/, re-attached read-write
+# without its answer/ folder, pipeline.json and grade logs. Runs, traces, grades and files written after the
+# agent starts stay invisible to it (they land in the blanked tree).
+for d in "$results"/*/; do
+  [[ "$(basename "$d")" == research_cache ]] || hide_dir "${d%/}"
+done
+hide_dir "$results/research_cache/backups"
+hide_dir "$results/research_cache/quarantine"
+for q in "$results"/expanded/agent_traces/*/q[0-9]*/; do
+  q=${q%/}
+  args+=(--bind "$q" "$q")
+  for p in "$q"/answer "$q"/label_pass "$q"/pipeline.json "$q"/grade_*.log "$q"/answer.log; do
+    if [[ -d "$p" ]]; then args+=(--tmpfs "$p"); elif [[ -f "$p" ]]; then args+=(--ro-bind /dev/null "$p"); fi
+  done
+done
+
+if [[ -n "${VR_SANDBOX_CHECK:-}" ]]; then exec bwrap "${args[@]}" -- "$@"; fi
+exec bwrap "${args[@]}" -- npx "$@"

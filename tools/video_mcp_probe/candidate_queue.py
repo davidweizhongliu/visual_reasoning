@@ -52,6 +52,10 @@ class CandidateQueue:
             leads = draft.setdefault('discovery_leads', [])
             lead_names = {normalized_name(l['name']) for l in leads}
             for candidate in candidates:
+                malformed = [r for r in candidate.requirement_ids if not re.fullmatch(r'R[0-9]+', r)]
+                if malformed:
+                    raise ValueError(f'Requirement IDs must be R1, R2, ... (not {malformed}); give the draft\'s '
+                                     'requirements R-number IDs with probe_report_patch first')
                 if not normalized_name(candidate.name) or not set(candidate.requirement_ids) <= requirements:
                     raise ValueError('Candidate needs a model name and known requirement IDs')
                 if any(not normalized_name(alias) for alias in candidate.aliases):

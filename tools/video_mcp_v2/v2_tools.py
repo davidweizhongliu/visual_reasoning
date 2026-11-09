@@ -121,7 +121,8 @@ def register_tools(server, inspector, evidence):
     def submit_evidence_answer(video_path:str,derivation:str,coverage:str,operation:str='manual',
         event_ids:list[str]|None=None,answer:str|None=None,observation_ids:list[str]|None=None,
         confidence:str='low',unresolved_event_ids:list[str]|None=None,no_further_check_reason:str='',
-        revision_reason:str='',alternate_answers:list[dict]|None=None,count_summary:dict|None=None)->dict:
+        revision_reason:str='',alternate_answers:list[dict]|None=None,count_summary:dict|None=None,
+        answer_option:str|None=None,option_text:str='')->dict:
         """Derive the answer. operation=count/count_estimate/sum/mean/difference/ratio/manual.
         count computes occurrences for count_unit=events, or unique linked entities for
         count_unit=entities. Entity counts require registered IDs and justified same/different
@@ -144,9 +145,13 @@ def register_tools(server, inspector, evidence):
         and ratio use two ordered event values. MCQ/open use manual answer. Explain source coverage,
         missing intervals and inference. Confidence=low/medium/high. Ambiguity variants are recorded
         separately; they do not change the benchmark key. Explain answer/basis revisions.
+        Multiple-choice question whose options are numbers (e.g. "(E) Five times"): compute the value as
+        usual and also pass answer_option (the letter) and option_text (that option as written); the
+        option must state the computed number, and the returned final line is the letter.
         """
         return events.submit(video_path,derivation,coverage,operation,event_ids,answer,
-            observation_ids,confidence,unresolved_event_ids,no_further_check_reason,revision_reason,alternate_answers,count_summary)
+            observation_ids,confidence,unresolved_event_ids,no_further_check_reason,revision_reason,alternate_answers,count_summary,
+            answer_option,option_text)
 
     @server.tool()
     def track_query(video_path:str,results_path:str,track_id:str,operation:str='kinematics',

@@ -79,14 +79,14 @@ def excerpt(text, m, width=110):
 
 def audit_session(path, question_text):
     stage = ('research' if '/research/' in path else 'download' if '/downloads/' in path
-             else 'inference' if '/inference/' in path else 'answer')
+             else 'inference' if '/inference/' in path else 'build' if '/builds/' in path else 'answer')
     calls, results, texts = parse(path)
     fails, reviews = [], []
     words = re.findall(r'[A-Za-z]{4,}', question_text or '')[:40]
     phrases = {' '.join(words[i:i + 6]).lower() for i in range(max(0, len(words) - 5))}
     for name, args in calls.values():
         shell = re.search(r'bash|shell|exec|command|run', name, re.I)
-        if stage == 'answer' or shell:
+        if stage in ('answer', 'build') or shell:   # v4 build stage: as strict as answering
             m = NETWORK.search(args)
             if m and not (stage != 'answer' and not shell):
                 fails.append(f'network [{name}] ' + excerpt(args, m))
@@ -132,6 +132,19 @@ def main():
             entry['calls'] += ncalls
             entry['fail'] += [f'{stage}: {f}' for f in fails]
             entry['review'] += [f'{stage}: {r}' for r in reviews]
+        # v4: the build stage's saved scripts and outputs, scanned directly as well as through their tool calls.
+        for path in sorted(glob.glob(f'{folder}/**/builds/**/script.py', recursive=True)
+                           + glob.glob(f'{folder}/**/builds/**/measurement.json', recursive=True)):
+            m = re.search(r'/q(\d{1,4})/|/(\d{4})_[0-9a-f]{12}/', path)
+            index = int(next(g for g in m.groups() if g)) if m else None
+            entry = verdicts.setdefault(str(index), dict(sessions=0, calls=0, fail=[], review=[]))
+            text = Path(path).read_text(errors='ignore')
+            checks = ((('network', NETWORK), ('forbidden path', FORBIDDEN)) if path.endswith('.py') else
+                      (('dataset field', DATASET_FIELDS), ('grade field', GRADE_FIELDS), ('forbidden path', FORBIDDEN)))
+            for label, rx in checks:
+                hit = rx.search(text)
+                if hit:
+                    entry['fail'].append(f'build: {label} in {Path(path).name} ' + excerpt(text, hit))
         for entry in verdicts.values():
             entry['verdict'] = 'fail' if entry['fail'] else 'review' if entry['review'] else 'clean'
         (folder / 'audit.json').write_text(json.dumps(verdicts, indent=1) + '\n')

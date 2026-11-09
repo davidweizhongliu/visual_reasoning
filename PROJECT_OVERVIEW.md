@@ -1,10 +1,11 @@
 # Adaptive VideoQA: project overview and handoff
 
-Updated October 30, 2026 (America/New_York). This document summarizes the project's
+Updated November 8, 2026 (America/New_York). This document summarizes the project's
 goal, policies, architecture, measured results, and the changes made between
-October 22 and 30. It is a handoff, not a verbatim transcript. It does not claim that
-the dynamic pipeline has reached its accuracy goal; see the results section for what
-has actually been measured.
+October 22 and November 8. It is a handoff, not a verbatim transcript. It does not claim that
+the dynamic pipeline has reached its accuracy goal; see the results sections for what
+has actually been measured. The newest design state (v5 → v8, label audit, dev sets) is in
+"Changes and experiments November 3–8"; "Current state" and "Next steps" at the end are current.
 
 ## Goal and research thesis
 
@@ -983,6 +984,284 @@ still detects no ball (blocked), BoT-SORT useful.
   only). Best published agent (Opus 5.5) 46.7%. Needs a manifest converter, long-video
   handling and an audio/transcription tool before use.
 
+## Changes and experiments October 31 – November 2 (train-77 coverage, per-question harnesses, Video-Index, portability)
+
+No gold answers or operator diagnostics are written here (some answer stages could read this file; see Integrity).
+Per-question status, reviewed traces and diagnostics live in `results/analysis/train77_coverage.md`,
+`results/analysis/train77_trace_reviews.md` (hidden from agents by the sandbox) and the operator's scratch notes.
+
+### Goal and rules (operator)
+
+- **Train-77 coverage goal:** every question answered by a configuration that is right in ≥2 runs with traces the
+  operator confirms as faithful, with no leakage. Overfitting tools and workflow to train-77 is allowed; explicit
+  hardcoded values/thresholds are not. Per-question harnesses are frozen once they solve a question
+  (`MANIFEST.md`) and are meant to be merged into one harness later. MCQ elimination among options is acceptable.
+- **Video-Index v1.1 is the test set:** logistics fixes only. Exception ruled by the operator (2026-11-02): the v2
+  research change below implements the originally intended design and may be used there without a caveat.
+- **Only plain bare runs count as "bare"** (`results/deepseek_results/agent_predictions_deepseek.jsonl`,
+  `expanded/agent_traces/train77_*_bare_t*`, `train77_mcq_bare_02`). `deepseek_results/*_webon*` (web access ON;
+  14 rows mention looking answers up), `*_mixed`, `_superseded/` and `*_protocol_bare_*` (sheet-protocol arm) never do.
+
+### Coverage (2026-11-02): 37/77 confirmed
+
+- **13 from per-question harnesses** (≥2 correct runs, reviewed): Q7 `bouldering_v8`; Q57 `table_tennis_v1`;
+  Q58 `tennis_v5`; Q61–63 `tennis_v3`; Q65–68 `tennis_bounce_v1`; Q71 `tilt_box_v1`; Q77 `trace_back_v1`.
+- **24 from plain bare runs:** Q26, Q29, Q40, Q76 with ≥2 runs; 20 single-run (Q17, Q18, Q22, Q24, Q25, Q33, Q38,
+  Q39, Q42, Q44, Q45, Q47, Q49, Q50, Q52–56, Q70, Q72). A second plain-bare batch (`train77_bare_second_01`, 24
+  questions incl. Q10, Q23, Q30) is queued.
+- **Correction (2026-11-02):** ten "2 of 2 bare" claims had counted a web-on/mixed row as the second run, and Q23/Q30
+  had been covered from web-on traces while the plain bare run was wrong. Both corrected; coverage went 39 → 37. All
+  remaining bare reviews were checked against the plain run's own text.
+- Remaining: 18 exact-but-unreviewed (Q41/Q43 await an operator call), Q73/Q75 exact only in volleyball harness runs,
+  Q1/Q20/Q21 reviewed and ruled out, 18 never exact (basketball Q2/Q3, book, bouldering Q6, boxing, carousel Q9/Q11,
+  coffee, cube, eating contest Q19, horse rank Q27, lego Q31/Q32, matryoshka, soccer goals Q51, tennis Q59/Q64,
+  volleyball Q74).
+
+### Per-question harnesses added or extended (`tools/video_mcp_workflow_*`, launchers `run_deepseek_workflow_*.sh`)
+
+- `trace_back_v1` (trace an object back to its origin with identity checks at crossings/forks); the docstring
+  example that had leaked an answer was neutralised before the counted reruns.
+- `tennis_bounce_v1` (`bounce_ledger`): court homography from the four outer corners (`court.py`), zones by the rules
+  (a line is in), uncertainty measured from the court fit, ball size and timing (no tuned tolerance); uncertain
+  bounces resolved from play continuing.
+- `tilt_box_v1` (`tilt_ledger`, frozen): box pose per frame from its SAM3 mask (`box.py`: roll from the outline's
+  bottom edge, pitch from the min-area-rectangle shape), candidates = excursions whose prominence exceeds the rest
+  spread; ball corner computed from the recorded lower edges in camera terms.
+- `volleyball_contact_v1` → `v4`, `v4b`, `v4c` (`contact_ledger`): WASB-SBDT volleyball ball track (CPU, cached) with
+  direction-change candidates against measured track noise plus gap candidates; SAM3 person tracks linked to a
+  player registry; reach measured relative to each player's own size; touch view and `others_not_touching` whenever
+  several people (tracked, broken-track or untracked) are within reach; rally structure (end contact required,
+  ≤3 hits, alternation, net side from agent-marked floor points); v4 adds block evidence when the ball path is
+  unmeasurable, a travel-time check for successive touches by different players, and evidence to dismiss a
+  measured-turn candidate. v4b/v4c test neutral vs removed "decoy" wording (a general hint the operator flagged).
+  Q74 has been wrong in every version so far.
+- `eating_contest_v1/v2` (person events per contestant).
+- Run-output folders of superseded harness runs were deleted; evidence for cited runs is in
+  `results/analysis/*_evidence/` and `*_validation/`.
+
+### Expanding harness: Video-Index diagnosis, then v2/v3 on train-77
+
+- Video-Index half 1 (Della) tied bare on its first questions. Traces showed research choosing redundant (Whisper),
+  general (7B VLMs) or off-target models, the answer stage using prepared models in 2/18 questions, and two inference
+  adapters feeding the answer options to a small VLM. Half 2 (remote) is invalid: every model build failed on DNS
+  (see Portability). Stopping both halves was recommended; operator decision pending.
+- **v2 research** (`tools/video_mcp_probe_ranked_v2`, `run_deepseek_full_sample_v2.sh`; download/inference/answer
+  live): research first states the observations that decide the answer and marks each as visible to the answering
+  agent or needing a specialised model; the inventory includes the answerer's own vision, shell and (Video-Index)
+  speech; no ASR or general VLM selections. Operator: this is the intended design (memory `harness-workflow-vision`).
+  Bug found and fixed (process-local, v2/v3 research servers): stage checks rejected the new capability IDs.
+- **v3** (v2 + "hairline evidence" research guidance + every prepared model shown in the answer prompt with a duty
+  to engage + per-model tools + sandboxed answer stage): worse (4/9 vs v2 6/10); the engagement duty anchored the agent
+  on noisy model outputs (Q28, Q69 regressions). Not pursued.
+- Results so far: original 10 (`train77_rs10_*`): v2 6/10 vs plain bare 5/10; fresh 10 (seed 20261103,
+  `train77_fresh10_v2_a`, not used for any design): 4/7 finished vs bare 3/7. Pattern: MCQs right, numeric counts
+  undercounted. Both sets were selected on bare's result, so a fresh bare run on the same questions is needed before
+  claiming a lift.
+- Built but not wired: an inference-stage guard that rejects adapters containing the answer options
+  (`tools/video_mcp_inference_v2/option_guard.py`).
+
+### Integrity
+
+- **Answer stages using harness tools were not sandboxed:** `config_v2.yaml` sets `agents.deepseek.cmd: npx`, and every
+  `agent_evaluation_v2*` evaluator (expanding answer stage and all workflow harnesses) loads it; only bare runs and the
+  expanding research/download/inference stages used `sandboxed_npx`. Audits of all 376 current harness/answer
+  sessions found no reads of answer-bearing files. The v3 answer stage enforces the sandbox. Switching
+  `config_v2.yaml` to `sandboxed_npx` needs one end-to-end harness test first (operator decision pending).
+- Volleyball docstrings: a real track id from the test clip used as an example was replaced in v4 (`person:N`).
+
+### Portability (branch `portable`, worktree `visual_reasoning_portable`)
+
+- `scripts/setup/relocate.py` (rewrite Della's site root), `setup_site.sh` (venvs, conda envs, agent Python with Della's
+  Anaconda package set `env/requirements-agent-python.txt`, Whisper, checkpoints and dataset at pinned revisions),
+  `check_site.sh` (paths, envs, sandbox, GPU, network, builder-sandbox DNS); `SETUP.md` section 6.
+- Hosts without Slurm: `VR_GPU_QUEUE=local` and 4 GPU slots; frozen halves `scripts/evaluation/vidx_rest_halves.json`.
+- Fixed there: the `.gitignore` `*.txt` rule hid every prompt/protocol file (exception added); the model builder's
+  sandbox lost DNS on systemd-resolved hosts and dropped proxies (mounts the resolver's target, passes proxy vars).
+- The expanding pipeline writes the shared research cache; the two halves' caches diverge and need a merge through the
+  library's publish functions (or a separate Video-Index cache) before anything is committed.
+
+### Housekeeping
+
+- File count 1.8M → 1.6M (SAM3 job folders older than 24 h deleted). Finished model-job builds (~664k files) are kept
+  pending an operator decision. Session-control note: identify Claude processes by process name and parent chain only.
+
+### Next steps (from this session)
+
+1. Plain-bare second-run batch (`train77_bare_second_01`) → audit → confirm two-run coverage; review Q10, Q23, Q30.
+2. Volleyball v4b/v4c results (Q73–75); if Q74 still fails in both runs, treat the clip as at the visibility limit.
+3. Bouldering Q6 with `bouldering_v8` undercounts (11, 12): needs a per-hold diagnostic, then `bouldering_v9`.
+4. `tennis_v7 --blind` on Q60/Q64 (never run); v2 expanding on Q59.
+5. Finish `train77_fresh10_v2_a` (resume Q22) and run fresh plain bare on both 10-question sets.
+6. Remaining never-exact questions: carousel, coffee, soccer goal-line, basketball possession ledger (diagnostic saved).
+7. Decide: sandboxed `config_v2.yaml`; Video-Index halves (stop or rerun with v2 later); research-cache merge.
+
+## Changes and experiments November 3–8 (v5 → v8 on Video-Index, label audit, dev sets)
+
+### Datasets and roles (operator decisions)
+
+- **Video-Index v1.1 = test set** (150 questions, 36 source benchmarks; `datasets/video_index_v1_1`). Logistics
+  fixes only. On 2026-11-07 the operator relaxed this for the v7/v8 work: diagnosing Video-Index traces is allowed,
+  but every resulting harness change must stay general (no benchmark wording, examples or tasks).
+- **HSS (Humanity's Sixth Sense, Scale AI) = development set for v7+** (`datasets/hss`, built by
+  `scripts/evaluation/prepare_hss.py` from `ScaleAI/HSS` @ `9add42c`, MIT): the 234 video items, open-ended, graded by
+  rubric (a task passes only if every criterion is met; `grading/grade_hss.py`, judge backends `kaggle` =
+  Gemini-4-Argon via the Kaggle proxy, or `anthropic` = Claude Opus 5 as in the paper). New answer type `open` in both
+  evaluators (prompt-only change; Video-Index/VSTAT prompts are byte-identical). Frozen probe sample
+  `frozen_samples/hss_video44.json` (4 per subdomain, seed 20261108). Five HSS videos are truncated/corrupt **in the
+  release itself** (q79, q80, q93, q101, q179).
+- **Long-video dev set (planned): LVBench** (103 videos ≥ 30 min, avg 68 min, 1,549 MCQs, per-question
+  `time_reference`; CC-BY-NC-SA-4.0 research-only; YouTube IDs). Must be checked against Video-MME, Video-MME-v2 and
+  HLV-1K YouTube IDs before use. CG-Bench is the fallback. Video-MME itself is excluded (a Video-Index source).
+- Other dev sets added: VSTAT 50 held-out MCQs (`frozen_samples/vstat_mcq50.json`), SVCBench (streaming counting,
+  `prepare_svcbench.py`, `grading/grade_svcbench.py`; simulated E1-Action labels count off-screen collisions).
+
+### v5 (expanding harness) on Video-Index and why it ties bare
+
+- v5 = research (assess → discover → verify → filter, ≤ 3 shortlisted models) → downloads → inference → built tools →
+  answer with the full 12.9k answering guidance, a research brief in the prompt, the required evidence ledger
+  (question_contract → record_observation → resolve_event_candidate → submit_evidence_answer) and an evidence gate.
+- Full run vs bare DeepSeek (143 scored): 32 vs 32. They disagree on 26 questions: 13 v5 gains, 13 v5 losses
+  (`/scratch/gpfs/KARTHIKN/dl3533/remote_imports/vidx_v5_vs_bare_disagreements.md`, with traces).
+- **Tool use across all 148 v5 answer traces:** ledger 147 (prompt-required), built tools 47, prepared models 30,
+  SAM3 5, D4RT 0, track_query 0, actor/identity 0, motion/contact/settled/periodicity tools 1. The fixed tracking tools
+  were built for VSTAT counting and are essentially unused on Video-Index.
+- **Loss diagnosis (13):** the research brief caused ~11 — research named things wrongly from its own viewing
+  ("lime maxi dress" for pants q33, "clown" q142, "patterned trousers" q61) or set strict per-option rules ("only if
+  gross at native scale" q97, "note the qualification" q71, "occlusion is not exit" q67). q95/q111 came from the
+  ledger's option-by-option rejection. Repair turns never changed an answer; v5 never held the gold and switched away.
+- **Gain diagnosis (13):** general checking discipline and brief *plans*, not model outputs: per-option checks (q32),
+  a decision rule fixed in advance (q31, "main topic = bulk of the exchange"), listing every interval (q89), full-clip
+  sweeps at legible resolution (q76 fox), close crops of the named characters (q135), OCR across the clip (q58), a
+  brief pointer to a moment (q57). q34/q46 look like noise. Built tools were never decisive; models decided ~10
+  questions, 3 correctly (q34 YOLO boxes only, q58 PaddleOCR).
+
+### Label audit (Video-Index; memory `videoindex-contested-labels`)
+
+Checked against each source release by video hash and against the frames:
+- **Wrong or ambiguous gold:** q66 (pen never fully hidden; 2 frames of motion blur at 3.7 s), q67 (static camera,
+  magnets only occluded; the template wording "Does magnets … leave" is ambiguous — a lower-door magnet reading was
+  considered and rejected by v5), q68 (the stem-joined cherries visibly separate at ~2.4 s and 3.8–4.3 s; gold says
+  "always in contact"), q115 (UrbanVideo-Bench: B and E both correct), q130 (drone route; "should execute" vs flown).
+- **Gold confirmed correct after a close look:** q33 (S-EMBER: the 3:23–3:27 yellow-green garment is wide-leg pants,
+  clip hanger on a waistband, two legs — v5 called it a dress).
+- Clean disagreement set after the audit: **8 gains** (q31, q32, q57, q58, q76, q84, q89, q135) vs **8 losses**
+  (q33, q61, q71, q79, q90, q94, q95, q142); q97/q111 have loose golds, q8 is AoTBench. v5's real effect over bare is
+  about zero net. Report harness comparisons with and without the contested items.
+
+### v6, v7, v8 (answering-stage variants; research/downloads/inference/builds unchanged)
+
+- **v6** (`run_deepseek_full_sample_v6.sh`): evidence gate off, brief = prepared tools only, general answering
+  guidance. GPT-5.6 Sol (Kaggle proxy, max effort) on the 37 measure questions: v6 12/36 vs bare GPT 12/37; research
+  chose no model in 29/37; model outputs were read in 4 questions, all wrong.
+- **v7** (`run_deepseek_full_sample_v7.sh`, `VR_ANSWER_GUIDANCE=tools`, `VR_RESEARCH_BRIEF=tools`): v5's guidance
+  moved word for word out of the prompt into **procedure tools** the agent calls (`procedure_counting`,
+  `_contact_attribution`, `_evidence_ledger`, `_external_models`), prompt ~1.2–2.5k chars. `VR_PROCEDURE_SET`:
+  `v5`; `measure` (+ find_occurrences, state_timeline, motion_measurement, option_check, inventory, text_timeline);
+  `plan` (+ measurement_plan: the agent writes its own brief); `inspect` (= measure + `video_referent_view`,
+  `video_compare_extent`, procedure_spatial_relations). Code: `tools/video_mcp_expanded_v5/tracking_workflow.py`
+  (PROCEDURES, TRIGGERS, HIDDEN_TOOLS), `server.py`, `referent_view.py`.
+  - v7a (optional procedures): the agent called **no** procedure in any question → integrated "trigger" design: the
+    prompt says to choose and call matching procedures FIRST, each tool description states when it applies, one
+    worked example, and the 22 tools v5 never used are hidden (31–40 tools instead of 61).
+  - Results (DeepSeek, disagreement 26): v7a 1/8 (kept q31 only), v7b 0/3 (procedures now called but not followed:
+    q31 let one vivid moment decide and recalled the film's script from memory; q32 read "after" as "caused by").
+    Both stopped. **Lesson:** v5's gains came from content that was *binding* (brief decision rules/pointers,
+    required ledger); optional procedures lose them.
+- **v8** (`run_deepseek_full_sample_v8.sh`, `VR_RESEARCH_BRIEF=sanitized`): **v5 unchanged except the brief**, which
+  is rewritten by the run's own model (no video, no answer; `inference/brief_sanitizer.py`) to remove research's
+  *verdicts* — what things are/look like/do, option pass/fail conditions, answer guesses — and keep its *plan*: what
+  decides the answer, the decision rule in the question's terms, times/places to inspect, find-all-candidates,
+  alternative readings, measurement routes, prepared tools. Header adds "establish those from the frames yourself".
+  Rewrites are cached with the original in `results/brief_sanitize_cache/<tag>/` (agent-hidden). Tested on three v5
+  briefs: q31's decision rule kept, q33's "dress" claims 4 → 0, q142's "clown" 21 → 1 (a detector search term).
+  Target: keep the 8 clean gains, fix the brief-caused losses; q95/q111 (ledger) are not addressed.
+
+### inspect2: the HSS-44 fixes (2026-11-08)
+
+- `VR_PROCEDURE_SET=inspect2` with `run_deepseek_full_sample_v8.sh`: v8 + inspect plus fixes for the patterns in
+  `/scratch/gpfs/KARTHIKN/dl3533/reviews/hss44_failure_modes.md` (gold-bearing, outside the repo). New tools:
+  `video_activity_timeline` (every frame of a window, camera shift removed, ranked spikes with full-rate strips; CPU,
+  seconds), `video_people_map` (numbered people via transformers SAM3, motion against the local background, box-height
+  changes, ViTPose facing at >= 40 px; GPU, 1-2 min), and a hypothesis ledger (`record_hypothesis`, `check_hypothesis`,
+  `resolve_hypothesis`): a candidate can be rejected only after a full-rate look at its own window, and
+  `submit_evidence_answer` refuses while any is open. New question kinds `viewpoint` and `intent` with procedures; every
+  procedure says not to reason about how the question was generated. Plain v5/v8 and inspect prompts are unchanged.
+
+### Repeat runs: the v5-vs-bare disagreements were mostly run-to-run noise (2026-11-08)
+
+- Second bare run on the 26 disagreements (`vidx_disagree26_bare_02`, OpenRouter): 8/26 vs the first run's 13 on the
+  same questions (regression to the mean); 7 of 26 flip between bare runs.
+- v5 rerun on the 13 "stable" disagreements (`vidx_stable13_v5_deepseek_02`: 8 v5 gains, 5 v5 losses, after the label
+  audit and the two bare runs): **reproduces only 2/8 gains** (q58 OCR street names, q76 full-clip legible sweep) and
+  gets **all 5 "losses" right** (like bare). Total 7/13 vs bare 5/13 (both bare runs) vs v5 run 1 8/13.
+- Conclusion: one v5 run vs one bare run selected luck on both sides; per-question "gains/losses" stories from single
+  runs are not harness effects. The gains that reproduce are measurement-backed (OCR across the clip; a full-clip sweep
+  at legible resolution). v7/v8/v8+inspect comparisons on the disagreement set are equally single-run and inconclusive.
+- Method from now on: >= 2 runs per condition on question sets fixed before looking at results; report fixes of
+  questions bare never gets and breaks of questions bare always gets.
+- Second full bare run (`vidx_all150_bare_02`, DeepSeek, 2026-11-08): **35/150 (23.3%) vs run 1's 34/150**; 23 stable
+  right, 104 stable wrong, **23 flipped** (15%). Flipped: q7, 8, 27, 31, 33, 35, 39, 49, 52, 58, 67, 70, 78, 80, 91, 92,
+  94, 97, 113, 115, 132, 142, 146. On v5's run-1 claims: q76 is the only gain bare never gets (0/3) that v5 got twice;
+  q58 v5 2/2 vs bare 1/3; q31 is not a gain (bare 2/3); q32, q57, q84, q89, q135 bare 0/2-3 vs v5 1/2; every rerun
+  "loss" (q71, q79, q90, q94, q95) went right for v5 too.
+- Third v5 run on the seven candidate gains (`vidx_gain7_v5_deepseek_03`, fresh pre-Video-Index cache): v5 totals over
+  3 runs vs bare: **q58 3/3 vs 1/3, q76 3/3 vs 0/3, q32 2/3 vs 0/3** (reproducible gains); q57, q84, q89 1/3 vs 0/3 and
+  q135 1/3 vs 0/2 (not reproducible). q58's OCR differed every run: run 1 PaddleOCR prepared by research and queried,
+  run 2 no model (signs read by eye on upscaled crops), run 3 tesseract in the shell (research prepared a rotation
+  model, not OCR). The common factor is reading the signs along the whole route, not the OCR engine.
+- **No research, no brief** (`vidx_gain3_v5_noprep_deepseek_01/02`, `--prepare none`, same v5 answering): q58 0/2,
+  q32 0/2, q76 2/2 (traces flag answer-key reasoning on q76). So 2 of the 3 reliable gains need the brief's per-question
+  plan; q76 comes from the answering workflow. Model acquisition is needed for none. Decision (2026-11-08, with the
+  user): replace always-on research and model acquisition with a cheap planning step (the answering model writes the
+  plan: what decides the answer, where to look, what to check), keep acquisition on demand only.
+
+### HSS probe: bare DeepSeek on 44 (`hss44_bare_deepseek_01`)
+
+- 13/44 pass (29.5%), judged in-session by Claude (Opus 5.5) with `grade_hss.py`'s rules because the Kaggle token had
+  expired; verdicts and reasons in the run's `_hss_graded.jsonl`. Retrodiction 3/4; Alien Viewpoint, Change &
+  Consequence, Extrapolation, Mechanistic Causality and Theory of Mind 0/4 each. Later HSS runs must use the same judge.
+- Failure types (31): spatial/viewpoint geometry 11; missed the decisive moment 10, which splits into *did not find
+  the moment* (q89 gunshot smoke, q119 light switch, q220 doorbell; a search problem) and *found it but never
+  inspected the referent* (q3: a thin, low trailer behind the front-loader at 0:58–1:05 judged from a sliver; also
+  Video-Index q76, q33); physical intuition 4; fine visual detail 3; no answer (agents killed) 2.
+- Long-video subset: 11 questions over 5 min; HSS's evidence windows allow scoring search separately from answers
+  (`/scratch/gpfs/KARTHIKN/dl3533/reviews/hss44_long_video_search.md`).
+- **Failure-mode log (kept up to date): `/scratch/gpfs/KARTHIKN/dl3533/reviews/hss44_failure_modes.md`** — per-question
+  diagnoses (q3 referent never inspected; q7 reach borrowed from another pose; q8 static-pose physics; q20 image
+  adjacency taken as depth; q25 question presupposition over an observed support), the general fix for each, and test
+  status. Fixes: v8 + inspect (`VR_PROCEDURE_SET=inspect`): procedures bound to `question_contract` via
+  `question_kinds`, plus `video_referent_view`, `video_compare_extent`, `video_depth` (Depth Anything V2 Small,
+  Apache-2.0; research is told to frame spatial requirements in depth).
+
+### Tools designed or built this period
+
+- **Close inspection (built, set `inspect`):** `video_referent_view(text, start, end)` — SAM3 text prompt on a cut
+  segment, every instance shown as tight enlarged crops over time with outlines plus pixel extents;
+  `video_compare_extent(seconds, a, b, axis)` — two referents' extents and ratio at one moment (2D, stated).
+- **Long-video search (designed, not built):** a per-video index (shot boundaries, SigLIP 2 keyframe embeddings ~1 fps,
+  PaddleOCR text, Whisper transcript; all Apache/MIT) with `video_search(query)` returning ranked windows to verify
+  and `video_outline(start, end)`. Video-Index has 38 videos > 10 min (24 > 1 h, max 157 min); no dev set except HSS
+  (≤ 27 min) has long videos, hence LVBench.
+
+### Integrity, infrastructure, operations
+
+- Bare sandbox: hid `$HOME/.secrets` and `remote_imports`; fixed hiding DSH_HOME (sessions were not saved; bare runs
+  `svc156_bare_01` and the first `vidx_measure37_bare_gpt56sol_max` run are invalid). A bare HSS/Video-Index trace
+  noticed dataset-cache folder *names* on disk (not read): tighten the bare hide list.
+- Research: requirement-ID validation (`R[0-9]+`) in `report_draft.py`/`candidate_queue.py`; build stage accepts the
+  route's key (`llm_route.has_key()`, previously DeepSeek/OpenRouter only).
+- LLM routes (`inference/llm_route.py`): deepseek (default), openrouter, openai, kaggle (`MODEL_PROXY_*`; tokens expire,
+  file `~/.secrets/kaggle_proxy.env`); DeepSeek key file `~/.secrets/deepseek.env` (`.secrets` is hidden from all
+  sandboxes). Never echo either.
+- On 2026-11-07 23:03:02 every research stage of three concurrent runs was SIGKILLed at the same second (no OOM in
+  the cgroup); likely login-node policing under 3 × 10 parallel research agents. Use `--parallel ≤ 4` per run or a
+  compute allocation.
+- Stopping runs: select processes by TAG / VR_STAGE_OUT / VR_SANDBOX_QDIR or cwd, never by command line (memory
+  `stop-runs-by-env-not-cmdline`). File count: 783 unreferenced model-build job folders deleted (`video_mcp_inference/
+  jobs` 1.11M → 0.42M files).
+- Logs, imported traces and review files live outside the repo: `/scratch/gpfs/KARTHIKN/dl3533/remote_imports`,
+  `/scratch/gpfs/KARTHIKN/dl3533/reviews`.
+
 ## Configuration and operating notes
 
 - [Acquisition](scripts/evaluation/model_downloads.yaml): store
@@ -1016,47 +1295,42 @@ still detects no ball (blocked), BoT-SORT useful.
 
 ## Current state and next run
 
-As of October 30, ~00:30:
+As of November 8, 2026:
 
-- **Running:** the 77-question full expanded harness, 14k prompt, shell, `--parallel 4`
-  (tag `train77_full_shell_01`; folder `results/expanded/agent_traces/train77_full_shell_01/`;
-  2/77 done, ~15–17 h expected). Do not edit harness files while it runs. Restart/resume:
+- **Next run: v8 on the 26 v5-vs-bare disagreement questions** (DeepSeek; `source ~/.secrets/deepseek.env` first):
 
 ```bash
-cd /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning
-bash scripts/evaluation/run_deepseek_full_sample.sh --dataset datasets/fable_test_data --all \
-  --base train77_full_shell_01 --shell --parallel 4
+cd /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning && source ~/.secrets/deepseek.env && unset VR_LLM_ROUTE VR_LLM_MODEL VR_LLM_EFFORT && (
+set -euo pipefail
+base=vidx_disagree26_v8_deepseek_01
+cache=$PWD/scripts/evaluation/results/research_cache/$base
+python3 scripts/evaluation/prepare_research_cache_snapshot.py --destination "$cache"
+indices=(); for i in 66 68 84 89 130 31 32 34 46 57 58 76 135 8 67 115 33 61 94 95 71 79 90 97 111 142; do indices+=(--index "$i"); done
+VR_RESEARCH_CACHE_DIR="$cache" bash scripts/evaluation/run_deepseek_full_sample_v8.sh \
+  --dataset datasets/video_index_v1_1 --base "$base" --prepare full --shell --whisper --parallel 4 \
+  "${indices[@]}" 2>&1 | tee -a "$base.log"
+)
 ```
 
-- **After it finishes** (same research/model outputs, minimal prompt):
-  `bash scripts/evaluation/run_deepseek_answer_from_run.sh --from train77_full_shell_01
-  --base train77_full_minimal_shell_01 --shell --minimal`.
-- **Pending baselines** (`export TIMEOUT=3600` first; no GPU):
-  clean held-out bare `run_deepseek_bare_sample.sh --dataset datasets/vstat --base
-  vstat_mcq20b_bare_02 --index 451 … --index 1322` (indices in
-  `run_deepseek_vstat_mcq20b_full.sh`); bare DeepSeek on the 48 training numeric questions
-  (`--dataset datasets/fable_test_data --base train77_num_bare_01 --index …`).
-- Committed through `77846f3`. Everything from October 26–30 is **uncommitted**.
-- Per-run layout (new launchers): `results/expanded/agent_traces/<base>/q<index>/{research,
-  downloads,inference,answer}`, `logs/`, combined predictions and grades at the top.
+- Success criterion: right on the 8 clean gains and the 8 clean losses (see the label audit); report with and without
+  contested items, and audit the brief rewrites in `results/brief_sanitize_cache/`.
+- Stopped and superseded: v7a/v7b DeepSeek runs (`vidx_measure37_v7a_deepseek_01`, `vidx_disagree26_v7a_deepseek_01`,
+  `vidx_disagree26_v7b_deepseek_01`); GPT v7 runs were killed at 23:03 on 2026-11-07.
+- In test: `video_referent_view` end to end on HSS q3's trailer (set `inspect`).
+- Portable worktree holds all of the above uncommitted (sandbox hides, requirement-ID fix, build key check, open answer
+  type, HSS converter/grader, v7, v8, referent tools); the remote server needs a push before running v7/v8.
+- Per-run layout: `results/expanded/agent_traces/<base>/q<index>/{research,downloads,inference,builds,answer}`,
+  `logs/`, combined predictions and grades at the top.
 
 ## Next steps
 
-0. Finish the 77-question full run; compare question by question with the September bare
-   run (numeric MRA 50.8%) and Astra (72.7%). This decides whether the harness lifts a
-   weaker model on numeric questions. Then the minimal-prompt answer-only rerun.
-1. Ablation ladder the operator wants (a final version may be the minimal prompt for
-   generalization): bare → fixed tools + minimal prompt → expanded + minimal prompt, on the
-   held-out MCQs (have 15 and 16; bare_02 pending) and the 77 (fixed-minimal and bare
-   numeric runs pending). Repeat MCQ arms 2–3× (run-to-run spread is ±2/29).
-2. Post-run fixes: SAM3 output writing (overlays only where tools show them, faster mask
-   saves); test whether the ~600 s login-node kill is real and raise the 540 s cap if not;
-   `GITHUB_TOKEN` forwarding (operator edit); WASB basketball (confirm with the exact
-   `dataset_loader.py` preprocessing whether it is preprocessing or domain mismatch).
-3. Close the answer-file exposure (sandbox masking or grader-only answer keys) before any
-   held-out or Video-Index run with shell-enabled agents.
-4. Video-Index v1.1: manifest converter, long-video and audio handling, pilot on short
-   videos.
-5. Decide whether general VLMs may be research candidates; decide whether the minimal
-   profile keeps the evidence gate.
-6. Commit the October 26–30 changes.
+1. Run v8 on the disagreement 26; if it keeps the clean gains and fixes most clean losses, run it on all 150 and on
+   GPT-5.6 Sol (new Kaggle token needed).
+2. Finish testing the close-inspection tools (`inspect` set) on HSS q3 / Video-Index q76, q33 / HSS q181, q187; decide
+   whether they join v8.
+3. Long-video search: check LVBench vs Video-MME/Video-MME-v2/HLV-1K YouTube IDs, freeze a ~100-question sample, then
+   build the per-video index and `video_search`; score retrieval against `time_reference` and HSS evidence windows.
+4. Spatial-geometry failures (11/31 on HSS): evaluate `procedure_spatial_relations` with `video_compare_extent`.
+5. HSS: grade future runs with the same judge as the bare probe; rerun the two killed questions (q155, q224).
+6. Bare sandbox: hide dataset-cache folder names; re-audit bare traces.
+7. Commit and push the portable worktree after the v8 result.

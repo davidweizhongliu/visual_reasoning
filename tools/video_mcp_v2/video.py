@@ -119,6 +119,25 @@ def sdr_proxy(path: Path, stream: dict, frame_count: int, cache: Path) -> Path |
     return proxy
 
 
+PROBE_CACHE_VERSION = 1
+
+
+def probe_cache_dir():
+    """Shared on-disk cache of ffprobe results (stream info and frame timestamps): listing every frame of a long film
+    reads the whole file, and each process/stage/copy of the same video would otherwise repeat it."""
+    return Path(os.environ.get('VR_VIDEO_PROBE_CACHE') or Path(__file__).resolve().parent / '.probe_cache')
+
+
+def content_fingerprint(path, size):
+    """Size plus the first and last 4 MB: identifies a video's content across copies without reading all of it."""
+    h = hashlib.sha256(f'{PROBE_CACHE_VERSION}:{size}:'.encode())
+    with open(path, 'rb') as f:
+        h.update(f.read(4 << 20))
+        if size > 8 << 20:
+            f.seek(size - (4 << 20)); h.update(f.read(4 << 20))
+    return h.hexdigest()
+
+
 class VideoInspector:
     """Inspect videos beneath one workdir; tools never accept network URLs."""
 
@@ -133,8 +152,8 @@ class VideoInspector:
         self._cached_video = None
         self._decode_timeout = timeout
 
-    def _run(self, args: list[str], timeout: float | None = None) -> bytes:
-        timeout = timeout or self._decode_timeout
+    def _run(self, args: list[str], timeout: float | None = None, unlimited: bool = False) -> bytes:
+        timeout = None if unlimited else (timeout or self._decode_timeout)
         try:
             result = subprocess.run(args, capture_output=True, timeout=timeout, check=True)
         except subprocess.TimeoutExpired as exc:
@@ -155,21 +174,39 @@ class VideoInspector:
             return self._cached_video
         probe = ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
                  "-select_streams", "v:0"]
-        info = json.loads(self._run(probe + ["-show_streams", "-show_format", "-of", "json", str(path)]))
+        cache_file = probe_cache_dir() / (content_fingerprint(path, stat.st_size) + '.json')
+        cached = None
+        try:
+            cached = json.loads(cache_file.read_text())
+        except (OSError, ValueError):
+            pass
+        if cached:
+            info, pts = cached['info'], cached['pts']
+        else:
+            info = json.loads(self._run(probe + ["-show_streams", "-show_format", "-of", "json", str(path)]))
         if not info.get("streams"):
             raise ValueError("File has no video stream")
         stream = info["streams"][0]
         duration = float(stream.get("duration") or info.get("format", {}).get("duration") or 0)
         if not math.isfinite(duration) or not 0 < duration <= self.max_duration:
             raise ValueError(f"Video duration must be positive and at most {self.max_duration}s")
-        # Listing every frame decodes the whole video (~250 s for a 100-minute video): scale the timeout.
-        frames = json.loads(self._run(probe + ["-show_frames", "-show_entries",
-                            "frame=best_effort_timestamp_time", "-of", "json", str(path)],
-                            timeout=max(self.timeout, duration / 5)))["frames"]
-        try:
-            pts = [float(frame["best_effort_timestamp_time"]) for frame in frames]
-        except (KeyError, ValueError) as exc:
-            raise ValueError("Video lacks usable frame timestamps") from exc
+        if not cached:
+            # Listing every frame decodes the whole video (~250 s for a 100-minute video, longer for high-resolution
+            # HEVC). No time limit: a video that is merely slow to decode must not fail here.
+            frames = json.loads(self._run(probe + ["-show_frames", "-show_entries",
+                                "frame=best_effort_timestamp_time", "-of", "json", str(path)],
+                                unlimited=True))["frames"]
+            try:
+                pts = [float(frame["best_effort_timestamp_time"]) for frame in frames]
+            except (KeyError, ValueError) as exc:
+                raise ValueError("Video lacks usable frame timestamps") from exc
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache_file.with_suffix(f'.{os.getpid()}.tmp')
+                tmp.write_text(json.dumps(dict(info=info, pts=pts)))
+                tmp.replace(cache_file)
+            except OSError:
+                pass   # a read-only location only loses the cache
         if not pts or not all(math.isfinite(t) for t in pts) or any(b < a for a, b in zip(pts, pts[1:])):
             raise ValueError("Video frame timestamps must be finite and ordered")
         elapsed = [t - pts[0] for t in pts]

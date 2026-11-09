@@ -50,7 +50,9 @@ agents:
     cmd: codex
     model: gpt-6-astra
   deepseek:
-    cmd: npx
+    # npx inside a bubblewrap sandbox that hides every answer-bearing file (datasets, grades, predictions,
+    # notes) from the agent and its tools; the evaluator outside still grades. See sandboxed_npx.
+    cmd: /scratch/gpfs/KARTHIKN/dl3533/visual_reasoning/scripts/evaluation/sandboxed_npx
     # DELIBERATE ASYMMETRY: only this agent gets an anti-lookup instruction, so
     # its prompt is no longer byte-identical to fable's and astra's. Justified
     # because only this agent looked answers up -- 34 of 77 subset runs searched
@@ -86,7 +88,10 @@ agents:
 # crashes in the extension registry before reaching any tool.
 # The patch restates `provider` as well as `model` because a loader patch entry
 # REPLACES the target's config instead of merging into it.
-deepseek_package: '@deepseek-ai/dsh'
+# Pinned 2026-11-09: unpinned, npx picked up 0.2.2-rc.1 at 22:55 on 2026-11-08 and every run launched after it was
+# SIGKILLed (the launcher's whole process group) seconds to minutes after its agents started, while the agents
+# survived as orphans. 0.2.1-rc.2 is the version every earlier run used.
+deepseek_package: '@deepseek-ai/dsh@0.2.1-rc.2'
 # No --patch: the headless profile already defaults to provider deepseek-official
 # + model deepseek-flash, which is V4.1 Flash with native vision. Set this to a
 # loader-patch YAML only to override that, and restate BOTH provider and model

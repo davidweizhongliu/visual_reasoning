@@ -333,7 +333,7 @@ def run(rows, dataset, out, workers, timeout):
                DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
                MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     package = env.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2')
-    command = ['npx', '-y', package, '--profile', 'headless', '--patch', str(V2 / 'deepseek.patch.yml')]
+    command = [str(Path(__file__).resolve().parents[1] / 'sandboxed_npx'), '-y', package, '--profile', 'headless', '--patch', str(V2 / 'deepseek.patch.yml')]
     config_env = {k: v for k, v in env.items() if not any(s in k.upper() for s in ('TOKEN', 'SECRET', 'API_KEY'))}
     checked = subprocess.run(command + ['--dump-config'], env=config_env,
                              capture_output=True, text=True, timeout=90)

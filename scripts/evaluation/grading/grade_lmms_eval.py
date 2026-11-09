@@ -16,6 +16,7 @@ import sys
 
 import numpy as np
 import yaml
+from structured_answers import structured_correct
 
 # config.yaml sits in the evaluation/ dir, one level up from grading/, so
 # this resolves from any working directory.
@@ -36,6 +37,11 @@ MCQ_LETTER_PATTERN = re.compile(r"\b([A-D])\b")
 
 
 def _extract_mcq_letter(text):
+    # FAVOR has five options. Preserve the historical prose parser for A-D,
+    # while accepting an explicit final option label beyond D.
+    explicit = re.fullmatch(r'\s*\(?([A-Z])\)?[.)]?\s*', str(text).upper())
+    if explicit:
+        return explicit[1]
     matches = MCQ_LETTER_PATTERN.findall(str(text).upper())
     return matches[-1] if matches else None
 
@@ -45,10 +51,32 @@ def _extract_last_integer(text):
     return matches[-1] if matches else None
 
 
+NUMBER_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _extract_last_number(text):
+    matches = [float(m) for m in NUMBER_PATTERN.findall(str(text))]
+    return matches[-1] if matches else None
+
+
+def _decimal_numeric(record):
+    """VSI-Bench's official scorer reads predictions and answers as floats (distances in metres,
+    room areas in square metres). Use that for VSI-Bench rows and any non-integer gold; integer-gold
+    VSTAT rows keep VSTAT's integer parsing so earlier VSTAT scores are unchanged."""
+    if str(record.get("video_source", "")).startswith("vsi"):
+        return True
+    try:
+        int(str(record["answer"]).strip())
+        return False
+    except ValueError:
+        return _extract_last_number(record["answer"]) is not None
+
+
 def _target_value(record):
     # Mirrors process_docs: non-mcq answers are ints when parseable, else the
-    # doc falls back to open-ended string matching (unused on this dataset --
-    # every non-mcq row here is integer-valued -- but kept for fidelity).
+    # doc falls back to open-ended string matching. Decimal answers (VSI-Bench) are floats.
+    if _decimal_numeric(record):
+        return float(str(record["answer"]).strip())
     try:
         return int(str(record["answer"]).strip())
     except ValueError:
@@ -84,6 +112,8 @@ def score_record(record):
     """Returns (metric_name, score). metric_name is "Numeric_MRA" for
     integer-valued non-mcq rows, "MCQ_ACC" for mcq (and, in principle,
     open-ended text) rows -- matching lmms_eval's process_results bucketing."""
+    if record["answer_type"] in {"ordering", "count_bucket"}:
+        return "Exact_ACC", float(structured_correct(record))
     prediction = record["prediction"].strip()
     is_mcq = record["answer_type"] == "mcq"
 
@@ -94,7 +124,7 @@ def score_record(record):
 
     target_value = _target_value(record)
     if target_value is not None:
-        parsed = _extract_last_integer(prediction)
+        parsed = (_extract_last_number if _decimal_numeric(record) else _extract_last_integer)(prediction)
         return "Numeric_MRA", numeric_mra(parsed, target_value)
 
     # Open-ended text fallback (not exercised by the current dataset).
@@ -133,10 +163,13 @@ emit(f"ALL_Score_avg {overall:.1%}  (n={len(records)})")
 
 mcq_records = [r for r in records if r["metric"] == "MCQ_ACC"]
 numeric_records = [r for r in records if r["metric"] == "Numeric_MRA"]
+exact_records = [r for r in records if r["metric"] == "Exact_ACC"]
 if mcq_records:
     emit(f"MCQ_ACC       {aggregate_mean([r['score'] for r in mcq_records]):.1%}  (n={len(mcq_records)})")
 if numeric_records:
     emit(f"Numeric_MRA   {aggregate_mean([r['score'] for r in numeric_records]):.1%}  (n={len(numeric_records)})")
+if exact_records:
+    emit(f"Exact_ACC     {aggregate_mean([r['score'] for r in exact_records]):.1%}  (n={len(exact_records)})")
 
 by_type = collections.defaultdict(list)
 by_source = collections.defaultdict(list)

@@ -2,10 +2,36 @@
 from contextlib import contextmanager
 import fcntl
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from sam3_jobs import write_json
+
+REQUIREMENT_ID = re.compile(r'^R[0-9]+$')
+
+
+def bad_requirement_ids(data):
+    """Requirement IDs anywhere in a draft that are not R1, R2, ... (the format submission requires). Checked as soon
+    as a patch introduces one, so nothing is saved against a name the final schema will reject."""
+    bad = set()
+    for r in data.get('requirements', []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and 'id' in r and not (isinstance(r['id'], str) and REQUIREMENT_ID.match(r['id'])):
+            bad.add(str(r['id']))
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k == 'requirement_id' and isinstance(v, str) and not REQUIREMENT_ID.match(v):
+                    bad.add(v)
+                elif k in ('requirement_ids', 'depends_on') and isinstance(v, list):
+                    bad.update(str(i) for i in v if not (isinstance(i, str) and REQUIREMENT_ID.match(i)))
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(data)
+    return bad
 
 
 class ReportDraft:
@@ -57,6 +83,7 @@ class ReportDraft:
                 if state.get('stage') not in {'verify', 'select'}:
                     raise ValueError('Save the candidate list and enter stage verify before writing quality assessments')
             data = self.load(); parent = data
+            before = bad_requirement_ids(data)
             for depth, key in enumerate(path[:-1]):
                 try:
                     parent = parent[key]
@@ -73,6 +100,11 @@ class ReportDraft:
                 parent[key] = value
             else:
                 raise ValueError('Path does not name a field or array item')
+            introduced = bad_requirement_ids(data) - before
+            if introduced:
+                raise ValueError('Requirement IDs must be R1, R2, R3, ... (the submission schema requires ^R[0-9]+$); '
+                                 f'not saved: {sorted(introduced)}. Use R-numbers for requirements and in every '
+                                 'requirement_id / requirement_ids / depends_on reference.')
             self.store(data)
         return {'status': 'draft_saved', 'path': path, 'validated': False}
 

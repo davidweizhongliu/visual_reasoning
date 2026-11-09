@@ -34,7 +34,15 @@ done
 [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "--base TAG (a safe name) is required" >&2; exit 2; }
 [[ -n "$dataset" && -f "$dataset/vstat_qa_clean.json" ]] || { echo "--dataset DIR with vstat_qa_clean.json is required" >&2; exit 2; }
 (( ${#picked[@]} )) || { echo "Give one or more --index" >&2; exit 2; }
-[[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
+if [[ "${VR_LLM_ROUTE:-}" == kaggle ]]; then
+  [[ -n "${MODEL_PROXY_API_KEY:-}" && -n "${MODEL_PROXY_URL:-}" ]] || { echo "VR_LLM_ROUTE=kaggle: export MODEL_PROXY_URL and MODEL_PROXY_API_KEY first" >&2; exit 2; }
+elif [[ "${VR_LLM_ROUTE:-}" == openai ]]; then
+  [[ -n "${OPENAI_API_KEY:-}" ]] || { echo "VR_LLM_ROUTE=openai: export OPENAI_API_KEY first" >&2; exit 2; }
+elif [[ "${VR_LLM_ROUTE:-}" == openrouter || ( -z "${VR_LLM_ROUTE:-}" && -n "${OPENROUTER_API_KEY:-}" && -z "${DEEPSEEK_API_KEY:-}" ) ]]; then
+  [[ -n "${OPENROUTER_API_KEY:-}" ]] || { echo "VR_LLM_ROUTE=openrouter: export OPENROUTER_API_KEY first" >&2; exit 2; }
+else
+  [[ -n "${DEEPSEEK_API_KEY:-}" ]] || { echo "Export DEEPSEEK_API_KEY first" >&2; exit 2; }
+fi
 
 export PATH="${DSH_BIN_DIR:-/scratch/gpfs/KARTHIKN/dl3533/conda/envs/dsh/bin}:$PATH"
 unset VIDEO TASKS QGREP LIMIT DEEPSEEK_VIDEO_TOOLS VR_DEEPSEEK_PATCH VR_STAGE_OUT VR_PROMPT_EXTRA_FILE
@@ -43,13 +51,24 @@ if [[ -n "$whisper" ]]; then
          HF_HOME=/scratch/gpfs/KARTHIKN/dl3533/hf_cache HF_HUB_OFFLINE=1 \
          VR_PROMPT_EXTRA_FILE="$script_dir/inference/video_index_environment.txt" \
          CUDA_VISIBLE_DEVICES=""  # Whisper on CPU: leave the login-node GPU to harness jobs.
+  # Agents often transcribe with cpu_threads=os.cpu_count() (48 on the login node); report 4 so concurrent
+  # transcriptions cannot take the node (2026-11-09: one took 14 cores). Speed only; results are unchanged.
+  export PYTHON_CPU_COUNT=4
   python3 -c 'import faster_whisper, cv2, numpy' || { echo "--whisper: the agent's python3 cannot import faster_whisper/cv2/numpy" >&2; exit 2; }
 fi
 # 3600 s per question (the Video-Index protocol's limit); config.yaml's 1200 s killed agents that were on track.
 export TIMEOUT="${TIMEOUT:-3600}"
+# The bare agent's sandbox hides every harness component (tools, built models, checkpoints, other checkouts),
+# besides answers and results: bare has only its own shell, its video and the system/conda software.
+export VR_AGENT_CMD="$script_dir/sandboxed_npx_bare"
 export AGENT=deepseek DATASET="$dataset" WORKERS="$workers" TAG="$base" \
        INDICES="$(IFS=,; echo "${picked[*]}")" RESULTS_SUBDIR="expanded/agent_traces/$base"
 cd "$repo_root/scripts/evaluation"
 "$python" -u inference/agent_evaluation.py
 predictions="$repo_root/scripts/evaluation/results/expanded/agent_traces/$base/agent_predictions_deepseek_$base.jsonl"
-for grader in grade.py grade_lmms_eval.py; do "$python" "$script_dir/grading/$grader" "$predictions"; done
+if grep -q '"answer_type": "open"' "$dataset/vstat_qa_clean.json"; then
+  # Free-form answers (HSS) are graded by a rubric judge, not by string or number matching.
+  echo "Open-ended questions: grade with  python3 $script_dir/grading/grade_hss.py $predictions  (Kaggle judge: source ~/.secrets/kaggle_proxy.env first)"
+else
+  for grader in grade.py grade_lmms_eval.py; do "$python" "$script_dir/grading/$grader" "$predictions"; done
+fi

@@ -94,3 +94,13 @@ __pycache__/
 /tools/video_mcp*/env_store/
 # Machine-specific model roots: symlinks into build folders and the shared weight store
 /tools/video_mcp_workflow*/*_model_root/
+/scripts/evaluation/.gc_candidates.json
+
+# Shared ffprobe results (tools/video_mcp_v2/video.py)
+tools/video_mcp_v2/.probe_cache/
+
+# Runtime caches and locks written by tools and runs
+tools/*/*_track_cache/
+*.lock
+# Run logs (launchers tee into the repo root; old ones are moved here)
+/run_logs/

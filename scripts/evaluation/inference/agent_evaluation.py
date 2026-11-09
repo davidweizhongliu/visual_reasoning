@@ -48,6 +48,8 @@ import uuid
 import yaml
 from pathlib import Path
 
+import llm_route
+
 # config.yaml sits in the evaluation/ dir, one level up from inference/, so
 # this resolves from any working directory.
 EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,7 +82,8 @@ if SAM3_WAIT_SECONDS and TIMEOUT < SAM3_WAIT_SECONDS + 300:
 AGENT = os.environ.get("AGENT")
 if AGENT not in config["agents"]:
     raise SystemExit(f"set AGENT to one of {sorted(config['agents'])}")
-CLI = config["agents"][AGENT]["cmd"]
+# VR_AGENT_CMD: another agent command (run_deepseek_bare_sample.sh sets the bare sandbox); default config.yaml.
+CLI = os.environ.get("VR_AGENT_CMD") or config["agents"][AGENT]["cmd"]
 MODEL = config["agents"][AGENT]["model"]
 
 # One output file and one trace directory per agent (and per TAG), so the
@@ -218,6 +221,13 @@ def build_prompt(q, video_name):
             )
             question = f"{question}\n\n{options}"
         instruction = "Answer with the letter of the correct option."
+    elif q["answer_type"] == "ordering":
+        instruction = "Answer with all event labels from earliest to latest, separated by commas."
+    elif q["answer_type"] == "count_bucket":
+        instruction = "Answer with exactly one of the allowed count answers listed in the question."
+    elif q["answer_type"] == "open":
+        # Free-form questions (HSS); graded against a rubric by a judge that never sees the trace.
+        instruction = "Answer in a few sentences, stating your conclusion and the visual evidence for it, all on the ANSWER line."
     else:
         instruction = "Answer with a single number."
 
@@ -711,6 +721,8 @@ def run_deepseek(prompt, workdir, trace_path, video_name=None):
         env["VR_VIDEO_TOOL_DIR"] = DSH_VIDEO_TOOL_DIR
         env["VR_VIDEO_PYTHON"] = python
         cmd += ["--patch", os.path.join(DSH_VIDEO_TOOL_DIR, "deepseek.patch.yml")]
+    # OpenRouter route (llm_route.py): its patch goes last so it sets the model.
+    cmd += llm_route.dsh_patch_args(env)
     trace_dir = os.path.dirname(trace_path)
     stdout_path = os.path.join(trace_dir, "stdout.txt")
     stderr_path = os.path.join(trace_dir, "stderr.txt")

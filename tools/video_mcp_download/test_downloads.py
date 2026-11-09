@@ -7,6 +7,7 @@ import io
 import json
 import multiprocessing
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
@@ -183,6 +184,153 @@ class AcquisitionTests(unittest.TestCase):
                     dict(artifact, url='https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view')):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.service.plan('Qtest','checkpoint','fit',[bad],self.licenses)
+
+    SCRIPT = ('# Download a checkpoint (e.g., model_seq2 or model_seq8)\n'
+              'BASE_URL="https://files.example.org/models/checkpoints/"\nmodel_name=$1\n'
+              'MODEL="${model_name}.tar.gz"\nwget -P out $BASE_URL$MODEL\nCode and weights: MIT License.')
+
+    def test_url_composed_from_pieces_of_one_document_is_citable_and_confirmed(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        self.set_content(self.SCRIPT, [base])
+        artifact = dict(self.artifact, filename='model_seq8.tar.gz', url=base + 'model_seq8.tar.gz',
+                        quote='MODEL="${model_name}.tar.gz"')
+        opened = []
+        with patch.object(self.service.transport, 'open', side_effect=lambda url: (opened.append(url), body(b'w', 1))[1]):
+            plan = self.service.plan('Qtest', 'seq8', 'fit', [artifact], self.licenses)
+        self.assertEqual(opened, [base + 'model_seq8.tar.gz'])  # existence confirmed before planning
+        saved = json.loads((self.workspace/'download_plans.json').read_text())['Qtest']['artifacts'][0]
+        self.assertEqual(saved['source'], dict(kind='https', url=base + 'model_seq8.tar.gz'))
+        self.assertTrue(saved['documentation']['url_composed_from_document'])
+        self.assertEqual(plan['files'][0]['filename'], 'model_seq8.tar.gz')
+
+    def test_composed_url_rejects_invented_or_missing_pieces(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        self.set_content(self.SCRIPT, [base])
+        ok = dict(self.artifact, filename='model_seq8.tar.gz', quote='MODEL="${model_name}.tar.gz"')
+        bad_urls = (base + 'model_seq16.tar.gz',              # name not in the document
+                    base + 'model_seq8.zip',                  # extension not in the document
+                    base + 'sub/model_seq8.tar.gz',           # extra path segment
+                    'https://files.example.org/models/model_seq8.tar.gz',  # not under the documented link
+                    base + 'odel_seq8.tar.gz')                # only part of a documented name
+        with patch.object(self.service.transport, 'open', side_effect=lambda url: body(b'w', 1)):
+            for url in bad_urls:
+                with self.subTest(url=url), self.assertRaises(ValueError):
+                    self.service.plan('Qtest', 'seq8', 'fit', [dict(ok, url=url)], self.licenses)
+        def missing(url):
+            raise ValueError('Artifact server returned HTTP 404; check documented access/license requirements')
+        with patch.object(self.service.transport, 'open', side_effect=missing), \
+                self.assertRaisesRegex(ValueError, 'could not be confirmed'):
+            self.service.plan('Qtest', 'seq8', 'fit', [dict(ok, url=base + 'model_seq8.tar.gz')], self.licenses)
+        self.assertFalse(self.service._read())
+
+    def test_composed_url_requires_whole_checkpoint_name_and_literal_base(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        artifact = dict(self.artifact, filename='model_seq8.tar.gz', url=base + 'model_seq8.tar.gz',
+                        quote='MODEL="${model_name}.tar.gz"')
+        contents = [self.SCRIPT.replace('model_seq8)', variant + ')')
+                    for variant in ('model_seq8-extra', 'model_seq8.v2', 'model_seq80')]
+        contents.append(self.SCRIPT.replace(base, 'https://other.example.org/'))
+        with patch.object(self.service.transport, 'open') as opened:
+            for content in contents:
+                self.set_content(content, [base])
+                with self.subTest(content=content), self.assertRaises(ValueError):
+                    self.service.plan('Qtest', 'seq8', 'fit', [artifact], self.licenses)
+        opened.assert_not_called()
+
+    def test_composed_download_reuses_literal_url_cache_and_requires_license(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        url = base + 'model_seq8.tar.gz'
+        self.set_content(self.SCRIPT, [base])
+        artifact = dict(self.artifact, filename='model_seq8.tar.gz', url=url,
+                        quote='MODEL="${model_name}.tar.gz"')
+        with patch.object(self.service.transport, 'open') as opened:
+            for licenses in ([], [dict(self.licenses[0], quote='An invented license statement')]):
+                with self.subTest(licenses=licenses), self.assertRaises(ValueError):
+                    self.service.plan('Qtest', 'seq8', 'fit', [artifact], licenses)
+        opened.assert_not_called()
+
+        # A literal URL and a composed URL identify the same file in the model store.
+        cached = self.service.store.acquire(dict(kind='https', url=url), artifact['filename'], lambda: body())
+        with patch.object(self.service.transport, 'open', side_effect=lambda url: body()) as opened:
+            plan = self.service.plan('Qtest', 'seq8', 'fit', [artifact], self.licenses)
+            self.service.start(plan['plan_id'])
+            self.assertEqual(self.service.status(plan['plan_id'], 20)['status'], 'complete')
+        opened.assert_called_once_with(url)  # planning checks existence; transfer reuses cached bytes
+        file = self.service.submit()['models'][0]['files'][0]
+        self.assertTrue(file['reused'])
+        self.assertEqual(file['local_path'], cached['local_path'])
+
+    def test_composed_url_cannot_use_an_agent_authored_document_change(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        self.set_content(self.SCRIPT, [base])
+        data = self.service.research._read()
+        data['documents']['Dtest']['content'] += '\nmodel_seq16'  # hash deliberately unchanged
+        atomic_json(self.workspace/'model_repositories.json', data)
+        artifact = dict(self.artifact, filename='model_seq16.tar.gz', url=base + 'model_seq16.tar.gz',
+                        quote='MODEL="${model_name}.tar.gz"')
+        with patch.object(self.service.transport, 'open') as opened, \
+                self.assertRaisesRegex(ValueError, 'documentation changed'):
+            self.service.plan('Qtest', 'seq16', 'fit', [artifact], self.licenses)
+        opened.assert_not_called()
+
+    def test_composed_url_pieces_must_come_from_the_same_document(self):
+        base = 'https://files.example.org/models/checkpoints/'
+        names = 'Available checkpoints: model_seq8 (MODEL="${model_name}.tar.gz"). Code and weights: MIT License.'
+        self.set_content('BASE_URL="' + base + '" wget $BASE_URL$MODEL', [base])  # the link, but no names
+        other = dict(document_id='Dother', repository_id='Qtest', path='README.md', url='x', content=names,
+                     links=[], sha256=hashlib.sha256(names.encode()).hexdigest())
+        atomic_json(self.workspace/'model_repositories.json', dict(repositories={'Qtest': self.repo},
+                    documents={'Dtest': self.doc, 'Dother': other}, history=[]))
+        artifact = dict(self.artifact, filename='model_seq8.tar.gz', url=base + 'model_seq8.tar.gz',
+                        quote='wget $BASE_URL$MODEL')
+        licenses = [dict(self.licenses[0], document_id='Dother')]
+        with patch.object(self.service.transport, 'open', side_effect=lambda url: body(b'w', 1)):
+            for doc_id in ('Dtest', 'Dother'):
+                with self.subTest(doc=doc_id), self.assertRaises(ValueError):
+                    self.service.plan('Qtest', 'seq8', 'fit', [dict(artifact, document_id=doc_id,
+                        quote='wget $BASE_URL$MODEL' if doc_id == 'Dtest' else 'Available checkpoints: model_seq8')],
+                        licenses)
+
+    def test_model_id_composed_in_code_can_be_pinned(self):
+        hubconf = ('VARIANTS = {("1.0", "seq8"): "model_v1_seq8"}\n'
+                   'path = hf_hub_download(repo_id=f"someone/{model_name}", filename="config.yaml")')
+        self.set_content(hubconf)
+        research = self.service.research
+        pinned = dict(repository_id='Qhub', kind='huggingface', repo_id='someone/model_v1_seq8')
+        info = type('Info', (), dict(id='someone/model_v1_seq8'))
+        with patch('huggingface_hub.HfApi.model_info', return_value=info) as exists, \
+             patch.object(type(research), 'open_repository', return_value=pinned) as opened:
+            for bad in ('someone/model_v1_seq16', 'other/model_v1_seq8', 'someone/model_v1'):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    research.follow_model_id('Dtest', bad)
+            self.assertEqual(research.follow_model_id('Dtest', 'someone/model_v1_seq8'), pinned)
+        exists.assert_called_once()  # the composed id is checked on the Hub before pinning
+        opened.assert_called_once_with('https://huggingface.co/someone/model_v1_seq8', 'ball_tracking')
+
+    def test_model_id_pieces_in_different_documents_are_refused(self):
+        self.set_content('path = hf_hub_download(repo_id=f"someone/{model_name}")')  # prefix only
+        names = 'VARIANTS = {"seq8": "model_v1_seq8"}'
+        other = dict(document_id='Dother', repository_id='Qtest', path='variants.py', url='x', content=names,
+                     links=[], sha256=hashlib.sha256(names.encode()).hexdigest())
+        atomic_json(self.workspace/'model_repositories.json', dict(repositories={'Qtest': self.repo},
+                    documents={'Dtest': self.doc, 'Dother': other}, history=[]))
+        research = self.service.research
+        with patch('huggingface_hub.HfApi.model_info') as exists:
+            for doc_id in ('Dtest', 'Dother'):
+                with self.subTest(doc=doc_id), self.assertRaises(ValueError):
+                    research.follow_model_id(doc_id, 'someone/model_v1_seq8')
+        exists.assert_not_called()
+
+    def test_missing_composed_model_cannot_be_registered(self):
+        self.set_content('VARIANTS = {"seq8": "model_v1_seq8"}\n'
+                         'path = hf_hub_download(repo_id=f"someone/{model_name}")')
+        research = self.service.research
+        with patch('huggingface_hub.HfApi.model_info', side_effect=ValueError('model not found')), \
+                patch.object(type(research), 'open_repository') as opened:
+            with self.assertRaisesRegex(ValueError, 'model not found'):
+                research.follow_model_id('Dtest', 'someone/model_v1_seq8')
+        opened.assert_not_called()
+        self.assertEqual(research.allowed(), {'Qtest'})
 
     def test_model_loaded_by_id_can_be_pinned_from_quoting_document(self):
         self.set_content("tokenizer = get_tokenlizer('bert-base-uncased') Code and weights: MIT License.")
@@ -374,7 +522,10 @@ class HandoffTests(unittest.TestCase):
     def runner(self):
         path=Path(__file__).resolve().parents[2]/'scripts/evaluation/inference/model_downloads.py'
         spec=importlib.util.spec_from_file_location('download_stage_runner',path)
-        runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
+        runner=importlib.util.module_from_spec(spec)
+        # Match script execution: sibling modules (including portable's llm_route) are importable.
+        with patch.object(sys, 'path', [str(path.parent), *sys.path]):
+            spec.loader.exec_module(runner)
         return runner
 
     def test_probe_selection_rejects_legacy_and_excludes_conditional_by_default(self):

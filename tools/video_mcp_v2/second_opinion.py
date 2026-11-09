@@ -32,7 +32,7 @@ def run(workspace,digest,question,check,trace_dir,env,deadline):
             observations=[{k:e[k] for k in ('entry_id','start_frame','end_frame','observation','inspection_ids')} for e in packet['entries']])
         request=make_request(packet,workspace,env.get('VR_LOGIC_REVIEW_MODEL','deepseek-flash'))
         request['messages'][0]['content'][0]['text']=json.dumps(blind)
-        request['system']=SYSTEM; request['max_tokens']=1024
+        request['system']=SYSTEM; request['max_tokens']=16384
         result.update(status='complete',derivations=[])
         for _ in range(2):
             answer,usage,_meta=call_json(request,env,deadline)
@@ -46,7 +46,7 @@ def run(workspace,digest,question,check,trace_dir,env,deadline):
             adjudication=make_request(packet,workspace,env.get('VR_LOGIC_REVIEW_MODEL','deepseek-flash'))
             adjudication['system']='Compare two proposed derivations against source evidence. Return JSON {"preferred":0 or 1,"reason":"<=800 chars","needed_check":"one source observation or unavailable"}. Agreement is not proof; do not invent observations.'
             adjudication['messages'][0]['content'][0]['text']=json.dumps(dict(blind,derivations=answers))
-            adjudication['max_tokens']=1024
+            adjudication['max_tokens']=16384
             choice,usage,_=call_json(adjudication,env,deadline)
             if type(choice.get('preferred')) is not int or choice['preferred'] not in {0,1}: raise ValueError('Invalid adjudication')
             if not all(isinstance(choice.get(k),str) and 0<len(choice[k])<=1000 for k in ('reason','needed_check')): raise ValueError('Invalid adjudication')

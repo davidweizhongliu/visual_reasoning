@@ -1,0 +1,120 @@
+{
+ "seed": 20261108,
+ "rule": "4 questions per HSS video subdomain (11 subdomains), seeded",
+ "dataset": "datasets/hss",
+ "hf_revision": "9add42c59783cdd0d5b871473374e59f05f2b3cb",
+ "indices": [
+  2,
+  3,
+  4,
+  7,
+  8,
+  20,
+  25,
+  29,
+  33,
+  34,
+  44,
+  50,
+  51,
+  60,
+  62,
+  72,
+  83,
+  89,
+  93,
+  95,
+  109,
+  110,
+  115,
+  116,
+  118,
+  119,
+  123,
+  124,
+  139,
+  153,
+  155,
+  159,
+  164,
+  169,
+  170,
+  171,
+  175,
+  181,
+  186,
+  187,
+  193,
+  220,
+  224,
+  234
+ ],
+ "by_subdomain": {
+  "Affordance & Feasibility": [
+   2,
+   3,
+   4,
+   7
+  ],
+  "Change & Consequence": [
+   8,
+   20,
+   25,
+   29
+  ],
+  "Extrapolation": [
+   33,
+   34,
+   44,
+   50
+  ],
+  "Hidden & Invisible": [
+   51,
+   60,
+   62,
+   72
+  ],
+  "Mechanistic Causality": [
+   83,
+   89,
+   93,
+   95
+  ],
+  "Patterns & Pareidolia": [
+   109,
+   110,
+   115,
+   116
+  ],
+  "Retrodiction": [
+   118,
+   119,
+   123,
+   124
+  ],
+  "Social Role, Norm & Power Dynamics": [
+   139,
+   153,
+   155,
+   159
+  ],
+  "Spatial \"Alien Viewpoint\"": [
+   164,
+   169,
+   170,
+   171
+  ],
+  "Spatial Reachability": [
+   175,
+   181,
+   186,
+   187
+  ],
+  "Theory of Mind": [
+   193,
+   220,
+   224,
+   234
+  ]
+ }
+}

@@ -36,7 +36,18 @@ one from its recorded plan into `tools/video_mcp_inference/jobs/<hash>/build` an
 - One GPU job at a time on the login node: the batch driver sets `VR_LOCAL_GPU_SLOTS=1`, and model builds take the
   same slot (`/tmp/vr-gpu-slots-<uid>`).
 
-## 4. File-count housekeeping
+## 4. Answer isolation
+
+Every agent (bare, workflow and the expanding research, download, inference and answer stages) runs
+through `scripts/evaluation/sandboxed_npx`, set as `agents.deepseek.cmd` in `config.yaml`: bubblewrap (`bwrap`, user
+namespaces) gives the agent a view of the filesystem with every answer-bearing location blanked: `datasets/`, the
+Hugging Face dataset caches, all of `results/` except the research cache and each expanding question's own stage
+folder (`q<N>/` without `answer/`, `pipeline.json` and grade logs), `question_harnesses/`, `PROJECT_OVERVIEW.md`,
+`scripts/evaluation/docs/`, `tools/run_archives/`, `~/.claude` and the Claude scratchpads. The evaluator runs
+outside the sandbox and still reads the answers for grading. Check the agent's view with
+`VR_SANDBOX_CHECK=1 scripts/evaluation/sandboxed_npx bash -c 'ls .../datasets'` (it should be empty).
+
+## 5. File-count housekeeping
 
 The KARTHIKN fileset has a shared 100M file limit. Between expanding batches run
 `tools/video_mcp_v2/.venv/bin/python scripts/evaluation/gc_model_builds.py --apply` (interrupted builds, env-store
