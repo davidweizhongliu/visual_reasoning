@@ -104,3 +104,8 @@ tools/*/*_track_cache/
 *.lock
 # Run logs (launchers tee into the repo root; old ones are moved here)
 /run_logs/
+
+# harness: local environment and tool output
+harness/.venv/
+vt_out/
+*.egg-info/

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# vt for agents: runs the vtools CLI from the harness's own environment (harness/.venv, created with uv) without
+# putting that environment's python on the agent's PATH, so the agent's python3 stays the same as in bare runs.
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+py="${VT_PYTHON:-$here/.venv/bin/python}"
+[[ -x "$py" ]] || { echo "vt: no environment at $py (cd harness && uv venv && uv pip install -e '.[all]')" >&2; exit 2; }
+exec "$py" -m vtools.cli "$@"

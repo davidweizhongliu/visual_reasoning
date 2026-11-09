@@ -88,7 +88,7 @@ hide_dir "$repo/models"
 for d in "$root"/* "$root"/.[!.]*; do
   [[ -e "$d" ]] || continue
   case "$(basename "$d")" in
-    visual_reasoning|conda|npm_cache|pnpm_home|pnpm_store|pip_cache|pylibs|hf_cache|.uv) continue ;;
+    visual_reasoning|conda|npm_cache|pnpm_home|pnpm_store|pip_cache|pylibs|hf_cache|.uv|vt_cache) continue ;;
   esac
   r=$(realpath "$d")
   [[ "$r" == "$repo" ]] && continue
@@ -99,6 +99,8 @@ for d in "$root"/* "$root"/.[!.]*; do
 done
 for d in "$root"/hf_cache/hub/models--*; do
   case "$(basename "$d")" in models--Systran--faster-whisper-*) continue ;; esac
+  # Models a tool run needs (bare --vtools: the depth model), space-separated folder names.
+  case " ${VR_BARE_KEEP_MODELS:-} " in *" $(basename "$d") "*) continue ;; esac
   hide_dir "$d"
 done
 for f in "$root"/hf_cache/token "$root"/hf_cache/stored_tokens "$HOME"/.cache/huggingface/token "$HOME"/.cache/huggingface/stored_tokens; do
