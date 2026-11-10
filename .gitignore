@@ -115,3 +115,5 @@ harness/.agent_bin/
 # harness prompt texts are code
 !harness/*.txt
 !harness/agent/*.txt
+!harness_v03/*.txt
+!harness_v03/agent/*.txt
