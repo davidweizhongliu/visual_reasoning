@@ -16,9 +16,15 @@ bwrap --dev-bind / / --unshare-pid --proc /proc true \
 
 # 1. The tools' environment (vt, the GPU tool servers, the runner): Python 3.12, locked versions.
 #    torch/torchvision are the CUDA 12.8 builds; MoGe and its helpers come from git at fixed commits.
+#    The git packages go in a second step with --no-deps: their dependencies are all in the lock already, and
+#    resolving them together with the CUDA torch build fails in uv.
 [[ -x .venv/bin/python ]] || uv venv -p 3.12 .venv
-uv pip install -p .venv/bin/python -r requirements-vt.txt \
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+grep -v ' @ git+' requirements-vt.txt > "$tmp/pypi.txt"
+grep ' @ git+' requirements-vt.txt > "$tmp/git.txt"
+uv pip install -p .venv/bin/python -r "$tmp/pypi.txt" \
   --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match
+uv pip install -p .venv/bin/python --no-deps --no-build-isolation -r "$tmp/git.txt"
 uv pip install -p .venv/bin/python --no-deps -e .
 
 # 2. The agent's own python3 (what its shell sees): NumPy, OpenCV, Pillow, faster-whisper, nothing else.
