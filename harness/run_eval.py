@@ -158,14 +158,10 @@ def start_vt_servers(gpus, root, out_dir):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        log = open(out_dir / f'vt_server_gpu{g}.log', 'w')
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
-                   HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
-        proc = subprocess.Popen([str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port),
-                                 '--root', str(root), '--preload'], cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        servers[g] = (f'http://127.0.0.1:{port}', proc)
+        proc = _launch_server(g, port, root, out_dir, 'w')
+        servers[g] = [f'http://127.0.0.1:{port}', proc, port]
     deadline = time.time() + 600
-    for g, (url, proc) in servers.items():
+    for g, (url, proc, _port) in servers.items():
         while True:
             try:
                 with urllib.request.urlopen(url + '/health', timeout=5) as r:
@@ -177,8 +173,50 @@ def start_vt_servers(gpus, root, out_dir):
                 if proc.poll() is not None or time.time() > deadline:
                     sys.exit(f'vt server on GPU {g} failed to start; see {out_dir}/vt_server_gpu{g}.log')
                 time.sleep(2)
-    print(f'vt GPU servers: {", ".join(f"GPU {g} {u}" for g, (u, _) in servers.items())}', flush=True)
-    return servers
+    print(f'vt GPU servers: {", ".join(f"GPU {g} {v[0]}" for g, v in servers.items())}', flush=True)
+
+    def supervise():
+        # a server exits on purpose when its memory passes VT_SERVER_MAX_RSS_GB, or is killed at its MemoryMax:
+        # start a fresh one on the same port (agents keep their VT_SERVER address and wait for it)
+        while not _servers_stopping.is_set():
+            for g, v in servers.items():
+                if v[1].poll() is not None and not _servers_stopping.is_set():
+                    print(f'vt server on GPU {g} exited (code {v[1].returncode}); restarting on port {v[2]}', flush=True)
+                    v[1] = _launch_server(g, v[2], root, out_dir, 'a')
+            _servers_stopping.wait(5)
+    threading.Thread(target=supervise, daemon=True).start()
+    return {g: (v[0], _ServerHandle(v)) for g, v in servers.items()}
+
+
+_servers_stopping = threading.Event()
+SERVER_MEMORY_MAX = os.environ.get('VT_SERVER_MEMORY_MAX', '36G')   # hard cap per server (its own cgroup)
+
+
+class _ServerHandle:
+    """The live process of a supervised server (replaced on restart); terminate() also stops the supervisor."""
+    def __init__(self, slot):
+        self.slot = slot
+
+    def poll(self):
+        return self.slot[1].poll()
+
+    def terminate(self):
+        _servers_stopping.set()
+        self.slot[1].terminate()
+
+
+def _launch_server(g, port, root, out_dir, mode):
+    """One vt server process on GPU g. It runs in its own systemd scope with a memory cap where systemd-run is
+    available, so an out-of-memory kill takes only that server, never the runner or the agents' session."""
+    log = open(out_dir / f'vt_server_gpu{g}.log', mode)
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+               HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
+    cmd = [str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port), '--root', str(root),
+           '--preload']
+    if shutil.which('systemd-run'):
+        cmd = ['systemd-run', '--user', '--scope', '--quiet', '-p', f'MemoryMax={SERVER_MEMORY_MAX}',
+               '-p', 'MemorySwapMax=0', '--'] + cmd
+    return subprocess.Popen(cmd, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
 
 THINGS_PROMPT = ('From this question about a video, list up to 3 kinds of physical objects or people it mentions whose '

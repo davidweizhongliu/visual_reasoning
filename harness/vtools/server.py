@@ -26,6 +26,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 GPU_COMMANDS = {'objects', 'find', 'depth', 'measure', 'read', 'origins', 'passes', 'reach', 'sightline',
                 'index', 'contact', 'body', 'replays', 'handling', 'motion', 'support'}   # index: the agent's shell cannot write the transcript cache; the server can      # plus `frames --guided`
 RESULT_TTL = 1800
+# Memory: the server process grows over many requests (a full Video-Index run reached 39 and 59 GB on 2026-11-10 and
+# was OOM-killed). Once its resident memory passes this, it exits between jobs - after every finished job has been
+# delivered - and the runner starts a fresh one on the same port. Agents see one call that waits for the restart.
+MAX_RSS_GB = float(os.environ.get('VT_SERVER_MAX_RSS_GB', 20))
+DELIVERY_GRACE_S = 120                # how long a finished job waits for its client before the server exits anyway
+_exit_pending = threading.Event()
 
 _run_lock = threading.Lock()          # one GPU job at a time (chdir is process-wide, too)
 _jobs = {}                            # key -> {'done': bool, 'result': dict, 'started': t, 'event': Event}
@@ -76,6 +82,38 @@ def _execute(argv, cwd, vt_out):
     return dict(stdout=out.getvalue(), stderr=err.getvalue(), code=code)
 
 
+def _rss_gb():
+    try:
+        with open('/proc/self/status') as f:
+            for line in f:
+                if line.startswith('VmRSS:'):
+                    return int(line.split()[1]) / 1048576
+    except OSError:
+        pass
+    return 0.0
+
+
+def _maybe_exit():
+    """Exit once memory is over the limit and no job is running or waiting to be delivered."""
+    if _rss_gb() < MAX_RSS_GB:
+        return
+    _exit_pending.set()
+
+    def wait_and_exit():
+        t0 = time.time()
+        while True:
+            with _jobs_lock:
+                running = any(not j['done'] for j in _jobs.values())
+                undelivered = any(j['done'] for j in _jobs.values())
+            if not running and (not undelivered or time.time() - t0 > DELIVERY_GRACE_S):
+                print(f'vt server: {_rss_gb():.1f} GB resident, over {MAX_RSS_GB:.0f} GB: exiting for a restart',
+                      flush=True)
+                time.sleep(1)                 # let the last reply flush
+                os._exit(0)
+            time.sleep(1)
+    threading.Thread(target=wait_and_exit, daemon=True).start()
+
+
 def submit(argv, cwd, vt_out, wait):
     key = json.dumps([argv, os.path.realpath(cwd), vt_out])
     with _jobs_lock:
@@ -83,6 +121,8 @@ def submit(argv, cwd, vt_out, wait):
         for k in [k for k, j in _jobs.items() if j['done'] and now - j['started'] > RESULT_TTL]:
             del _jobs[k]
         job = _jobs.get(key)
+        if job is None and _exit_pending.is_set():
+            raise ConnectionRefusedError('restarting')   # the client retries until the fresh server is up
         if job is None:
             job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event())
 
@@ -96,6 +136,8 @@ def submit(argv, cwd, vt_out, wait):
         return dict(done=False, running_s=round(time.time() - job['started'], 1))
     with _jobs_lock:
         _jobs.pop(key, None)              # delivered: a later identical call recomputes (the video may be new)
+    if not _exit_pending.is_set():
+        _maybe_exit()
     return dict(done=True, **job['result'])
 
 
@@ -126,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
             argv, cwd = list(req['argv']), req['cwd']
             _check(argv, cwd)
             self._reply(200, submit(argv, cwd, req.get('vt_out'), float(req.get('wait', 45))))
+        except ConnectionRefusedError:
+            self._reply(503, dict(error='restarting'))
         except Exception as e:
             self._reply(400, dict(error=f'{type(e).__name__}: {e}'))
 

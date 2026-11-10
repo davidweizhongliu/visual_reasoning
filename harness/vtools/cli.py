@@ -99,7 +99,8 @@ import urllib.request
 from . import index, looks, measure, media, timeline
 
 
-WAIT_S = float(os.environ.get("VT_WAIT_S", 45))   # the agent shell backgrounds commands past 60 s; answer before that
+WAIT_S = float(os.environ.get("VT_WAIT_S", 45))
+RESTART_WAIT_S = 240                 # a GPU server restarting (models reload) is waited for, not bypassed   # the agent shell backgrounds commands past 60 s; answer before that
 
 
 def _forward(argv):
@@ -108,18 +109,29 @@ def _forward(argv):
     body = json.dumps(dict(argv=argv, cwd=os.getcwd(), vt_out=os.environ.get('VT_OUT'), wait=WAIT_S)).encode()
     req = urllib.request.Request(os.environ['VT_SERVER'].rstrip('/') + '/run', data=body,
                                  headers={'Content-Type': 'application/json'})
-    try:
-        with urllib.request.urlopen(req, timeout=WAIT_S + 30) as r:
-            res = json.load(r)
-    except urllib.error.HTTPError as e:
+    deadline, res = time.time() + RESTART_WAIT_S, None
+    while res is None:
         try:
-            msg = json.load(e).get('error')
-        except Exception:
-            msg = str(e)
-        print(f'vt: {msg}', file=sys.stderr)
-        return 2
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-        print(f'vt: GPU server unreachable ({e}); running here on the CPU, which can take minutes', file=sys.stderr)
+            with urllib.request.urlopen(req, timeout=WAIT_S + 30) as r:
+                res = json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and time.time() < deadline:      # the server is restarting: wait for the fresh one
+                time.sleep(5)
+                continue
+            try:
+                msg = json.load(e).get('error')
+            except Exception:
+                msg = str(e)
+            print(f'vt: {msg}', file=sys.stderr)
+            return 2
+        except (urllib.error.URLError, ConnectionError, TimeoutError):
+            if time.time() < deadline:                        # refused while the server restarts: retry
+                time.sleep(5)
+                continue
+            break
+    if res is None:
+        print(f'vt: GPU server unreachable for {RESTART_WAIT_S} s; running here on the CPU, which can take minutes',
+              file=sys.stderr)
         os.environ['VT_IN_SERVER'] = '1'
         return main(argv)
     if not res.get('done'):
