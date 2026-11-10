@@ -1,0 +1,701 @@
+#!/usr/bin/env python3
+# RECONSTRUCTION of the harness that produced runs/hss44_vtools_03 (14/44 on HSS-44, 2026-11-10).
+#
+# Not an exact copy (that state was never committed): runner = the earliest saved run_eval.py with the overview steps
+# added after that run removed (posture, hands, replays, event windows); vtools = the copy taken at 02:37 during that
+# run, with instances.py from the 02:18 copy; prompt_vtools.txt = recovered from that run's traces. Known differences
+# from the original run: the resume-for-answer turn (added after it; only fires when a turn ends without an ANSWER
+# line) and the reach limb search in spatial.py (edited while that run was going).
+"""Lean evaluation runner: bare DeepSeek agent (dsh) on a dataset, optionally with the vt video tools.
+
+Reproduces the bare baseline used on Della (scripts/evaluation/run_deepseek_bare_sample.sh + agent_evaluation.py):
+same prompt template, integrity paragraph, ANSWER contract and environment line, the same agent CLI version and profile
+with web tools off, the same 3600 s limit. --vtools adds only `vt` on PATH and one prompt paragraph.
+
+Isolation: every agent runs in bubblewrap with its own PID namespace (when it ends or is killed, everything it started
+ends too), and with the dataset (gold answers), all run folders except its own workspace, ~/.secrets, Hugging Face
+dataset caches and other questions' agent sessions hidden.
+
+  python run_eval.py --dataset DATA_DIR --name hss_bare_01 --workers 8 --index 1 --index 5 ...
+  python run_eval.py --dataset DATA_DIR --name hss_vtools_01 --workers 8 --vtools --all
+Rerunning the same --name resumes (finished questions are skipped; failed ones are retried).
+
+Setup (once per machine): see harness/README.md (agent CLI, agent python environment, Whisper models, keys).
+"""
+import argparse
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+AGENT_DIR = HERE / 'agent'
+HOME = Path.home()
+DEFAULT_RUNS = Path(os.environ.get('VT_RUNS', HERE.parent / 'runs'))
+DSH_PACKAGE = os.environ.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2')
+ROUTE_PATCH = {'kaggle': 'kaggle.patch.yml', 'openai': 'openai.patch.yml'}
+ROUTE_KEY = {'deepseek': 'DEEPSEEK_API_KEY', 'kaggle': 'MODEL_PROXY_API_KEY', 'openai': 'OPENAI_API_KEY'}
+DEFAULT_MODEL = {'deepseek': 'deepseek-flash', 'kaggle': 'openai/gpt-6.1-sol', 'openai': 'gpt-5.6-sol'}
+ANSWER_LINE = re.compile(r'^[ \t>*-]*ANSWER:\s*(.+?)\s*$', re.M)
+MARKER = 'End your reply with a final line in exactly this form, nothing after it:'
+
+
+def load_questions(dataset):
+    data = json.load(open(dataset / 'vstat_qa_clean.json'))['data']
+    return [q for rows in data.values() for q in rows]
+
+
+def build_prompt(q, video_name, extras):
+    """Identical to agent_evaluation.build_prompt with the deepseek prompt_suffix and VR_PROMPT_EXTRA_FILE."""
+    question = q['question']
+    kind = q['answer_type']
+    if kind == 'mcq':
+        if '(A)' not in question:
+            question = question + '\n\n' + '\n'.join(f'({chr(65 + i)}) {c}' for i, c in enumerate(q['choices']))
+        instruction = 'Answer with the letter of the correct option.'
+    elif kind == 'ordering':
+        instruction = 'Answer with all event labels from earliest to latest, separated by commas.'
+    elif kind == 'count_bucket':
+        instruction = 'Answer with exactly one of the allowed count answers listed in the question.'
+    elif kind == 'open':
+        instruction = ('Answer in a few sentences, stating your conclusion and the visual evidence for it, all on the '
+                       'ANSWER line.')
+    else:
+        instruction = 'Answer with a single number.'
+    suffix = (AGENT_DIR / 'prompt_integrity.txt').read_text().strip()
+    prompt = (f'The video file {video_name} is in your working directory.\n\n'
+              f'Watch it and answer this question:\n\n{question}\n\n'
+              f'{instruction}\n\n{suffix}\n\n'
+              f'{MARKER}\nANSWER: <your answer>')
+    if extras:
+        prompt = prompt.replace(MARKER, '\n\n'.join(extras) + '\n\n' + MARKER, 1)
+    return prompt
+
+
+def score(q, pred):
+    """Strict match for closed answers (mcq letters, numbers, labels); None for open answers (rubric judge)."""
+    if q['answer_type'] == 'open' or pred is None:
+        return None
+    gold, p = str(q['answer']).strip(), str(pred).strip()
+    if q['answer_type'] == 'mcq':
+        m = re.match(r'^\(?([A-Za-z])\)?(?:[\s.:)\-]|$)', p)
+        return bool(m) and m.group(1).upper() == gold.upper()
+    norm = lambda s: re.sub(r'[^a-z0-9.,]+', '', s.lower())
+    try:
+        return abs(float(p) - float(gold)) < 1e-9
+    except ValueError:
+        return norm(p) == norm(gold)
+
+
+def session_dir(dsh_home, cwd):
+    return dsh_home / 'sessions' / ('--' + str(cwd).strip('/').replace('/', '-') + '--')
+
+
+def sandbox_cmd(cmd, workspace, args, dsh_home):
+    """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions."""
+    b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
+    repo = HERE.parent
+    hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets']
+    # Everything else that holds gold answers or answer discussion (the Della sandboxed_npx list): every dataset, not
+    # just the one being run; result/archive folders; the handoff docs; Claude's transcripts, memory and scratchpads.
+    hide += [repo / 'datasets', repo / 'PROJECT_OVERVIEW.md', repo / 'question_harnesses', repo / 'tools' / 'run_archives',
+             repo / 'scripts' / 'evaluation' / 'results', repo / 'scripts' / 'evaluation' / 'docs', HOME / '.claude',
+             HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
+    hide += sorted(Path('/tmp').glob('claude-*'))
+    hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
+    hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+    empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
+    if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
+        empty.write_text('')
+    for h in hide:
+        if h.is_dir():
+            b += ['--tmpfs', str(h)]
+        elif h.exists():
+            b += ['--ro-bind', str(empty), str(h)]    # a hidden file reads as empty
+    b += ['--bind', str(workspace), str(workspace)]          # re-expose this question's workspace inside runs/
+    mine = session_dir(dsh_home, workspace)
+    mine.mkdir(parents=True, exist_ok=True)
+    (dsh_home / 'storages').mkdir(parents=True, exist_ok=True)
+    b += ['--tmpfs', str(dsh_home / 'sessions'), '--bind', str(mine), str(mine), '--tmpfs', str(dsh_home / 'storages')]
+    return b + ['--chdir', str(workspace), '--'] + cmd
+
+
+def visible_gpus():
+    """GPU ids to spread agents over: VT_GPUS (e.g. "0,1"), else CUDA_VISIBLE_DEVICES, else every GPU nvidia-smi lists."""
+    spec = os.environ.get('VT_GPUS') or os.environ.get('CUDA_VISIBLE_DEVICES')
+    if spec is None:
+        try:
+            spec = subprocess.run(['nvidia-smi', '--query-gpu=index', '--format=csv,noheader'], capture_output=True,
+                                  text=True, timeout=30).stdout.replace('\n', ',')
+        except (OSError, subprocess.SubprocessError):
+            spec = ''
+    return [g.strip() for g in spec.split(',') if g.strip()]
+
+
+def agent_env(args, dsh_home, bin_dirs, gpu=None):
+    env = dict(os.environ)
+    if gpu is not None:
+        env['CUDA_VISIBLE_DEVICES'] = gpu            # vt and the agent's own Whisper see one GPU, as device 0
+    env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
+               NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
+    env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
+    for k in ('VIDEO', 'TASKS', 'QGREP', 'LIMIT'):
+        env.pop(k, None)
+    return env
+
+
+def start_vt_servers(gpus, root, out_dir):
+    """One vt GPU server per GPU, outside every sandbox (the agent CLI's own bash sandbox mounts a fresh /dev without
+    the NVIDIA devices, so vt inside the agent has no GPU). Returns {gpu: (url, process)}."""
+    import socket
+    root.mkdir(parents=True, exist_ok=True)
+    servers = {}
+    for g in gpus:
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        log = open(out_dir / f'vt_server_gpu{g}.log', 'w')
+        env = dict(os.environ, PYTHONPATH=str(HERE), CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+                   HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
+        proc = subprocess.Popen([str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port),
+                                 '--root', str(root), '--preload'], cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        servers[g] = (f'http://127.0.0.1:{port}', proc)
+    deadline = time.time() + 600
+    for g, (url, proc) in servers.items():
+        while True:
+            try:
+                with urllib.request.urlopen(url + '/health', timeout=5) as r:
+                    h = json.load(r)
+                if not h.get('cuda'):
+                    sys.exit(f'vt server on GPU {g} has no CUDA')
+                break
+            except (OSError, ValueError):
+                if proc.poll() is not None or time.time() > deadline:
+                    sys.exit(f'vt server on GPU {g} failed to start; see {out_dir}/vt_server_gpu{g}.log')
+                time.sleep(2)
+    print(f'vt GPU servers: {", ".join(f"GPU {g} {u}" for g, (u, _) in servers.items())}', flush=True)
+    return servers
+
+
+THINGS_PROMPT = ('From this question about a video, list up to 3 kinds of physical objects or people it mentions whose '
+                 'instances could be followed through the video (1-3 plain words each that an object detector would '
+                 'know, e.g. "ball", "person", "red car"; no places, no abstract things). Reply with JSON only: '
+                 '{"things": [...]}.\n\nQuestion: ')
+THINGS_API = {'deepseek': ('https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY', 'deepseek-flash'),
+              'openai': ('https://api.openai.com/v1/chat/completions', 'OPENAI_API_KEY', 'gpt-5.6-luna')}
+
+
+def question_things(question, route, cache_path):
+    """Up to 3 trackable things named in the question (text only; never the video or the answer). Cached."""
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    if question in cache:
+        return cache[question]
+    if route not in THINGS_API:
+        return []
+    url, key, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': THINGS_PROMPT + question}],
+                           max_tokens=3000)).encode()        # reasoning models think before answering
+    things = []
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[key],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
+        m = re.search(r'\{.*\}', text, re.S)
+        things = [str(t).strip()[:30] for t in json.loads(m.group(0)).get('things', []) if str(t).strip()][:3] if m else []
+    except Exception:
+        things = []
+    cache[question] = things
+    cache_path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return things
+
+
+EVENT_PROMPT = ('From this question about a video, describe WITHOUT answering it: (1) "event": the moment the question '
+                'hinges on, as it would look in the picture (at most 12 plain visual words, e.g. "player jumps to block '
+                'a shot at the basket"); (2) "subject": the main person or thing to watch at that moment, by appearance '
+                'as the question describes it (at most 6 words, e.g. "player in light blue"; not a name); (3) "contact": '
+                'the thing the subject touches or interacts with at that moment, if any (at most 4 words, else ""). '
+                'Reply with JSON only: {"event": "...", "subject": "...", "contact": "..."}.\n\nQuestion: ')
+
+
+def question_event(question, route, cache_path):
+    """The moment the question hinges on, the subject to follow and what it touches (text only; never the video or
+    the answer). Cached."""
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    if question in cache:
+        return cache[question]
+    if route not in THINGS_API:
+        return {}
+    url, key, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': EVENT_PROMPT + question}],
+                           max_tokens=3000)).encode()
+    ev = {}
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[key],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
+        m = re.search(r'\{.*\}', text, re.S)
+        if m:
+            j = json.loads(m.group(0))
+            ev = {k: str(j.get(k, '')).strip()[:90] for k in ('event', 'subject', 'contact')}
+    except Exception:
+        ev = {}
+    cache[question] = ev
+    cache_path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return ev
+
+
+def _vt_until_done(vt, args, cwd, env, tries=12):
+    """Run a vt command; a GPU-server reply of STILL RUNNING (exit 3) is retried until the result arrives."""
+    for _ in range(tries):
+        r = subprocess.run(vt + list(args), cwd=cwd, env=env, capture_output=True, text=True, timeout=900,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 3:
+            return r
+    return r
+
+
+OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
+
+
+def prepare_overview(video, workspace, trace, things=(), vt_server=None, event=None):
+    """Evidence the agent sees from the start (VideoSeek: the overview is the tool that matters most; Della: agents
+    skip optional tools): the whole clip as sweep pages, the every-frame change timeline (brief events), and for long
+    videos the transcript/scene outline. Built by the runner outside the sandbox, into ./overview/. Raw evidence only."""
+    out = workspace / 'overview'
+    out.mkdir(exist_ok=True)
+    env = dict(os.environ, VT_OUT=str(out))
+    vt = [str(HERE / 'bin' / 'vt')]
+    run = lambda *a: subprocess.run(vt + list(a), cwd=workspace, env=env, capture_output=True, text=True, timeout=900)
+    lines, log = [], []
+    try:
+        info = json.loads(run('info', video.name).stdout)
+        dur = info['duration']
+        sw = json.loads(run('sweep', video.name).stdout)
+        lines.append(f"- sweep_pNN.jpg ({len(sw['images'])} pages): the whole clip, one frame every {sw['every_s']} s, "
+                     'in time order.')
+        cam = json.loads(run('camera', video.name).stdout)
+        (out / 'camera.txt').write_text('\n'.join(cam['shots'] + [''] + cam['camera_motion']
+                                                  + ([f"confidence: {cam['confidence']}"] if cam.get('confidence') else [])
+                                                  + ['', cam['note']]) + '\n')
+        lines.append(f"- camera.txt: how the camera moves (pans, tilts, turns per shot, measured){'; LOW confidence on this clip' if (cam.get('confidence') or '').startswith('LOW') else ''}.")
+        if things and dur <= OVERVIEW_TIMELINE_MAX_S and vt_server:
+            senv = dict(env, VT_SERVER=vt_server)
+            blocks = []
+            for th in things:
+                person = any(w in th.lower() for w in ('person', 'people', 'man', 'woman', 'boy', 'girl', 'player', 'child'))
+                a = (['origins', video.name, th, '--start', '0', '--end', f'{dur:.3f}', '--fps', '2', '--no-cap']
+                     + ([] if person else ['--with', 'person']))
+                r = _vt_until_done(vt, a, workspace, senv, tries=60)     # long clips take minutes per thing
+                try:
+                    o = json.loads(r.stdout)
+                except ValueError:
+                    log.append(f'origins {th}: {r.stderr[-200:]}')
+                    continue
+                rows = o.get('new_instances_by_first_appearance', [])[:8]
+                blocks.append(f'"{th}" ({len(rows)} listed; images: {", ".join(o.get("images", []))}):\n' + '\n'.join(
+                    f"  {x['id']}: first seen {x['first_seen_s']}s at {x['first_box']}, {x['how']}"
+                    + (f"; touching a person: {x['touching_person']}" if 'touching_person' in x else '')
+                    + (f"; {x['gone']}" if x.get('gone') else '') for x in rows)
+                    + '\n  reappeared where another was just seen (probably the same thing): '
+                    + '; '.join(o.get('reappeared_where_another_was_seen', []))
+                    + '\n  leaving view, in time order: ' + '; '.join(o.get('instances_leaving_view_in_time_order', [])))
+            if blocks:
+                (out / 'origins.txt').write_text('Where each instance first appears (vt origins over the whole clip; '
+                                                 'linked by position between sampled frames, so check the crops):\n\n'
+                                                 + '\n\n'.join(blocks) + '\n')
+                lines.append(f'- origins.txt: where each {", ".join(repr(t) for t in things)} first appears and where it '
+                             'leaves view (entering or leaving at an edge, appearing in someone\'s hands, disappearing '
+                             'through a door), with crops.')
+        if dur <= OVERVIEW_TIMELINE_MAX_S:
+            mm = json.loads(run('motionmap', video.name).stdout)
+            if (mm.get('confidence') or '').startswith('LOW'):
+                for im in mm.get('images', []):          # a misleading map is worse than none
+                    Path(workspace / im).unlink(missing_ok=True) if not Path(im).is_absolute() else Path(im).unlink(missing_ok=True)
+                (out / 'motion.txt').write_text('No motion map for this clip. ' + mm['confidence'] + '\n')
+                lines.append('- motion.txt: why there is no motion map (the camera moves through the scene).')
+            else:
+                (out / 'motion.txt').write_text('\n'.join(mm['regions_most_active_first'] + ['', 'confidence: ' +
+                                                mm.get('confidence', ''), mm['note']]) + '\n')
+                lines.append('- motionmap_*.jpg and motion.txt: where in the frame things move over the whole clip '
+                             '(camera motion removed), how often and at what rhythm.')
+            tl = json.loads(run('timeline', video.name, '--start', '0', '--end', f'{dur:.3f}', '--top', '6').stdout)
+            spikes = ', '.join(f"{s['spike']} {s['seconds']}s" for s in tl['spikes']) or 'none above threshold'
+            cuts = ', '.join(f'{c}s' for c in tl['cuts_seconds'][:15]) or 'none'
+            lines.append(f'- timeline_0_*.jpg: change measured on every frame (camera shift removed). Spikes: {spikes}; '
+                         f'cuts: {cuts}. spike_SN.jpg shows every frame around each spike.')
+        else:
+            ov = run('index', 'overview', video.name)
+            (out / 'outline.txt').write_text(ov.stdout)
+            lines.append('- outline.txt: the scene list of this long video (times and what is said). Use '
+                         '`vt index search` / `vt find` to locate moments, then look at the frames.')
+    except Exception as e:                        # the overview is a help; never block the question on it
+        log.append(f'overview failed: {type(e).__name__}: {e}')
+    (trace / 'overview_log.txt').write_text('\n'.join(log + lines))
+    head = ('Overview, prepared before you started, in ./overview/ (open these images first, then decide where to '
+            'look closely; they are spaced samples and change measurements, so brief or small things can still be '
+            'missed):')
+    return head + '\n' + '\n'.join(lines) if lines else 'Overview: not available for this video.'
+
+
+def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
+    gpu = gpu_slots.get() if gpu_slots else None    # one slot per worker (4 per GPU with 8 workers), returned when done
+    try:
+        return _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu)
+    finally:
+        if gpu_slots:
+            gpu_slots.put(gpu)
+
+
+def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu):
+    src = args.dataset / q['video_path']
+    workspace = out_dir / 'work' / f'q{idx:04d}'
+    trace = out_dir / 'traces' / f'q{idx:04d}'
+    if workspace.exists():
+        shutil.rmtree(workspace)
+    workspace.mkdir(parents=True)
+    trace.mkdir(parents=True, exist_ok=True)
+    video = workspace / src.name
+    try:
+        os.link(src, video)
+    except OSError:
+        shutil.copy2(src, video)
+    if args.overview:
+        things = question_things(q['question'], args.route, out_dir / 'things_cache.json') if args.origins else []
+        server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
+        event = {}                                   # event windows were added after this version
+        extras = extras + [prepare_overview(video, workspace, trace, things, server, event)]
+    prompt = build_prompt(q, src.name, extras)
+    (trace / 'prompt.txt').write_text(prompt)
+    cmd = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
+    if args.route in ROUTE_PATCH:
+        cmd += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
+    cmd.append(prompt)
+    full = sandbox_cmd(cmd, workspace, args, dsh_home)
+    env = agent_env(args, dsh_home, bin_dirs, gpu)
+    if getattr(args, 'vt_servers', None) and gpu in args.vt_servers:
+        env['VT_SERVER'] = args.vt_servers[gpu]
+    started, error, timed_out = time.monotonic(), None, False
+    with open(trace / 'stderr.txt', 'w') as err:
+        proc = subprocess.Popen(full, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=err, text=True, start_new_session=True)
+        killer = threading.Timer(args.timeout, lambda: os.killpg(proc.pid, signal.SIGKILL))
+        killer.start()
+        try:
+            stdout, _ = proc.communicate()
+        finally:
+            killer.cancel()
+    stdout = stdout or ''
+    (trace / 'stdout.txt').write_text(stdout)
+    if proc.returncode is not None and proc.returncode < 0:
+        timed_out = True
+        if not ANSWER_LINE.search(stdout):
+            error = f'killed after {args.timeout}s without an answer'
+    elif proc.returncode != 0:
+        error = f'exit {proc.returncode}: ' + (trace / 'stderr.txt').read_text()[-400:].strip()
+    copy_session(dsh_home, workspace, trace)
+    # A turn that ended without an answer (the model stopped after reasoning) is resumed once to ask for it.
+    resumed_for_answer = False
+    if not error and not ANSWER_LINE.search(stdout):
+        sid = newest_session_id(dsh_home, workspace)
+        if sid:
+            task = ('You stopped without giving a final answer. Using what you have already found, answer the question '
+                    f'now.\n\n{MARKER}\nANSWER: <your answer>')
+            left = max(300, args.timeout - (time.monotonic() - started))
+            with open(trace / 'stderr_resume.txt', 'w') as err:
+                proc3 = subprocess.Popen(sandbox_cmd(cmd[:-1] + ['--session-id', sid, task], workspace, args, dsh_home),
+                                         cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=err, text=True, start_new_session=True)
+                killer = threading.Timer(left, lambda: os.killpg(proc3.pid, signal.SIGKILL))
+                killer.start()
+                try:
+                    out3, _ = proc3.communicate()
+                finally:
+                    killer.cancel()
+            (trace / 'stdout_resume.txt').write_text(out3 or '')
+            if ANSWER_LINE.search(out3 or ''):
+                stdout, resumed_for_answer = out3, True
+            copy_session(dsh_home, workspace, trace)
+    first_answer, reconciled = None, None
+    if args.reconcile and not error and ANSWER_LINE.search(stdout):
+        digest = measurement_digest(trace / 'session.jsonl')
+        sid = newest_session_id(dsh_home, workspace)
+        if digest and sid:
+            first_answer = ANSWER_LINE.findall(stdout)[-1].strip()
+            task = RECONCILE.format(digest=digest, marker=MARKER)
+            (trace / 'reconcile_prompt.txt').write_text(task)
+            rcmd = cmd[:-1] + ['--session-id', sid, task]
+            left = max(300, args.timeout - (time.monotonic() - started))
+            with open(trace / 'stderr_reconcile.txt', 'w') as err:
+                proc2 = subprocess.Popen(sandbox_cmd(rcmd, workspace, args, dsh_home), cwd=workspace, env=env,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, text=True,
+                                         start_new_session=True)
+                killer = threading.Timer(left, lambda: os.killpg(proc2.pid, signal.SIGKILL))
+                killer.start()
+                try:
+                    out2, _ = proc2.communicate()
+                finally:
+                    killer.cancel()
+            out2 = out2 or ''
+            (trace / 'stdout_reconcile.txt').write_text(out2)
+            if ANSWER_LINE.search(out2):
+                stdout, reconciled = out2, True
+            else:
+                reconciled = False                      # keep the first answer
+            copy_session(dsh_home, workspace, trace)
+    if (workspace / 'vt_out').is_dir():
+        shutil.copytree(workspace / 'vt_out', trace / 'vt_out', dirs_exist_ok=True)
+    matches = ANSWER_LINE.findall(stdout)
+    pred = matches[-1].strip() if matches else (stdout.strip() or None)
+    rec = dict(index=idx, video_path=q['video_path'], source_task=q.get('source_task'), answer_type=q['answer_type'],
+               question=q['question'], answer=q['answer'], prediction=pred, answer_line_found=bool(matches),
+               correct=None if error else score(q, pred), raw_response=stdout.strip(), error=error,
+               timed_out=timed_out, wall_seconds=round(time.monotonic() - started, 1), trace=str(trace),
+               agent=DSH_PACKAGE, route=args.route, model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]),
+               vtools=args.vtools, overview=args.overview, gpu=gpu, first_answer=first_answer, reconciled=reconciled,
+               resumed_for_answer=resumed_for_answer)
+    if 'rubric_criteria' in q:
+        rec['rubric_criteria'] = q['rubric_criteria']
+    with lock:
+        with open(preds_path, 'a') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    shutil.rmtree(workspace, ignore_errors=True)
+    return rec
+
+
+RECONCILE = """Before your answer is final: below is every measurement your vt commands returned in this session.
+
+{digest}
+
+For each measurement that bears on the question, say in one line whether your answer agrees with it. If your answer contradicts a measurement, do one of two things: open the specific frames or images that show the measurement is wrong (you can still run vt and look), or change your answer to fit the measurement. How the picture looks at a glance, ground rows or apparent sizes, and recalled knowledge of the place do not override a measurement on their own. Then give your final answer.
+
+{marker}
+ANSWER: <your answer>"""
+
+DIGEST_KEYS = ['metric_3d_table_closest_first', 'scale_check', 'reach', 'sightlines', 'NOT_FOUND',
+               'per_second_reading_when_it_changes', 'counting_check', 'new_instances_by_first_appearance',
+               'heading_toward_the_region_at_the_end', 'region_events_in_time_order', 'shots', 'confidence',
+               'most_changing', 'summary', 'timeline', 'instances_leaving_view_in_time_order', 'box_height_drops', 'replays', 'counter_offsets_in_display_units',
+               'hands_on_segments_in_time_order']
+
+
+def measurement_digest(session_path, limit=12000):
+    """The measurement lines of every vt result in the session (the agent's own evidence), newest last."""
+    if not session_path.exists():
+        return ''
+    dec = json.JSONDecoder()
+    blocks, seen = [], set()
+    for line in session_path.read_text(errors='replace').splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get('type') != 'tool/result':
+            continue
+        content = ev.get('data', {}).get('message', {}).get('content', [])
+        text = ''.join(c.get('text', '') for c in content if isinstance(c, dict))
+        m = re.search(r'"command": "(\w+)"', text)
+        if not m or not any(k in text for k in DIGEST_KEYS):
+            continue
+        parts = []
+        for k in DIGEST_KEYS:
+            i = text.find(f'"{k}": ')
+            if i < 0:
+                continue
+            try:
+                val, _ = dec.raw_decode(text, i + len(k) + 4)
+            except ValueError:
+                continue
+            if k == 'scale_check' and isinstance(val, list):
+                checks = [v for v in val if '->' in str(v)]
+                ok = sum('consistent' in str(v) for v in checks)
+                parts.append(f'  scale_check: {ok} of {len(checks)} objects of known size measure consistent with '
+                             'their standard size')
+            elif isinstance(val, list):
+                val = [json.dumps(v, ensure_ascii=False) if isinstance(v, dict) else str(v) for v in val][:16]
+                parts.append(f'  {k}: ' + ' | '.join(val))
+            elif val:
+                parts.append(f'  {k}: {val}')
+        call = ev.get('data', {}).get('message', {}).get('toolCallId', '')
+        block = f'vt {m.group(1)}:\n' + '\n'.join(parts)
+        if parts and block not in seen:
+            seen.add(block)
+            blocks.append(block)
+    text = '\n\n'.join(blocks)
+    return text[-limit:] if len(text) > limit else text
+
+
+def newest_session_id(dsh_home, workspace):
+    dirs = sorted((p for p in session_dir(dsh_home, workspace).glob('session-*') if p.is_dir()),
+                  key=lambda p: p.stat().st_mtime)
+    return dirs[-1].name if dirs else None
+
+
+def copy_session(dsh_home, workspace, trace):
+    """Decompress the agent's full session log (every reasoning block and tool call) next to the trace."""
+    # Only the newest session: a retried question leaves earlier (errored) sessions in the same folder.
+    for z in sorted(session_dir(dsh_home, workspace).glob('*/*.zst*'), key=lambda p: p.stat().st_mtime)[-1:]:
+        try:
+            import zstandard
+            with open(z, 'rb') as fi, open(trace / 'session.jsonl', 'wb') as fo:
+                zstandard.ZstdDecompressor().copy_stream(fi, fo)
+        except Exception:
+            shutil.copy2(z, trace / z.name)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--dataset', type=Path, required=True, help='folder with vstat_qa_clean.json and the videos')
+    p.add_argument('--name', required=True, help='run name (folder under --runs)')
+    p.add_argument('--index', type=int, action='append', default=[], help='1-based question index (repeatable)')
+    p.add_argument('--all', action='store_true')
+    p.add_argument('--workers', type=int, default=4)
+    p.add_argument('--timeout', type=int, default=3600)
+    p.add_argument('--vtools', action='store_true', help='add vt to the shell and the tools paragraph to the prompt')
+    p.add_argument('--origins', action='store_true',
+                   help='with --overview: put a first-appearance table for up to 3 things named in the question '
+                        '(picked by a text-only call on the question) in ./overview/origins.txt')
+    p.add_argument('--reconcile', action='store_true',
+                   help='with --vtools: after the answer, resume the session with every measurement its vt calls '
+                        'returned and ask it to reconcile its answer with them (final answer = the reconciled one)')
+    p.add_argument('--overview', action='store_true',
+                   help='with --vtools: put a sweep, an every-frame change timeline (<= 10 min) or the scene outline '
+                        '(longer) in ./overview/ before the agent starts, and point the prompt at it')
+    p.add_argument('--no-whisper', action='store_true', help='omit the speech-toolbox environment line')
+    p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai'], default='deepseek')
+    p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
+    args = p.parse_args()
+    args.dataset = args.dataset.resolve()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
+        sys.exit('--name must be a safe folder name')
+    key = ROUTE_KEY[args.route]
+    if not os.environ.get(key):
+        sys.exit(f'Export {key} first (e.g. source ~/.secrets/deepseek.env)')
+    for tool in ('bwrap', 'npx', 'ffmpeg'):
+        if not shutil.which(tool):
+            sys.exit(f'{tool} not found on PATH (see harness/README.md)')
+    questions = load_questions(args.dataset)
+    picked = list(range(1, len(questions) + 1)) if args.all else sorted(set(args.index))
+    if not picked:
+        sys.exit('Give --index N (repeatable) or --all')
+    out_dir = (args.runs / args.name).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    preds_path = out_dir / 'predictions.jsonl'
+    done = set()
+    if preds_path.exists():
+        for line in preds_path.read_text().splitlines():
+            r = json.loads(line)
+            if not r.get('error'):
+                done.add(r['index'])
+    todo = [i for i in picked if i not in done]
+    dsh_home = Path(os.environ.get('VT_DSH_HOME', HOME / '.dsh_home'))
+    bin_dirs = []
+    agent_py = Path(os.environ.get('VT_AGENT_PYTHON', HERE / 'agent-env' / 'bin' / 'python'))
+    if agent_py.exists():                         # the agent's own python3 (numpy, OpenCV, Pillow, faster-whisper)
+        shim = HERE / '.agent_bin'                # outside the run folders, which the sandbox hides
+        shim.mkdir(exist_ok=True)
+        # A wrapper script, not a symlink: Python finds its venv (pyvenv.cfg) from the path it is started by, so a
+        # symlink in .agent_bin/ started the bare system interpreter without NumPy/OpenCV/Pillow/faster-whisper.
+        for n in ('python3', 'python'):
+            link = shim / n
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+            link.chmod(0o755)
+        bin_dirs.append(shim)
+        # Fail before any paid call if the agent's python3 lacks what the environment paragraph promises.
+        probe = subprocess.run([str(shim / 'python3'), '-c', 'import numpy, cv2, PIL, faster_whisper'],
+                               capture_output=True, text=True)
+        if probe.returncode:
+            sys.exit(f'agent python3 ({agent_py}) is missing packages:\n{probe.stderr[-600:]}')
+    else:
+        print(f'warning: no agent python at {agent_py}; agents get the system python3', file=sys.stderr)
+    extras = [] if args.no_whisper else [(AGENT_DIR / 'prompt_environment.txt').read_text().strip()]
+    if args.vtools:
+        bin_dirs.insert(0, HERE / 'bin')
+        extras.append((HERE / 'prompt_vtools.txt').read_text().strip())
+        long = [i for i in todo if float(subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+             str(args.dataset / questions[i - 1]['video_path'])], capture_output=True, text=True).stdout.strip() or 0) > 600]
+        for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
+            v = args.dataset / questions[i - 1]['video_path']
+            print(f'[index {n}/{len(long)}] building transcript/scene index for {v.name}', flush=True)
+            subprocess.run([str(HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
+    # Warm-up: the first dsh call installs the package and its headless profile; doing it once here avoids several
+    # workers racing to install into the same DSH_HOME, and checks the configuration before any paid call.
+    warm = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
+    if args.route in ROUTE_PATCH:
+        warm += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
+    chk = subprocess.run(warm + ['--dump-config'], env=agent_env(args, dsh_home, bin_dirs), capture_output=True,
+                         text=True, timeout=900)
+    if chk.returncode:
+        sys.exit('dsh preflight failed:\n' + (chk.stderr or chk.stdout)[-1500:])
+    if '"search": false' not in chk.stdout and 'search: false' not in chk.stdout:
+        sys.exit('dsh preflight: web search is not disabled (dsh_noweb.yml not applied); refusing to run')
+    if args.overview and not args.vtools:
+        sys.exit('--overview needs --vtools')
+    json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
+                   reconcile=args.reconcile, origins=args.origins, route=args.route,
+                   model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
+                   whisper=not args.no_whisper), open(out_dir / 'run.json', 'w'), indent=1)
+    print(f'{args.name}: {len(todo)} to run ({len(done & set(picked))} already done), {args.workers} at a time; '
+          f'vtools={args.vtools}', flush=True)
+    lock = threading.Lock()
+    gpus = visible_gpus()
+    gpu_slots = None
+    if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
+        gpu_slots = queue.Queue()
+        for n in range(args.workers):
+            gpu_slots.put(gpus[n % len(gpus)])
+    print(f'GPUs for agents: {",".join(gpus) or "none"}', flush=True)
+    servers = start_vt_servers(gpus, out_dir / 'work', out_dir) if args.vtools and gpus else {}
+    args.vt_servers = {g: url for g, (url, _) in servers.items()}
+    try:
+        _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots)
+    finally:
+        for _, proc in servers.values():
+            proc.terminate()
+    _summary(args, picked, preds_path)
+
+
+def _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        futs = {pool.submit(run_one, questions[i - 1], i, args, out_dir, dsh_home, bin_dirs, extras, lock,
+                            preds_path, gpu_slots): i for i in todo}
+        for f in as_completed(futs):
+            i = futs[f]
+            try:
+                r = f.result()
+                mark = {True: 'RIGHT', False: 'wrong', None: '(open)' if not r['error'] else 'ERROR'}[r['correct']]
+                print(f"[q{i}] {mark} {r['wall_seconds']}s: {str(r['prediction'])[:120]!r}"
+                      + (f" (gold {str(r['answer'])[:80]!r})" if r['answer_type'] != 'open' else '')
+                      + (f" ERROR {r['error'][:200]}" if r['error'] else ''), flush=True)
+            except Exception as e:
+                print(f'[q{i}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
+
+
+def _summary(args, picked, preds_path):
+    if not preds_path.exists():
+        return
+    rows = {}
+    for line in preds_path.read_text().splitlines():
+        r = json.loads(line)
+        if r['index'] in picked:
+            rows[r['index']] = r                 # latest attempt per question
+    closed = [r for r in rows.values() if r['correct'] is not None]
+    print(f'{args.name}: {sum(r["correct"] for r in closed)}/{len(closed)} closed-form correct; '
+          f'{sum(1 for r in rows.values() if r["error"])} errors; '
+          f'{sum(1 for r in rows.values() if r["answer_type"] == "open" and not r["error"])} open answers to judge; '
+          f'predictions: {preds_path}')
+
+
+if __name__ == '__main__':
+    main()

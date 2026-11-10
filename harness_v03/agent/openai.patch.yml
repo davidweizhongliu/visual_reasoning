@@ -1,0 +1,39 @@
+# Serve the evaluation model straight from OpenAI's API (run_eval.py --route openai adds this patch last).
+# Model: VR_LLM_MODEL (default gpt-5.6-sol); reasoning effort: VR_LLM_EFFORT (default xhigh, the highest OpenAI's API accepts for GPT-5.6; Della's proxy runs used max).
+# Credentials are read at request time from OPENAI_API_KEY (source ~/.secrets/openai.env; never written to the repo).
+- id: llm-pi-ai
+  config:
+    providers:
+      openai-direct:
+        displayName: OpenAI API
+        apiKeyEnv: OPENAI_API_KEY
+        api: openai-responses        # tools + reasoning effort are only allowed on /v1/responses for GPT-5.6
+        baseURL: https://api.openai.com/v1
+        streamIdleTimeoutMs: 1200000
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+          retryableCodes:
+            - EMPTY_RESPONSE
+            - RATE_LIMIT
+            - SERVER
+            - TIMEOUT
+            - TRANSPORT
+            - MALFORMED_RESPONSE
+        models:
+          - id: !!js "process.env.VR_LLM_MODEL || 'gpt-5.6-sol'"
+            name: !!js "(process.env.VR_LLM_MODEL || 'gpt-5.6-sol') + ' (OpenAI)'"
+            # An undescribed model would otherwise be treated as text-only and every frame dropped.
+            input: [text, image]
+            contextWindow: 1050000
+            maxTokens: 128000
+            reasoningEfforts:
+              high: high
+              xhigh: xhigh
+              max: max
+# A patch entry replaces the target's config, so provider and model are both restated.
+- id: agent-default-model
+  config:
+    provider: openai-direct
+    model: !!js "process.env.VR_LLM_MODEL || 'gpt-5.6-sol'"
+    reasoningEffort: !!js "process.env.VR_LLM_EFFORT || 'xhigh'"
