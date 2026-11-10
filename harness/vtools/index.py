@@ -75,7 +75,7 @@ def transcribe(path):
     # Decode the audio with ffmpeg (16 kHz mono float32) instead of faster-whisper's PyAV path, whose API changes
     # between PyAV releases (PyAV 19 dropped an argument faster-whisper 1.2 passes).
     import numpy as np
-    raw = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '16000',
+    raw = subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '16000',
                           '-f', 'f32le', '-'], capture_output=True, check=True).stdout
     audio = np.frombuffer(raw, np.float32)
     if audio.size == 0:
@@ -87,7 +87,7 @@ def transcribe(path):
 
 def shots(path):
     """Cut times via ffmpeg scene scores on a small, 4 fps decode."""
-    cmd = ['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-an', '-vf',
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-i', path, '-an', '-vf',
            "fps=4,scale=160:-2,select='gt(scene,0.35)',showinfo", '-f', 'null', '-']
     err = subprocess.run(cmd, capture_output=True, text=True).stderr
     return sorted({round(float(m), 2) for m in re.findall(r'pts_time:([0-9.]+)', err)})
@@ -116,7 +116,7 @@ def strip(path, start, end, out, n=6):
     inputs = []
     for t in times:
         inputs += ['-ss', f'{t:.2f}', '-i', path]
-    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y'] + inputs + [
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y'] + inputs + [
         '-filter_complex', filters + ';' + ''.join(f'[v{k}]' for k in range(n)) + f'hstack=inputs={n}[o]',
         '-map', '[o]', '-frames:v', '1', out]
     subprocess.run(cmd, check=False)

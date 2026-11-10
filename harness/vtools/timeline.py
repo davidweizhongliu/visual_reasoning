@@ -48,7 +48,7 @@ def _stream(path, start, dur, box):
     w, h = x1 - x0, y1 - y0
     ow = min(WIDTH, w) // 2 * 2
     oh = max(2, round(h * ow / w / 2) * 2)
-    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-ss', f'{start:.3f}', '-t', f'{dur:.3f}', '-i', path, '-an',
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-ss', f'{start:.3f}', '-t', f'{dur:.3f}', '-i', path, '-an',
            '-vf', f'crop={w}:{h}:{x0}:{y0},scale={ow}:{oh},format=gray', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     size, prev, vals, shifts, thumbs = ow * oh, None, [], [], []

@@ -12,6 +12,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 OUT_DIR = os.environ.get('VT_OUT', 'vt_out')
+_MODELS = {}
+
+
+def cached_model(key, loader):
+    """Load a model once per process (the vt server keeps them on the GPU between calls)."""
+    if key not in _MODELS:
+        _MODELS[key] = loader()
+    return _MODELS[key]
 
 
 def probe(path):
@@ -42,7 +50,7 @@ def frames_at_rate(path, start, end, fps, width=None, gray=False, info=None):
     info = info or probe(path)
     w, h = _scaled(info, width)
     fmt, ch = ('gray', 1) if gray else ('rgb24', 3)
-    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-ss', f'{max(0.0, start):.3f}', '-to', f'{end:.3f}',
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-ss', f'{max(0.0, start):.3f}', '-to', f'{end:.3f}',
            '-i', path, '-an', '-vf', f'fps={fps},scale={w}:{h}', '-pix_fmt', fmt, '-f', 'rawvideo', '-']
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     n, k = w * h * ch, 0
@@ -63,7 +71,7 @@ def frame_at(path, t, width=None, info=None):
     """One frame (PIL image) at time t."""
     info = info or probe(path)
     w, h = _scaled(info, width)
-    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-ss', f'{max(0.0, t):.3f}', '-i', path, '-an',
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-ss', f'{max(0.0, t):.3f}', '-i', path, '-an',
            '-frames:v', '1', '-vf', f'scale={w}:{h}', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     buf = subprocess.run(cmd, capture_output=True, check=True).stdout
     if len(buf) < w * h * 3:
@@ -111,6 +119,19 @@ def save(img, name, max_width=2400):
         path = f'{base}_{k}{ext}'
         k += 1
     img.save(path, quality=88)
+    return path
+
+
+def save_json(obj, name):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    path = os.path.join(OUT_DIR, name)
+    base, ext = os.path.splitext(path)
+    k = 1
+    while os.path.exists(path):
+        path = f'{base}_{k}{ext}'
+        k += 1
+    with open(path, 'w') as f:
+        json.dump(obj, f, indent=1, ensure_ascii=False)
     return path
 
 

@@ -18,6 +18,7 @@ Setup (once per machine): see harness/README.md (agent CLI, agent python environ
 import argparse
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -33,6 +35,9 @@ AGENT_DIR = HERE / 'agent'
 HOME = Path.home()
 DEFAULT_RUNS = Path(os.environ.get('VT_RUNS', HERE.parent / 'runs'))
 DSH_PACKAGE = os.environ.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2')
+ROUTE_PATCH = {'kaggle': 'kaggle.patch.yml', 'openai': 'openai.patch.yml'}
+ROUTE_KEY = {'deepseek': 'DEEPSEEK_API_KEY', 'kaggle': 'MODEL_PROXY_API_KEY', 'openai': 'OPENAI_API_KEY'}
+DEFAULT_MODEL = {'deepseek': 'deepseek-flash', 'kaggle': 'openai/gpt-6.1-sol', 'openai': 'gpt-5.6-sol'}
 ANSWER_LINE = re.compile(r'^[ \t>*-]*ANSWER:\s*(.+?)\s*$', re.M)
 MARKER = 'End your reply with a final line in exactly this form, nothing after it:'
 
@@ -91,12 +96,24 @@ def session_dir(dsh_home, cwd):
 def sandbox_cmd(cmd, workspace, args, dsh_home):
     """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions."""
     b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
+    repo = HERE.parent
     hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets']
+    # Everything else that holds gold answers or answer discussion (the Della sandboxed_npx list): every dataset, not
+    # just the one being run; result/archive folders; the handoff docs; Claude's transcripts, memory and scratchpads.
+    hide += [repo / 'datasets', repo / 'PROJECT_OVERVIEW.md', repo / 'question_harnesses', repo / 'tools' / 'run_archives',
+             repo / 'scripts' / 'evaluation' / 'results', repo / 'scripts' / 'evaluation' / 'docs', HOME / '.claude',
+             HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
+    hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+    empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
+    if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
+        empty.write_text('')
     for h in hide:
-        if h.exists():
+        if h.is_dir():
             b += ['--tmpfs', str(h)]
+        elif h.exists():
+            b += ['--ro-bind', str(empty), str(h)]    # a hidden file reads as empty
     b += ['--bind', str(workspace), str(workspace)]          # re-expose this question's workspace inside runs/
     mine = session_dir(dsh_home, workspace)
     mine.mkdir(parents=True, exist_ok=True)
@@ -105,8 +122,22 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     return b + ['--chdir', str(workspace), '--'] + cmd
 
 
-def agent_env(args, dsh_home, bin_dirs):
+def visible_gpus():
+    """GPU ids to spread agents over: VT_GPUS (e.g. "0,1"), else CUDA_VISIBLE_DEVICES, else every GPU nvidia-smi lists."""
+    spec = os.environ.get('VT_GPUS') or os.environ.get('CUDA_VISIBLE_DEVICES')
+    if spec is None:
+        try:
+            spec = subprocess.run(['nvidia-smi', '--query-gpu=index', '--format=csv,noheader'], capture_output=True,
+                                  text=True, timeout=30).stdout.replace('\n', ',')
+        except (OSError, subprocess.SubprocessError):
+            spec = ''
+    return [g.strip() for g in spec.split(',') if g.strip()]
+
+
+def agent_env(args, dsh_home, bin_dirs, gpu=None):
     env = dict(os.environ)
+    if gpu is not None:
+        env['CUDA_VISIBLE_DEVICES'] = gpu            # vt and the agent's own Whisper see one GPU, as device 0
     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
@@ -115,7 +146,480 @@ def agent_env(args, dsh_home, bin_dirs):
     return env
 
 
-def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path):
+def start_vt_servers(gpus, root, out_dir):
+    """One vt GPU server per GPU, outside every sandbox (the agent CLI's own bash sandbox mounts a fresh /dev without
+    the NVIDIA devices, so vt inside the agent has no GPU). Returns {gpu: (url, process)}."""
+    import socket
+    root.mkdir(parents=True, exist_ok=True)
+    servers = {}
+    for g in gpus:
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        log = open(out_dir / f'vt_server_gpu{g}.log', 'w')
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+                   HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
+        proc = subprocess.Popen([str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port),
+                                 '--root', str(root), '--preload'], cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        servers[g] = (f'http://127.0.0.1:{port}', proc)
+    deadline = time.time() + 600
+    for g, (url, proc) in servers.items():
+        while True:
+            try:
+                with urllib.request.urlopen(url + '/health', timeout=5) as r:
+                    h = json.load(r)
+                if not h.get('cuda'):
+                    sys.exit(f'vt server on GPU {g} has no CUDA')
+                break
+            except (OSError, ValueError):
+                if proc.poll() is not None or time.time() > deadline:
+                    sys.exit(f'vt server on GPU {g} failed to start; see {out_dir}/vt_server_gpu{g}.log')
+                time.sleep(2)
+    print(f'vt GPU servers: {", ".join(f"GPU {g} {u}" for g, (u, _) in servers.items())}', flush=True)
+    return servers
+
+
+THINGS_PROMPT = ('From this question about a video, list up to 3 kinds of physical objects or people it mentions whose '
+                 'instances could be followed through the video (1-3 plain words each that an object detector would '
+                 'know, e.g. "ball", "person", "red car"; no places, no abstract things). Reply with JSON only: '
+                 '{"things": [...]}.\n\nQuestion: ')
+THINGS_API = {'deepseek': ('https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY', 'deepseek-flash'),
+              'openai': ('https://api.openai.com/v1/chat/completions', 'OPENAI_API_KEY', 'gpt-5.6-luna')}
+
+
+def question_things(question, route, cache_path):
+    """Up to 3 trackable things named in the question (text only; never the video or the answer). Cached."""
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    if question in cache:
+        return cache[question]
+    if route not in THINGS_API:
+        return []
+    url, key, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': THINGS_PROMPT + question}],
+                           max_tokens=3000)).encode()        # reasoning models think before answering
+    things = []
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[key],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
+        m = re.search(r'\{.*\}', text, re.S)
+        things = [str(t).strip()[:30] for t in json.loads(m.group(0)).get('things', []) if str(t).strip()][:3] if m else []
+    except Exception:
+        things = []
+    cache[question] = things
+    cache_path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return things
+
+
+EVENT_PROMPT = ('From this question about a video, describe WITHOUT answering it: (1) "event": the moment the question '
+                'hinges on, as it would look in the picture (at most 12 plain visual words, e.g. "player jumps to block '
+                'a shot at the basket"); (2) "subject": the main person or thing to watch at that moment, by appearance '
+                'as the question describes it (at most 6 words, e.g. "player in light blue"; not a name); (3) "contact": '
+                'the thing the subject touches or interacts with at that moment, if any (at most 4 words, else ""). '
+                'Reply with JSON only: {"event": "...", "subject": "...", "contact": "..."}.\n\nQuestion: ')
+
+
+def question_event(question, route, cache_path):
+    """The moment the question hinges on, the subject to follow and what it touches (text only; never the video or
+    the answer). Cached."""
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    if question in cache:
+        return cache[question]
+    if route not in THINGS_API:
+        return {}
+    url, key, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': EVENT_PROMPT + question}],
+                           max_tokens=3000)).encode()
+    ev = {}
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[key],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
+        m = re.search(r'\{.*\}', text, re.S)
+        if m:
+            j = json.loads(m.group(0))
+            ev = {k: str(j.get(k, '')).strip()[:90] for k in ('event', 'subject', 'contact')}
+    except Exception:
+        ev = {}
+    cache[question] = ev
+    cache_path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return ev
+
+
+def _vt_until_done(vt, args, cwd, env, tries=12):
+    """Run a vt command; a GPU-server reply of STILL RUNNING (exit 3) is retried until the result arrives."""
+    for _ in range(tries):
+        r = subprocess.run(vt + list(args), cwd=cwd, env=env, capture_output=True, text=True, timeout=900,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 3:
+            return r
+    return r
+
+
+OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
+
+
+PLAN_PROMPT = ('You prepare evidence for a question about a video WITHOUT answering it and without guessing the answer. '
+               'From the question text alone, reply with JSON only:\n'
+               '{"things": [{"name": "...", "tracked": true|false, "handled": true|false}],\n'
+               ' "event": "...", "subject": "...", "contact": "...", "read": true|false, "motion": true|false}\n'
+               '- things: up to 3 kinds of physical objects (not people, not places, not clothing) the question is '
+               'about, 1-3 plain words an object detector would know ("ball", "metal strip", "red car"). Every flag '
+               'defaults to false; set one true only if the question cannot be answered without that evidence.\n'
+               '  tracked = the question asks where this thing came from, where it went, whether it is still there, or '
+               'how many there are.\n'
+               '  handled = the question asks what a person\'s hands do with this thing or how it is held, attached, '
+               'turned, placed or lifted.\n'
+               '- event: the moment the question hinges on, as it would look in the picture (at most 12 plain visual '
+               'words). subject: the main person or thing to watch then, by appearance as the question describes it (at '
+               'most 6 words, not a name). contact: the thing the subject touches or interacts with then (at most 4 '
+               'words, or "").\n'
+               '- read: the answer must be read off text or numbers shown on a display, clock, counter, sign or '
+               'scoreboard in the video (not a shirt number used only to say who someone is).\n'
+               '- motion: the question asks about things that really move by themselves in the scene (wind, water, '
+               'lights, flags, crowds) - not about a hypothetical movement.\n\n'
+               'Question: ')
+CACHE_DIR = DEFAULT_RUNS / '_cache'
+_plan_lock = threading.Lock()
+
+
+def question_plan(question, route):
+    """What evidence to prepare for this question: things to track or watch hands on, the moment it hinges on, and
+    which optional passes to run. Text only (never the video or the answer). Cached across runs by question and
+    prompt."""
+    import hashlib
+    path = CACHE_DIR / 'question_plan.json'
+    key = hashlib.sha1((PLAN_PROMPT + question).encode()).hexdigest()
+    with _plan_lock:
+        cache = json.loads(path.read_text()) if path.exists() else {}
+    if key in cache:
+        return cache[key]
+    if route not in THINGS_API:
+        return {}
+    url, envkey, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': PLAN_PROMPT + question}],
+                           max_tokens=3000)).encode()
+    plan = {}
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[envkey],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
+        j = json.loads(re.search(r'\{.*\}', text, re.S).group(0))
+        things = []
+        for t in (j.get('things') or [])[:3]:
+            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
+            if name:
+                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
+        plan = dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
+                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
+    except Exception:
+        return {}                                      # not cached: the next run asks again
+    with _plan_lock:
+        cache = json.loads(path.read_text()) if path.exists() else {}
+        cache[key] = plan
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return plan
+
+
+def _module_deps(name, seen=None):
+    """The vtools source files a module depends on (itself plus its relative imports, transitively)."""
+    seen = set() if seen is None else seen
+    f = HERE / 'vtools' / f'{name}.py'
+    if name in seen or not f.exists():
+        return seen
+    seen.add(name)
+    src = f.read_text()
+    for m in re.finditer(r'^\s*from \. import ([\w, ]+)|^\s*from \.(\w+) import', src, re.M):
+        for dep in (m.group(1).replace(' ', '').split(',') if m.group(1) else [m.group(2)]):
+            _module_deps(dep, seen)
+    return seen
+
+
+PASS_MODULE = {'origins': 'instances', 'handling': 'handling', 'replays': 'replays', 'find': 'search', 'zoom': 'looks',
+               'read': 'read', 'motion': 'motion', 'body': 'body'}
+
+
+def _pass_key(video, args):
+    """Cache key of one overview pass: the video file, the arguments, and the source of the tool modules it uses."""
+    import hashlib
+    h = hashlib.sha1()
+    st = video.stat()
+    h.update(str(st.st_size).encode())
+    with open(video, 'rb') as f:
+        h.update(f.read(1 << 20))
+        if st.st_size > (2 << 20):
+            f.seek(st.st_size - (1 << 20))
+            h.update(f.read(1 << 20))
+    h.update(json.dumps(args).encode())
+    for dep in sorted(_module_deps(PASS_MODULE[args[0]])):
+        h.update((HERE / 'vtools' / f'{dep}.py').read_bytes())
+    return h.hexdigest()
+
+
+def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
+    """Evidence the agent sees from the start (VideoSeek: the overview is the tool that matters most; Della: agents
+    skip optional tools). Built by the runner outside the sandbox, into ./overview/. Raw evidence only.
+
+    Always: sweep pages, camera motion, the every-frame change timeline, one people-tracking pass (first appearances,
+    exits, posture drops - the completeness check that does not depend on the question's wording) and the event
+    windows (a few seconds, dense). Chosen by the question (question_plan): per-thing tracking, hands on a thing,
+    reading displays, the motion map. Replays are searched for always. GPU passes are cached across runs (CACHE_DIR/overview)."""
+    plan = plan or {}
+    out = workspace / 'overview'
+    out.mkdir(exist_ok=True)
+    env = dict(os.environ, VT_OUT=str(out))
+    vt = [str(HERE / 'bin' / 'vt')]
+    run = lambda *a: subprocess.run(vt + list(a), cwd=workspace, env=env, capture_output=True, text=True, timeout=900)
+    lines, log = [], [f'plan: {json.dumps(plan, ensure_ascii=False)}']
+    slug = lambda t: re.sub(r'\W+', '_', t).strip('_')[:24] or 'x'
+
+    def gpu_pass(label, args, tries=60):
+        """One vt GPU command with its own folder ./overview/<label>/ - from the cache when this video, these
+        arguments and this tool source have been run before. Returns the parsed result, or None if it failed."""
+        sub = out / label
+        cdir = CACHE_DIR / 'overview' / _pass_key(video, args)
+        t0 = time.time()
+        if (cdir / 'stdout.json').exists():
+            shutil.copytree(cdir / 'files', sub, dirs_exist_ok=True)
+            log.append(f'pass {label}: cached')
+            return json.loads((cdir / 'stdout.json').read_text().replace('@@OV@@', str(sub)))
+        sub.mkdir(exist_ok=True)
+        r = _vt_until_done(vt, [args[0], video.name] + args[1:], workspace,
+                           dict(os.environ, VT_OUT=str(sub), VT_SERVER=vt_server), tries=tries)
+        try:
+            o = json.loads(r.stdout)
+        except ValueError:
+            log.append(f'pass {label}: FAILED {r.stderr[-200:]!r}')
+            return None
+        tmp = cdir.parent / f'{cdir.name}.tmp{os.getpid()}_{threading.get_ident()}'
+        try:
+            (tmp / 'files').mkdir(parents=True, exist_ok=True)
+            shutil.copytree(sub, tmp / 'files', dirs_exist_ok=True)
+            (tmp / 'stdout.json').write_text(r.stdout.replace(str(sub), '@@OV@@'))
+            os.replace(tmp, cdir)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)       # another worker cached it first
+        log.append(f'pass {label}: ran in {time.time() - t0:.0f}s')
+        return o
+
+    try:
+        info = json.loads(run('info', video.name).stdout)
+        dur = info['duration']
+        whole = ['--start', '0', '--end', f'{dur:.3f}']
+        sw = json.loads(run('sweep', video.name).stdout)
+        lines.append(f"- sweep_pNN.jpg ({len(sw['images'])} pages): the whole clip, one frame every {sw['every_s']} s, "
+                     'in time order.')
+        cam = json.loads(run('camera', video.name).stdout)
+        (out / 'camera.txt').write_text('\n'.join(cam['shots'] + [''] + cam['camera_motion']
+                                                  + ([f"confidence: {cam['confidence']}"] if cam.get('confidence') else [])
+                                                  + ['', cam['note']]) + '\n')
+        lines.append(f"- camera.txt: how the camera moves (pans, tilts, turns per shot, measured){'; LOW confidence on this clip' if (cam.get('confidence') or '').startswith('LOW') else ''}.")
+        short = dur <= OVERVIEW_TIMELINE_MAX_S and bool(vt_server)
+
+        def origin_block(th, o):
+            rows = o.get('new_instances_by_first_appearance', [])[:8]
+            return (f'"{th}" ({len(rows)} listed; images: {", ".join(o.get("images", []))}):\n' + '\n'.join(
+                f"  {x['id']}: first seen {x['first_seen_s']}s at {x['first_box']}, {x['how']}"
+                + (f"; touching a person: {x['touching_person']}" if 'touching_person' in x else '')
+                + (f"; {x['gone']}" if x.get('gone') else '') for x in rows)
+                + '\n  reappeared where another was just seen (probably the same thing): '
+                + '; '.join(o.get('reappeared_where_another_was_seen', []))
+                + '\n  leaving view, in time order: ' + '; '.join(o.get('instances_leaving_view_in_time_order', [])))
+
+        blocks = []
+        if short:
+            # always: one pass following every person (first appearances, exits, posture drops)
+            o = gpu_pass('people', ['origins', 'person'] + whole + ['--fps', '2', '--no-cap'])
+            if o:
+                blocks.append(origin_block('person', o))
+                drops = o.get('box_height_drops', [])
+                pimg = [im for im in o.get('images', []) if 'posture_' in im]
+                (out / 'posture.txt').write_text(
+                    'Brief drops in each person\'s box height (every person followed over the whole clip, 2 frames a '
+                    'second; measured against the same person\'s height in the surrounding seconds, beyond 3x their '
+                    'own jitter): bending, crouching, kneeling, falling - or being partly hidden. Look densely '
+                    '(vt frames --fps 10, vt zoom --follow, vt body) around each time.\n' + '\n'.join(drops)
+                    + (f"\nimages (before / lowest): {', '.join(pimg)}" if pimg else '') + '\n')
+                lines.append('- posture.txt: when anyone in view briefly bends, crouches or falls (measured), with '
+                             'before/lowest close-ups.')
+            # chosen by the question: things whose comings and goings matter
+            for th in [t['name'] for t in plan.get('things', []) if t.get('tracked')]:
+                o = gpu_pass(f'origins_{slug(th)}', ['origins', th] + whole + ['--fps', '2', '--no-cap', '--with', 'person'])
+                if o:
+                    blocks.append(origin_block(th, o))
+        if blocks:
+            (out / 'origins.txt').write_text('Where each instance first appears (followed over the whole clip; linked by '
+                                             'position between sampled frames, so check the crops):\n\n'
+                                             + '\n\n'.join(blocks) + '\n')
+            lines.append('- origins.txt: where each person' + ''.join(
+                f', {t["name"]!r}' for t in plan.get('things', []) if t.get('tracked')) + ' first appears and leaves '
+                'view (entering or leaving at an edge, appearing in someone\'s hands, disappearing through a door), '
+                'with crops.')
+        held = [t['name'] for t in plan.get('things', []) if t.get('handled')]
+        if short and held:
+            hb = []
+            for th in held:
+                o = gpu_pass(f'hands_{slug(th)}', ['handling', th, '--closeups'], tries=90)
+                if o:
+                    hb.append(f'"{th}" (images: {", ".join(o.get("images", [])) or "none"}):\n  '
+                              + '\n  '.join(o.get('hands_on_segments_in_time_order', []))
+                              + ('\n  the hands close up on every frame (15 a second) around each segment - what they '
+                                 'do (turn, grip, place) shows here:\n    '
+                                 + '\n    '.join(o['hands_close_up_every_frame'])
+                                 if o.get('hands_close_up_every_frame') else ''))
+            if hb:
+                (out / 'hands.txt').write_text('When people\'s hands are on each thing (over the whole clip, 2 frames a '
+                                               'second; where hands are, not what they do - look at the close-ups of '
+                                               'each segment):\n\n' + '\n\n'.join(hb) + '\n')
+                lines.append(f'- hands.txt: when people\'s hands are on {", ".join(repr(t) for t in held)}, with hand '
+                             'close-ups on every frame (moments of working on, holding, turning or placing them).')
+        if short and plan.get('read'):
+            o = gpu_pass('read', ['read'] + whole)
+            if o and o.get('regions'):
+                rb = [f"{r['region']} at {r['first_box']} ({r['frames_read']} frames read):\n  "
+                      + '\n  '.join(r.get('per_second_reading_when_it_changes', []))
+                      + ('\n  counting check: ' + '; '.join(r['counting_check']) if r.get('counting_check') else '')
+                      for r in o['regions']]
+                (out / 'read.txt').write_text('What signs, counters and displays say over the whole clip (OCR per '
+                                              'second, majority of several reads; check the strips when few agree):\n\n'
+                                              + '\n\n'.join(rb)
+                                              + ('\n\nhow the numeric displays relate, in the units they show:\n  '
+                                                 + '\n  '.join(o['counter_offsets_in_display_units'])
+                                                 if o.get('counter_offsets_in_display_units') else '')
+                                              + f"\n\nimages: {', '.join(o.get('images', []))}\n")
+                lines.append('- read.txt: what the signs, counters and displays say over time, and how numeric '
+                             'displays relate to each other.')
+        replay_spans = []
+        if short:                       # always: cheap once the clip's embeddings are cached, and the question's
+            rp = gpu_pass('replays', ['replays'], tries=20)      # wording rarely says that a moment is shown twice
+            if rp:
+                (out / 'replays.txt').write_text('Later shots that re-show an earlier moment (replays, slow motion, '
+                                                 'recaps):\n' + '\n'.join(rp.get('replays', []))
+                                                 + (f"\nimages: {', '.join(rp.get('images', []))}" if rp.get('images') else '')
+                                                 + '\n\n' + rp.get('note', '') + '\n')
+                lines.append('- replays.txt: later shots that re-show an earlier moment (replays, slow motion), measured.')
+                for m in re.finditer(r'P\d+: ([\d.]+)-([\d.]+)s re-shows ([\d.]+)-([\d.]+)s', '\n'.join(rp.get('replays', []))):
+                    replay_spans.append(tuple(float(v) for v in m.groups()))
+        if plan.get('event') and vt_server:
+            # event windows: the moment the question hinges on (located by a text search), seen densely from 5 s
+            # before to 2 s after - the lead-up included - with crops that follow the subject and what it touches
+            fo = gpu_pass('event_find', ['find', plan['event']], tries=20)
+            try:
+                hits = sorted(fo['results'][0]['hits'], key=lambda h: -h['score'])
+            except (TypeError, KeyError, IndexError):
+                hits = []
+            picks = []
+            for h in hits:
+                if all(abs(h['seconds'] - p) >= 5 for p in picks):
+                    picks.append(h['seconds'])
+                if len(picks) == 2:
+                    break
+            eb = []
+            for k, t in enumerate(picks, 1):
+                s0, e0 = max(0.0, t - 5.0), min(dur, t + 2.0)
+                b = [f'E{k}: best match at {t:.1f}s; dense window {s0:.1f}-{e0:.1f}s']
+                try:
+                    fr = json.loads(run('frames', video.name, '--start', f'{s0:.2f}', '--end', f'{e0:.2f}', '--fps',
+                                        '10').stdout)
+                    b.append('  every frame (10/s), whole picture: ' + ', '.join(fr.get('images', [])))
+                except ValueError:
+                    pass
+                spans = [(s0, e0, '')] + [(r0, min(r1, r0 + 7.0), ' (replay of this moment)')
+                                          for r0, r1, o0, o1 in replay_spans if o0 < e0 and o1 > s0][:1]
+                for si, (a0, a1, tag) in enumerate(spans):
+                    # 15 frames a second (a limb flick or a contact lasts about a tenth of a second), in pieces of
+                    # at most 4.5 s because one follow-zoom call holds 72 frames
+                    n_parts = max(1, -int(-(a1 - a0) // 4.5))
+                    cuts = [a0 + (a1 - a0) * i / n_parts for i in range(n_parts + 1)]
+                    for thing, margin in ((plan.get('subject'), '0.6'), (plan.get('contact'), '1.5')):
+                        if not thing:
+                            continue
+                        imgs, missed = [], 0
+                        for ci, (c0, c1) in enumerate(zip(cuts, cuts[1:])):
+                            z = gpu_pass(f'event_E{k}_{slug(thing)}_{si}{ci}',
+                                         ['zoom', '--follow', thing, '--margin', margin, '--start', f'{c0:.2f}',
+                                          '--end', f'{c1:.2f}', '--fps', '15'], tries=20)
+                            if z:
+                                imgs += z.get('images', [])
+                                missed += z.get('not_found_on', 0)
+                        if imgs:
+                            b.append(f'  {a0:.1f}-{a1:.1f}s{tag}, 15 frames a second, CLOSE UP following "{thing}"'
+                                     + (f' (not found on {missed} frames)' if missed else '') + ': ' + ', '.join(imgs))
+                        else:
+                            b.append(f'  {a0:.1f}-{a1:.1f}s{tag}: "{thing}" not found to follow')
+                if plan.get('subject'):
+                    subj = plan['subject']
+                    mv = []
+                    mid = (s0 + e0) / 2                     # two halves: vt motion holds 72 frames (15 a second)
+                    for ci, (c0, c1) in enumerate(((s0, mid), (mid, e0))):
+                        o = gpu_pass(f'event_E{k}_motion_{ci}', ['motion', subj, '--start', f'{c0:.2f}', '--end',
+                                                                  f'{c1:.2f}'], tries=20)
+                        if o:
+                            mv += [f'    {x}' for x in o.get('movement', [])[1:]] + [f"    images: {', '.join(o.get('images', []))}"]
+                    if mv:
+                        b.append(f'  HOW "{subj}" moves in this window, measured on every frame (frames show poses; '
+                                 'this states the movement):\n' + '\n'.join(mv))
+                    o = gpu_pass(f'event_E{k}_body', ['body', subj, '--start', f'{s0:.2f}', '--end', f'{e0:.2f}',
+                                                       '--fps', '10'], tries=30)
+                    if o and o.get('images'):
+                        b.append(f'  head, hands and feet of "{subj}" close up on every frame (what the head hits, what '
+                                 f"the hands hold): {', '.join(o['images'])}"
+                                 + (f" [{'; '.join(o.get('person_found', []))}]" if o.get('person_found') else ''))
+                eb.append('\n'.join(b))
+            if eb:
+                (out / 'event.txt').write_text(
+                    f'The moment the question hinges on, described from the question alone: "{plan["event"]}" '
+                    f'(subject "{plan.get("subject", "")}", touching "{plan.get("contact", "")}"). A text search placed '
+                    'it at the times below - it can be wrong: if these frames do not show that moment, find it '
+                    'yourself. Each window starts 5 s before, because what decides the answer often happens just '
+                    'before the moment the question names. Open the CLOSE UP images: in the whole picture the subject '
+                    'can be too small to read.\n\n' + '\n\n'.join(eb) + '\n')
+                lines.append(f'- event.txt: the moment the question hinges on ("{plan["event"]}"), seen frame by '
+                             'frame from 5 s before to 2 s after, with close-ups following the subject and what it '
+                             'touches.')
+        if dur <= OVERVIEW_TIMELINE_MAX_S:
+            if plan.get('motion'):
+                mm = json.loads(run('motionmap', video.name).stdout)
+                if (mm.get('confidence') or '').startswith('LOW'):
+                    for im in mm.get('images', []):          # a misleading map is worse than none
+                        Path(workspace / im).unlink(missing_ok=True) if not Path(im).is_absolute() else Path(im).unlink(missing_ok=True)
+                    (out / 'motion.txt').write_text('No motion map for this clip. ' + mm['confidence'] + '\n')
+                    lines.append('- motion.txt: why there is no motion map (the camera moves through the scene).')
+                else:
+                    (out / 'motion.txt').write_text('\n'.join(mm['regions_most_active_first'] + ['', 'confidence: ' +
+                                                    mm.get('confidence', ''), mm['note']]) + '\n')
+                    lines.append('- motionmap_*.jpg and motion.txt: where in the frame things move over the whole clip '
+                                 '(camera motion removed), how often and at what rhythm.')
+            tl = json.loads(run('timeline', video.name, '--start', '0', '--end', f'{dur:.3f}', '--top', '6').stdout)
+            spikes = ', '.join(f"{s['spike']} {s['seconds']}s" for s in tl['spikes']) or 'none above threshold'
+            cuts = ', '.join(f'{c}s' for c in tl['cuts_seconds'][:15]) or 'none'
+            lines.append(f'- timeline_0_*.jpg: change measured on every frame (camera shift removed). Spikes: {spikes}; '
+                         f'cuts: {cuts}. spike_SN.jpg shows every frame around each spike.')
+        else:
+            ov = run('index', 'overview', video.name)
+            (out / 'outline.txt').write_text(ov.stdout)
+            lines.append('- outline.txt: the scene list of this long video (times and what is said). Use '
+                         '`vt index search` / `vt find` to locate moments, then look at the frames.')
+    except Exception as e:                        # the overview is a help; never block the question on it
+        log.append(f'overview failed: {type(e).__name__}: {e}')
+    (trace / 'overview_log.txt').write_text('\n'.join(log + lines))
+    head = ('Overview, prepared before you started, in ./overview/ (open these images first, then decide where to '
+            'look closely; they are spaced samples and change measurements, so brief or small things can still be '
+            'missed):')
+    return head + '\n' + '\n'.join(lines) if lines else 'Overview: not available for this video.'
+
+
+def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
+    gpu = gpu_slots.get() if gpu_slots else None    # one slot per worker (4 per GPU with 8 workers), returned when done
+    try:
+        return _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu)
+    finally:
+        if gpu_slots:
+            gpu_slots.put(gpu)
+
+
+def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu):
     src = args.dataset / q['video_path']
     workspace = out_dir / 'work' / f'q{idx:04d}'
     trace = out_dir / 'traces' / f'q{idx:04d}'
@@ -128,14 +632,20 @@ def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path)
         os.link(src, video)
     except OSError:
         shutil.copy2(src, video)
+    if args.overview:
+        plan = question_plan(q['question'], args.route) if args.origins else {}
+        server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
+        extras = extras + [prepare_overview(video, workspace, trace, plan, server)]
     prompt = build_prompt(q, src.name, extras)
     (trace / 'prompt.txt').write_text(prompt)
     cmd = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
-    if args.route == 'kaggle':
-        cmd += ['--patch', str(AGENT_DIR / 'kaggle.patch.yml')]
+    if args.route in ROUTE_PATCH:
+        cmd += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
     cmd.append(prompt)
     full = sandbox_cmd(cmd, workspace, args, dsh_home)
-    env = agent_env(args, dsh_home, bin_dirs)
+    env = agent_env(args, dsh_home, bin_dirs, gpu)
+    if getattr(args, 'vt_servers', None) and gpu in args.vt_servers:
+        env['VT_SERVER'] = args.vt_servers[gpu]
     started, error, timed_out = time.monotonic(), None, False
     with open(trace / 'stderr.txt', 'w') as err:
         proc = subprocess.Popen(full, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -155,6 +665,57 @@ def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path)
     elif proc.returncode != 0:
         error = f'exit {proc.returncode}: ' + (trace / 'stderr.txt').read_text()[-400:].strip()
     copy_session(dsh_home, workspace, trace)
+    # A turn that ended without an answer (the model stopped after reasoning) is resumed once to ask for it.
+    resumed_for_answer = False
+    if not error and not ANSWER_LINE.search(stdout):
+        sid = newest_session_id(dsh_home, workspace)
+        if sid:
+            task = ('You stopped without giving a final answer. Using what you have already found, answer the question '
+                    f'now.\n\n{MARKER}\nANSWER: <your answer>')
+            left = max(300, args.timeout - (time.monotonic() - started))
+            with open(trace / 'stderr_resume.txt', 'w') as err:
+                proc3 = subprocess.Popen(sandbox_cmd(cmd[:-1] + ['--session-id', sid, task], workspace, args, dsh_home),
+                                         cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=err, text=True, start_new_session=True)
+                killer = threading.Timer(left, lambda: os.killpg(proc3.pid, signal.SIGKILL))
+                killer.start()
+                try:
+                    out3, _ = proc3.communicate()
+                finally:
+                    killer.cancel()
+            (trace / 'stdout_resume.txt').write_text(out3 or '')
+            if ANSWER_LINE.search(out3 or ''):
+                stdout, resumed_for_answer = out3, True
+            copy_session(dsh_home, workspace, trace)
+    first_answer, reconciled = None, None
+    if args.reconcile and not error and ANSWER_LINE.search(stdout):
+        digest = measurement_digest(trace / 'session.jsonl')
+        unopened = unopened_evidence(trace / 'session.jsonl', workspace)
+        sid = newest_session_id(dsh_home, workspace)
+        if (digest or unopened) and sid:
+            first_answer = ANSWER_LINE.findall(stdout)[-1].strip()
+            task = RECONCILE.format(digest=digest or '(no vt measurements were run)', marker=MARKER,
+                                    unopened=UNOPENED.format(files='\n'.join(unopened)) if unopened else '')
+            (trace / 'reconcile_prompt.txt').write_text(task)
+            rcmd = cmd[:-1] + ['--session-id', sid, task]
+            left = max(300, args.timeout - (time.monotonic() - started))
+            with open(trace / 'stderr_reconcile.txt', 'w') as err:
+                proc2 = subprocess.Popen(sandbox_cmd(rcmd, workspace, args, dsh_home), cwd=workspace, env=env,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, text=True,
+                                         start_new_session=True)
+                killer = threading.Timer(left, lambda: os.killpg(proc2.pid, signal.SIGKILL))
+                killer.start()
+                try:
+                    out2, _ = proc2.communicate()
+                finally:
+                    killer.cancel()
+            out2 = out2 or ''
+            (trace / 'stdout_reconcile.txt').write_text(out2)
+            if ANSWER_LINE.search(out2):
+                stdout, reconciled = out2, True
+            else:
+                reconciled = False                      # keep the first answer
+            copy_session(dsh_home, workspace, trace)
     if (workspace / 'vt_out').is_dir():
         shutil.copytree(workspace / 'vt_out', trace / 'vt_out', dirs_exist_ok=True)
     matches = ANSWER_LINE.findall(stdout)
@@ -163,8 +724,9 @@ def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path)
                question=q['question'], answer=q['answer'], prediction=pred, answer_line_found=bool(matches),
                correct=None if error else score(q, pred), raw_response=stdout.strip(), error=error,
                timed_out=timed_out, wall_seconds=round(time.monotonic() - started, 1), trace=str(trace),
-               agent=DSH_PACKAGE, route=args.route, model=os.environ.get('VR_LLM_MODEL', 'deepseek-flash'),
-               vtools=args.vtools)
+               agent=DSH_PACKAGE, route=args.route, model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]),
+               vtools=args.vtools, overview=args.overview, gpu=gpu, first_answer=first_answer, reconciled=reconciled,
+               resumed_for_answer=resumed_for_answer)
     if 'rubric_criteria' in q:
         rec['rubric_criteria'] = q['rubric_criteria']
     with lock:
@@ -174,9 +736,124 @@ def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path)
     return rec
 
 
+RECONCILE = """Before your answer is final: below is every measurement your vt commands returned in this session.
+
+{digest}
+
+{unopened}For each measurement that bears on the question, say in one line whether your answer agrees with it. If your answer contradicts a measurement, do one of two things: open the specific frames or images that show the measurement is wrong (you can still run vt and look), or change your answer to fit the measurement. How the picture looks at a glance, ground rows or apparent sizes, and recalled knowledge of the place do not override a measurement on their own. If the person or thing the question is about changes posture or moves suddenly at some moment (posture.txt, event.txt, vt motion), say what it is doing at that moment and whether the question is really about that moment, before settling on another one. Then give your final answer.
+
+{marker}
+ANSWER: <your answer>"""
+
+UNOPENED = """First, evidence that was prepared for this question and that you have not opened yet (close-ups on every frame of the moment the question hinges on, of the hands on the things it names, and of posture changes):
+
+{files}
+
+Open each of these images now and say in one line what it shows, before anything else. A conclusion that something did not happen, or about how something is held or done, is not final while a close-up of that moment is unopened.
+
+"""
+
+DIGEST_KEYS = ['metric_3d_table_closest_first', 'scale_check', 'reach', 'sightlines', 'NOT_FOUND',
+               'per_second_reading_when_it_changes', 'counting_check', 'new_instances_by_first_appearance',
+               'heading_toward_the_region_at_the_end', 'region_events_in_time_order', 'shots', 'confidence',
+               'most_changing', 'summary', 'timeline', 'instances_leaving_view_in_time_order', 'box_height_drops', 'replays', 'counter_offsets_in_display_units',
+               'hands_on_segments_in_time_order']
+
+
+def code_version():
+    """The harness code this run uses: the git commit, whether the working tree differs from it, and a hash of the
+    harness sources (so a run can be tied to exact code even when changes are uncommitted)."""
+    import hashlib
+    git = lambda *a: subprocess.run(['git', '-C', str(HERE), *a], capture_output=True, text=True).stdout.strip()
+    h = hashlib.sha1()
+    for f in sorted([HERE / 'run_eval.py', *HERE.glob('prompt*.txt'), *(HERE / 'vtools').glob('*.py'),
+                     *(HERE / 'agent').glob('*.yml')]):
+        h.update(f.name.encode() + f.read_bytes())
+    return dict(commit=git('rev-parse', 'HEAD'), dirty=bool(git('status', '--porcelain', '--', str(HERE))),
+                harness_dir=HERE.name, source_sha1=h.hexdigest())
+
+
+def unopened_evidence(session_path, workspace, limit=14):
+    """Prepared close-ups (./overview/<pass>/...) that the agent never opened, most relevant first: the event
+    windows, then hand close-ups, then posture changes. Relative paths with what each is."""
+    try:
+        text = Path(session_path).read_text(errors='ignore')
+    except OSError:
+        return []
+    ov = Path(workspace) / 'overview'
+    groups = [('event_E', 'close-up of the moment the question hinges on'),
+              ('hands_', 'hands on a thing the question names, every frame'),
+              ('people', 'a person bending, crouching or falling (before / lowest)')]
+    out = []
+    for prefix, what in groups:
+        for d in sorted(p for p in ov.glob(prefix + '*') if p.is_dir()):
+            for f in sorted(d.glob('*.jpg')):
+                if prefix == 'hands_' and not f.name.startswith('handsclose'):
+                    continue
+                if prefix == 'people' and not f.name.startswith('posture'):
+                    continue
+                if f'{d.name}/{f.name}' in text:
+                    continue
+                out.append(f'- overview/{d.name}/{f.name}  ({what})')
+    return out[:limit]
+
+
+def measurement_digest(session_path, limit=12000):
+    """The measurement lines of every vt result in the session (the agent's own evidence), newest last."""
+    if not session_path.exists():
+        return ''
+    dec = json.JSONDecoder()
+    blocks, seen = [], set()
+    for line in session_path.read_text(errors='replace').splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get('type') != 'tool/result':
+            continue
+        content = ev.get('data', {}).get('message', {}).get('content', [])
+        text = ''.join(c.get('text', '') for c in content if isinstance(c, dict))
+        m = re.search(r'"command": "(\w+)"', text)
+        if not m or not any(k in text for k in DIGEST_KEYS):
+            continue
+        parts = []
+        for k in DIGEST_KEYS:
+            i = text.find(f'"{k}": ')
+            if i < 0:
+                continue
+            try:
+                val, _ = dec.raw_decode(text, i + len(k) + 4)
+            except ValueError:
+                continue
+            if k == 'scale_check' and isinstance(val, list):
+                checks = [v for v in val if '->' in str(v)]
+                ok = sum('consistent' in str(v) for v in checks)
+                parts.append(f'  scale_check: {ok} of {len(checks)} objects of known size measure consistent with '
+                             'their standard size')
+            elif isinstance(val, list):
+                val = [json.dumps(v, ensure_ascii=False) if isinstance(v, dict) else str(v) for v in val][:16]
+                parts.append(f'  {k}: ' + ' | '.join(val))
+            elif val:
+                parts.append(f'  {k}: {val}')
+        call = ev.get('data', {}).get('message', {}).get('toolCallId', '')
+        block = f'vt {m.group(1)}:\n' + '\n'.join(parts)
+        if parts and block not in seen:
+            seen.add(block)
+            blocks.append(block)
+    text = '\n\n'.join(blocks)
+    return text[-limit:] if len(text) > limit else text
+
+
+def newest_session_id(dsh_home, workspace):
+    dirs = sorted((p for p in session_dir(dsh_home, workspace).glob('session-*') if p.is_dir()),
+                  key=lambda p: p.stat().st_mtime)
+    return dirs[-1].name if dirs else None
+
+
 def copy_session(dsh_home, workspace, trace):
     """Decompress the agent's full session log (every reasoning block and tool call) next to the trace."""
-    for z in sorted(session_dir(dsh_home, workspace).glob('*/*.zst*')):
+    # Only the newest session: a retried question leaves earlier (errored) sessions in the same folder.
+    for z in sorted(session_dir(dsh_home, workspace).glob('*/*.zst*'), key=lambda p: p.stat().st_mtime)[-1:]:
         try:
             import zstandard
             with open(z, 'rb') as fi, open(trace / 'session.jsonl', 'wb') as fo:
@@ -194,14 +871,23 @@ def main():
     p.add_argument('--workers', type=int, default=4)
     p.add_argument('--timeout', type=int, default=3600)
     p.add_argument('--vtools', action='store_true', help='add vt to the shell and the tools paragraph to the prompt')
+    p.add_argument('--origins', action='store_true',
+                   help='with --overview: put a first-appearance table for up to 3 things named in the question '
+                        '(picked by a text-only call on the question) in ./overview/origins.txt')
+    p.add_argument('--reconcile', action='store_true',
+                   help='with --vtools: after the answer, resume the session with every measurement its vt calls '
+                        'returned and ask it to reconcile its answer with them (final answer = the reconciled one)')
+    p.add_argument('--overview', action='store_true',
+                   help='with --vtools: put a sweep, an every-frame change timeline (<= 10 min) or the scene outline '
+                        '(longer) in ./overview/ before the agent starts, and point the prompt at it')
     p.add_argument('--no-whisper', action='store_true', help='omit the speech-toolbox environment line')
-    p.add_argument('--route', choices=['deepseek', 'kaggle'], default='deepseek')
+    p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai'], default='deepseek')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
     args = p.parse_args()
     args.dataset = args.dataset.resolve()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
         sys.exit('--name must be a safe folder name')
-    key = 'MODEL_PROXY_API_KEY' if args.route == 'kaggle' else 'DEEPSEEK_API_KEY'
+    key = ROUTE_KEY[args.route]
     if not os.environ.get(key):
         sys.exit(f'Export {key} first (e.g. source ~/.secrets/deepseek.env)')
     for tool in ('bwrap', 'npx', 'ffmpeg'):
@@ -227,12 +913,20 @@ def main():
     if agent_py.exists():                         # the agent's own python3 (numpy, OpenCV, Pillow, faster-whisper)
         shim = HERE / '.agent_bin'                # outside the run folders, which the sandbox hides
         shim.mkdir(exist_ok=True)
+        # A wrapper script, not a symlink: Python finds its venv (pyvenv.cfg) from the path it is started by, so a
+        # symlink in .agent_bin/ started the bare system interpreter without NumPy/OpenCV/Pillow/faster-whisper.
         for n in ('python3', 'python'):
             link = shim / n
             if link.is_symlink() or link.exists():
                 link.unlink()
-            link.symlink_to(agent_py)
+            link.write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+            link.chmod(0o755)
         bin_dirs.append(shim)
+        # Fail before any paid call if the agent's python3 lacks what the environment paragraph promises.
+        probe = subprocess.run([str(shim / 'python3'), '-c', 'import numpy, cv2, PIL, faster_whisper'],
+                               capture_output=True, text=True)
+        if probe.returncode:
+            sys.exit(f'agent python3 ({agent_py}) is missing packages:\n{probe.stderr[-600:]}')
     else:
         print(f'warning: no agent python at {agent_py}; agents get the system python3', file=sys.stderr)
     extras = [] if args.no_whisper else [(AGENT_DIR / 'prompt_environment.txt').read_text().strip()]
@@ -249,23 +943,44 @@ def main():
     # Warm-up: the first dsh call installs the package and its headless profile; doing it once here avoids several
     # workers racing to install into the same DSH_HOME, and checks the configuration before any paid call.
     warm = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
-    if args.route == 'kaggle':
-        warm += ['--patch', str(AGENT_DIR / 'kaggle.patch.yml')]
+    if args.route in ROUTE_PATCH:
+        warm += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
     chk = subprocess.run(warm + ['--dump-config'], env=agent_env(args, dsh_home, bin_dirs), capture_output=True,
                          text=True, timeout=900)
     if chk.returncode:
         sys.exit('dsh preflight failed:\n' + (chk.stderr or chk.stdout)[-1500:])
     if '"search": false' not in chk.stdout and 'search: false' not in chk.stdout:
         sys.exit('dsh preflight: web search is not disabled (dsh_noweb.yml not applied); refusing to run')
-    json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, route=args.route,
-                   model=os.environ.get('VR_LLM_MODEL', 'deepseek-flash'), agent=DSH_PACKAGE, timeout=args.timeout,
-                   whisper=not args.no_whisper), open(out_dir / 'run.json', 'w'), indent=1)
+    if args.overview and not args.vtools:
+        sys.exit('--overview needs --vtools')
+    json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
+                   reconcile=args.reconcile, origins=args.origins, route=args.route,
+                   model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
+                   whisper=not args.no_whisper, code=code_version()), open(out_dir / 'run.json', 'w'), indent=1)
     print(f'{args.name}: {len(todo)} to run ({len(done & set(picked))} already done), {args.workers} at a time; '
           f'vtools={args.vtools}', flush=True)
     lock = threading.Lock()
+    gpus = visible_gpus()
+    gpu_slots = None
+    if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
+        gpu_slots = queue.Queue()
+        for n in range(args.workers):
+            gpu_slots.put(gpus[n % len(gpus)])
+    print(f'GPUs for agents: {",".join(gpus) or "none"}', flush=True)
+    servers = start_vt_servers(gpus, out_dir / 'work', out_dir) if args.vtools and gpus else {}
+    args.vt_servers = {g: url for g, (url, _) in servers.items()}
+    try:
+        _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots)
+    finally:
+        for _, proc in servers.values():
+            proc.terminate()
+    _summary(args, picked, preds_path)
+
+
+def _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futs = {pool.submit(run_one, questions[i - 1], i, args, out_dir, dsh_home, bin_dirs, extras, lock,
-                            preds_path): i for i in todo}
+                            preds_path, gpu_slots): i for i in todo}
         for f in as_completed(futs):
             i = futs[f]
             try:
@@ -276,6 +991,11 @@ def main():
                       + (f" ERROR {r['error'][:200]}" if r['error'] else ''), flush=True)
             except Exception as e:
                 print(f'[q{i}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
+
+
+def _summary(args, picked, preds_path):
+    if not preds_path.exists():
+        return
     rows = {}
     for line in preds_path.read_text().splitlines():
         r = json.loads(line)

@@ -90,3 +90,46 @@ def zoom(video, box, start, end, fps=4.0, tile=360, cols=6):
              for page in _pages(list(zip(tiles, labels)), PAGE)]
     return dict(command='zoom', box=[int(x0), int(y0), int(x1), int(y1)], window=[round(start, 2), round(end, 2)],
                 frames=len(tiles), images=paths)
+
+
+def zoom_follow(video, thing, start, end, fps=4.0, tile=480, cols=5, margin=0.25, threshold=0.4):
+    """Enlarged crops that FOLLOW a thing: SAM3 finds it on every frame (the instance nearest the previous one) and
+    the crop is centred on it, with margin x its size on each side so what it touches (a rim, a board, a ball) is in
+    view. When it is not found on a frame the previous crop is kept and the frame is marked."""
+    from .spatial import _masks
+    info = media.probe(video)
+    end = min(end, info['duration'])
+    total = int((end - start) * fps) + 1
+    if total > 72:
+        raise SystemExit(f'{total} frames; at most 72 per call (lower --fps or narrow the window)')
+    tiles, labels, prev, crop_box, missing = [], [], None, None, 0
+    for t, arr in media.frames_at_rate(video, start, end, fps, info=info):
+        img = Image.fromarray(arr)
+        found = _masks(img, thing, threshold, top=6)
+        if found:
+            if prev is None:
+                b = found[0][1]
+            else:
+                b = min((f[1] for f in found), key=lambda q: abs((q[0] + q[2]) / 2 - prev[0]) + abs((q[1] + q[3]) / 2 - prev[1]))
+            prev = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+            side = max(b[2] - b[0], b[3] - b[1]) * (1 + 2 * margin)
+            crop_box = (max(0, prev[0] - side / 2), max(0, prev[1] - side / 2),
+                        min(img.width, prev[0] + side / 2), min(img.height, prev[1] + side / 2))
+            tag = ''
+        else:
+            missing += 1
+            tag = ' (not found: previous crop)'
+        if crop_box is None:
+            continue
+        crop = img.crop(tuple(int(v) for v in crop_box))
+        sc = tile / max(crop.width, crop.height, 1)
+        tiles.append(crop.resize((max(1, int(crop.width * sc)), max(1, int(crop.height * sc))), Image.LANCZOS))
+        labels.append(f'{t:.2f}s x{sc:.1f}{tag}')
+    if not tiles:
+        raise SystemExit(f'"{thing}" not found in the window; describe it by appearance or use --box')
+    paths = [media.save(media.sheet([p[0] for p in page], [p[1] for p in page], cols,
+                                    f'zoom following "{thing}" {start:.2f}-{end:.2f}s', None),
+                        f'zoomf_{start:.0f}_{end:.0f}.jpg') for page in _pages(list(zip(tiles, labels)), PAGE)]
+    return dict(command='zoom', follow=thing, window=[round(start, 2), round(end, 2)], frames=len(tiles),
+                not_found_on=missing, images=paths,
+                note='The crop moves with the thing (camera pans and its own motion), so it stays in view.')

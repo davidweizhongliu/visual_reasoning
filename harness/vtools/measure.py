@@ -25,8 +25,9 @@ def disparity(image):
     except ImportError:
         return None
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
-    proc = AutoImageProcessor.from_pretrained(DEPTH_MODEL)
-    model = AutoModelForDepthEstimation.from_pretrained(DEPTH_MODEL).to(dev).eval()
+    proc, model = media.cached_model(('depth', DEPTH_MODEL, dev), lambda: (
+        AutoImageProcessor.from_pretrained(DEPTH_MODEL),
+        AutoModelForDepthEstimation.from_pretrained(DEPTH_MODEL).to(dev).eval()))
     with torch.no_grad():
         out = model(**{k: v.to(dev) for k, v in proc(images=image, return_tensors='pt').items()}).predicted_depth
         out = torch.nn.functional.interpolate(out.unsqueeze(1), size=image.size[::-1], mode='bicubic',
@@ -101,5 +102,6 @@ def depth(video, at, boxes=(), points=()):
         x, y = it.get('box', it.get('point'))[:2]
         draw.text((x, max(0, y - 16)), f"{it['label']} near {it['nearness']:.2f}", fill=(255, 255, 0))
     items.sort(key=lambda i: -i['nearness'])
-    return dict(command='depth', seconds=round(at, 2), nearest_to_farthest=[i['label'] for i in items], items=items,
+    return dict(command='depth', prefer='For objects, prefer vt objects "<what>" --at T: depth and metres are measured on '
+                                       "each object's own mask; boxes around thin objects include background.", seconds=round(at, 2), nearest_to_farthest=[i['label'] for i in items], items=items,
                 image=media.save(img, f'depth_{at:.0f}.jpg'), limitation=LIMIT)
