@@ -39,7 +39,7 @@ ROUTE_PATCH = {'kaggle': 'kaggle.patch.yml', 'openai': 'openai.patch.yml', 'open
 ROUTE_KEY = {'deepseek': 'DEEPSEEK_API_KEY', 'kaggle': 'MODEL_PROXY_API_KEY', 'openai': 'OPENAI_API_KEY',
              'openrouter': 'OPENROUTER_API_KEY'}
 DEFAULT_MODEL = {'deepseek': 'deepseek-flash', 'kaggle': 'openai/gpt-6.1-sol', 'openai': 'gpt-5.6-sol',
-                 'openrouter': '~deepseek/deepseek-flash-latest'}
+                 'openrouter': 'deepseek/deepseek-v4.1-flash'}
 ANSWER_LINE = re.compile(r'^[ \t>*-]*ANSWER:\s*(.+?)\s*$', re.M)
 MARKER = 'End your reply with a final line in exactly this form, nothing after it:'
 
@@ -187,7 +187,7 @@ THINGS_PROMPT = ('From this question about a video, list up to 3 kinds of physic
                  '{"things": [...]}.\n\nQuestion: ')
 THINGS_API = {'deepseek': ('https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY', 'deepseek-flash'),
               'openrouter': ('https://openrouter.ai/api/v1/chat/completions', 'OPENROUTER_API_KEY',
-                             '~deepseek/deepseek-flash-latest'),
+                             'deepseek/deepseek-v4.1-flash'),
               'openai': ('https://api.openai.com/v1/chat/completions', 'OPENAI_API_KEY', 'gpt-5.6-luna')}
 
 

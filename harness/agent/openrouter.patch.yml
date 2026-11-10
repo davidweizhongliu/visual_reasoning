@@ -1,7 +1,9 @@
 # Serve the evaluation model through OpenRouter (run_eval.py --route openrouter adds this patch last).
-# Model: VR_LLM_MODEL (default ~deepseek/deepseek-flash-latest, OpenRouter's alias that follows DeepSeek's current
-# flash model, the counterpart of deepseek-flash on DeepSeek's own API). No reasoning effort is set, as on the
-# deepseek route, so the provider default applies.
+# Model: VR_LLM_MODEL (default deepseek/deepseek-v4.1-flash, the model behind deepseek-flash on DeepSeek's own API).
+# Reasoning: OpenRouter's nested reasoning object (thinkingFormat openrouter), effort VR_LLM_EFFORT (default high, the
+# effort the deepseek route ran at in hss44_bare_01). OpenRouter serves this model only through third-party hosts
+# (no DeepSeek endpoint; several are fp4/fp8), and dsh does not let a profile pin the host - so runs on this route
+# are not the same deployment as the deepseek route.
 # Credentials are read at request time from OPENROUTER_API_KEY (source ~/.secrets/openrouter.env; never in the repo).
 - id: llm-pi-ai
   config:
@@ -23,14 +25,21 @@
             - TRANSPORT
             - MALFORMED_RESPONSE
         models:
-          - id: !!js "process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest'"
-            name: !!js "(process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest') + ' (OpenRouter)'"
+          - id: !!js "process.env.VR_LLM_MODEL || 'deepseek/deepseek-v4.1-flash'"
+            name: !!js "(process.env.VR_LLM_MODEL || 'deepseek/deepseek-v4.1-flash') + ' (OpenRouter)'"
             # An undescribed model would otherwise be treated as text-only and every frame dropped.
             input: [text, image]
             contextWindow: 1048576
             maxTokens: 128000
+            reasoningEfforts:
+              low: low
+              medium: medium
+              high: high
+            compat:
+              thinkingFormat: openrouter
 # A patch entry replaces the target's config, so provider and model are both restated.
 - id: agent-default-model
   config:
     provider: openrouter
-    model: !!js "process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest'"
+    model: !!js "process.env.VR_LLM_MODEL || 'deepseek/deepseek-v4.1-flash'"
+    reasoningEffort: !!js "process.env.VR_LLM_EFFORT || 'high'"
