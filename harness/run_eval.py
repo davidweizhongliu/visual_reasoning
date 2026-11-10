@@ -35,9 +35,11 @@ AGENT_DIR = HERE / 'agent'
 HOME = Path.home()
 DEFAULT_RUNS = Path(os.environ.get('VT_RUNS', HERE.parent / 'runs'))
 DSH_PACKAGE = os.environ.get('DSH_PACKAGE', '@deepseek-ai/dsh@0.2.1-rc.2')
-ROUTE_PATCH = {'kaggle': 'kaggle.patch.yml', 'openai': 'openai.patch.yml'}
-ROUTE_KEY = {'deepseek': 'DEEPSEEK_API_KEY', 'kaggle': 'MODEL_PROXY_API_KEY', 'openai': 'OPENAI_API_KEY'}
-DEFAULT_MODEL = {'deepseek': 'deepseek-flash', 'kaggle': 'openai/gpt-6.1-sol', 'openai': 'gpt-5.6-sol'}
+ROUTE_PATCH = {'kaggle': 'kaggle.patch.yml', 'openai': 'openai.patch.yml', 'openrouter': 'openrouter.patch.yml'}
+ROUTE_KEY = {'deepseek': 'DEEPSEEK_API_KEY', 'kaggle': 'MODEL_PROXY_API_KEY', 'openai': 'OPENAI_API_KEY',
+             'openrouter': 'OPENROUTER_API_KEY'}
+DEFAULT_MODEL = {'deepseek': 'deepseek-flash', 'kaggle': 'openai/gpt-6.1-sol', 'openai': 'gpt-5.6-sol',
+                 'openrouter': '~deepseek/deepseek-flash-latest'}
 ANSWER_LINE = re.compile(r'^[ \t>*-]*ANSWER:\s*(.+?)\s*$', re.M)
 MARKER = 'End your reply with a final line in exactly this form, nothing after it:'
 
@@ -184,6 +186,8 @@ THINGS_PROMPT = ('From this question about a video, list up to 3 kinds of physic
                  'know, e.g. "ball", "person", "red car"; no places, no abstract things). Reply with JSON only: '
                  '{"things": [...]}.\n\nQuestion: ')
 THINGS_API = {'deepseek': ('https://api.deepseek.com/chat/completions', 'DEEPSEEK_API_KEY', 'deepseek-flash'),
+              'openrouter': ('https://openrouter.ai/api/v1/chat/completions', 'OPENROUTER_API_KEY',
+                             '~deepseek/deepseek-flash-latest'),
               'openai': ('https://api.openai.com/v1/chat/completions', 'OPENAI_API_KEY', 'gpt-5.6-luna')}
 
 
@@ -900,7 +904,7 @@ def main():
                    help='with --vtools: put a sweep, an every-frame change timeline (<= 10 min) or the scene outline '
                         '(longer) in ./overview/ before the agent starts, and point the prompt at it')
     p.add_argument('--no-whisper', action='store_true', help='omit the speech-toolbox environment line')
-    p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai'], default='deepseek')
+    p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai', 'openrouter'], default='deepseek')
     p.add_argument('--samples', type=int, default=1,
                    help='answer each question this many times, independently (aggregate with aggregate_samples.py)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)

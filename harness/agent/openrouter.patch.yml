@@ -1,0 +1,36 @@
+# Serve the evaluation model through OpenRouter (run_eval.py --route openrouter adds this patch last).
+# Model: VR_LLM_MODEL (default ~deepseek/deepseek-flash-latest, OpenRouter's alias that follows DeepSeek's current
+# flash model, the counterpart of deepseek-flash on DeepSeek's own API). No reasoning effort is set, as on the
+# deepseek route, so the provider default applies.
+# Credentials are read at request time from OPENROUTER_API_KEY (source ~/.secrets/openrouter.env; never in the repo).
+- id: llm-pi-ai
+  config:
+    providers:
+      openrouter:
+        displayName: OpenRouter
+        apiKeyEnv: OPENROUTER_API_KEY
+        api: openai-completions
+        baseURL: https://openrouter.ai/api/v1
+        streamIdleTimeoutMs: 1200000
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+          retryableCodes:
+            - EMPTY_RESPONSE
+            - RATE_LIMIT
+            - SERVER
+            - TIMEOUT
+            - TRANSPORT
+            - MALFORMED_RESPONSE
+        models:
+          - id: !!js "process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest'"
+            name: !!js "(process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest') + ' (OpenRouter)'"
+            # An undescribed model would otherwise be treated as text-only and every frame dropped.
+            input: [text, image]
+            contextWindow: 1048576
+            maxTokens: 128000
+# A patch entry replaces the target's config, so provider and model are both restated.
+- id: agent-default-model
+  config:
+    provider: openrouter
+    model: !!js "process.env.VR_LLM_MODEL || '~deepseek/deepseek-flash-latest'"
