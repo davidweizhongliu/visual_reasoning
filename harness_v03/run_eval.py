@@ -263,6 +263,7 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
     return r
 
 
+SPEECH_OVERVIEW = False              # set by --speech-overview
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
 
 
@@ -332,6 +333,15 @@ def prepare_overview(video, workspace, trace, things=(), vt_server=None, event=N
             cuts = ', '.join(f'{c}s' for c in tl['cuts_seconds'][:15]) or 'none'
             lines.append(f'- timeline_0_*.jpg: change measured on every frame (camera shift removed). Spikes: {spikes}; '
                          f'cuts: {cuts}. spike_SN.jpg shows every frame around each spike.')
+            if SPEECH_OVERVIEW:
+                # added for datasets with audio (not in the hss44_vtools_03 run): what is said, with times
+                tr = json.loads(run('index', 'transcript', video.name, '0', f'{dur + 1:.0f}').stdout)
+                if tr.get('lines'):
+                    (out / 'transcript.txt').write_text(
+                        'What is said in this video (speech recognised from the audio track by Whisper; times are '
+                        'when each line starts; names and unclear words can be wrong):\n' + '\n'.join(tr['lines']) + '\n')
+                    lines.append(f"- transcript.txt: what is said in the video, with times ({len(tr['lines'])} lines, "
+                                 'recognised from the audio).')
         else:
             ov = run('index', 'overview', video.name)
             (out / 'outline.txt').write_text(ov.stdout)
@@ -571,6 +581,9 @@ def main():
                         '(longer) in ./overview/ before the agent starts, and point the prompt at it')
     p.add_argument('--no-whisper', action='store_true', help='omit the speech-toolbox environment line')
     p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai'], default='deepseek')
+    p.add_argument('--speech-overview', action='store_true',
+                   help='also put the Whisper transcript of videos up to 10 min that have speech in ./overview/ '
+                        '(not part of the hss44_vtools_03 run, whose videos had no audio)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
     args = p.parse_args()
     args.dataset = args.dataset.resolve()
@@ -625,6 +638,9 @@ def main():
         long = [i for i in todo if float(subprocess.run(
             ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
              str(args.dataset / questions[i - 1]['video_path'])], capture_output=True, text=True).stdout.strip() or 0) > 600]
+        if args.speech_overview:
+            globals()['SPEECH_OVERVIEW'] = True
+            long = list(todo)                        # every video: the index holds the transcript the overview shows
         for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}/{len(long)}] building transcript/scene index for {v.name}', flush=True)
@@ -645,7 +661,7 @@ def main():
     json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
                    reconcile=args.reconcile, origins=args.origins, route=args.route,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
-                   whisper=not args.no_whisper), open(out_dir / 'run.json', 'w'), indent=1)
+                   whisper=not args.no_whisper, speech_overview=args.speech_overview), open(out_dir / 'run.json', 'w'), indent=1)
     print(f'{args.name}: {len(todo)} to run ({len(done & set(picked))} already done), {args.workers} at a time; '
           f'vtools={args.vtools}', flush=True)
     lock = threading.Lock()

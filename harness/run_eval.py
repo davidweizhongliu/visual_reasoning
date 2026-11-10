@@ -776,10 +776,28 @@ def code_version():
 def unopened_evidence(session_path, workspace, limit=14):
     """Prepared close-ups (./overview/<pass>/...) that the agent never opened, most relevant first: the event
     windows, then hand close-ups, then posture changes. Relative paths with what each is."""
+    # opened = passed to the image-reading tool; a path that only appears in a text file the agent printed (event.txt
+    # and hands.txt list every close-up) does not count
+    opened = set()
     try:
-        text = Path(session_path).read_text(errors='ignore')
+        with open(session_path, errors='ignore') as fh:
+            for line in fh:
+                if '"read_image"' not in line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                    blocks = msg['data']['message']['content'] if msg.get('type') == 'assistant/message' else []
+                except (ValueError, KeyError, TypeError):
+                    continue
+                for b in blocks:
+                    if b.get('type') == 'tool-call' and b.get('name') == 'read_image':
+                        try:
+                            opened.add(json.loads(b.get('arguments') or '{}').get('file_path', ''))
+                        except ValueError:
+                            pass
     except OSError:
         return []
+    text = '\n'.join(opened)
     ov = Path(workspace) / 'overview'
     groups = [('event_E', 'close-up of the moment the question hinges on'),
               ('hands_', 'hands on a thing the question names, every frame'),

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "/mnt/video/visual_reasoning/harness_v03/agent-env/bin/python" "$@"
