@@ -1,95 +1,75 @@
-# harness: video tools for a bare VideoQA agent (`vt`)
+# vt harness: measurement tools for a video-QA agent
 
-The agent stays bare (same model, same prompt, its own shell) and gets one extra command, `vt`, for looking more
-closely: dense frames of any window, a legible sweep of the whole clip, an enlarged fixed region, an every-frame change
-timeline for brief or repeated events, line measurements and relative depth, and a transcript/scene index for long
-videos. No research briefs, referees, gates or model summaries: the tools return raw evidence (frames, timestamps,
-transcript lines, measurements) and the agent decides what it means.
+The agent is DeepSeek's own CLI (`dsh` 0.2.1-rc.2, headless, web tools off) running DeepSeek V4.1 Flash (the 1017
+snapshot, served by DeepSeek's API as `deepseek-flash`) in a bubblewrap sandbox with a shell. The model and the agent
+are unchanged. The harness adds three things:
 
-Design notes (from the Video-Index / HSS experiments, 2026-11-08/09): passing one model's interpretation of a video to
-another agent propagated misreadings (briefs, leads, referee, voting all failed to beat bare); the reproducible gains came
-from more complete raw evidence (reading every sign across a clip, a full-clip sweep at legible resolution). The index
-follows HAVEN (hierarchical transcript/scene search); the timeline follows TRACE/CoMET's coverage idea. See
-`docs/agent_harness_papers_summary.md`.
+1. **`vt`**, a command in the agent's shell that measures instead of describing: SAM3 outlines and tracking, SigLIP 2
+   search, MoGe-3 metric 3D and Depth Anything, ViTPose body pose, OCR (PP-OCRv5 detector, GLM-OCR reader), a
+   Whisper transcript, motion maps with camera motion removed, follow crops, hand close-ups, replay and origin
+   detection. Model-backed commands run on GPU tool servers outside the sandbox (`vtools/server.py`).
+2. **An overview prepared before the agent starts** (`./overview/` in its workspace): a question plan (one text-only
+   DeepSeek call on the question, never the answer), sweep pages, camera motion, a change timeline, a people and
+   posture pass, replays, origins, dense event windows around the moment the question hinges on (5 s before to 2 s
+   after, with follow crops, motion and pose), plus tracking, hands, reading and motion maps where the plan calls for
+   them, and a speech transcript.
+3. **A check turn** after the first answer, in the same session: the agent reconciles its answer with every
+   measurement it made and is shown the evidence it produced but never opened.
 
-## Setup (on the inference machine)
+`harness/` is v5 (HSS-44 16/44, Video-Index 38/144). `harness_v03/` is v2 (HSS-44 14/44, Video-Index 35/144).
 
-Needs `ffmpeg`/`ffprobe` on PATH, Python >= 3.10 and [uv](https://docs.astral.sh/uv/). A CUDA GPU makes the index
-(Whisper large-v3) and depth fast; both fall back to CPU.
-
-```bash
-cd harness
-uv venv && uv pip install -e '.[all]'          # or '.[index]' / '.[depth]' / no extra for the basic commands
-bash tests/smoke_remote.sh                      # every command on a synthetic clip; VIDEO=clip.mp4 adds a real one
-.venv/bin/python tests/test_vtools.py           # unit tests (no video needed)
-```
-
-Models download on first use (Systran/faster-whisper-large-v3, depth-anything/Depth-Anything-V2-Small-hf). For runs with
-`HF_HUB_OFFLINE=1` (the bare runner sets it with `--whisper`), fetch them once beforehand:
+## Reproduce the Video-Index result (three commands)
 
 ```bash
-.venv/bin/python -c "import faster_whisper; faster_whisper.WhisperModel('large-v3', device='cpu')"
-.venv/bin/python -c "from transformers import AutoModelForDepthEstimation as M; M.from_pretrained('depth-anything/Depth-Anything-V2-Small-hf')"
+bash harness/install.sh                                         # 1. environments, locked versions, pinned agent CLI
+bash harness/download.sh                                        # 2. models and datasets from Hugging Face, pinned
+DEEPSEEK_API_KEY=sk-... bash harness/reproduce_videoindex.sh    # 3. run v5 on all 144 questions, then score
 ```
 
-Settings: `VT_CACHE` (index cache; the runner uses `<root>/vt_cache`), `VT_WHISPER_MODEL` (default `large-v3`),
-`VT_DEPTH_MODEL`, `VT_OUT` (image folder, default `./vt_out`).
+- **Before step 1:** `ffmpeg`, `bubblewrap`, `uv`, `node`/`npx` and `git` on PATH, and an NVIDIA driver with
+  CUDA 12.8 (Ubuntu: `sudo apt install ffmpeg bubblewrap nodejs npm git`, and uv from astral.sh).
+- **Before step 2:** a Hugging Face login (`harness/.venv/bin/hf auth login`) with access to the gated
+  `facebook/sam3` model and the `Video-Index/Video-Index-v1-1` and `ScaleAI/HSS` datasets. About 18 GB of models and
+  34 GB of Video-Index (HSS adds 11 GB; `SKIP_HSS=1` leaves it out).
+- **Step 3** needs at least one GPU (one tool server per visible GPU, 20 to 36 GB of host memory each). With 12
+  agents at a time on 2 GPUs the reported run took several hours. It resumes if restarted under the same `NAME`, and
+  `--index N` runs a subset.
 
-## Commands
+What is pinned: Python packages (`requirements-vt.txt`, `requirements-agent.txt`, torch 2.11 cu128, MoGe from git at
+a fixed commit), the agent CLI version, every model revision (`models.json`), both dataset revisions, and the question
+plans the reported runs used (`question_plans.json`, seeded into the runner's cache so the overviews match). What is
+not: the model behind DeepSeek's `deepseek-flash` alias, and the sampling. Two bare runs of the same setup disagreed
+on 23 of 144 questions, so a rerun lands near 38, not exactly on it.
 
-`vt --help` prints the full list (this is what the agent reads). Every command prints JSON and writes images to
-`./vt_out/`.
+**Scoring** (`score.py RUN_DIR`): multiple choice against the answer key, with the one-hour rule (a right answer that
+finishes after 3600 s counts as wrong). The runner's own count, which includes those, is printed too.
 
-| Command | Use |
+## The reported runs
+
+All traces and logs are on Hugging Face at `dl3533/vt-harness-runs` (gated). Each run's `run.json` records its
+configuration and code commit.
+
+| Run | Code | Flags |
+|---|---|---|
+| Video-Index v5, 38/144 | `harness/` at 992bba5 | `reproduce_videoindex.sh`: `--vtools --overview --origins --reconcile --speech-overview --workers 12 --all` |
+| Video-Index v2, 35/144 | `harness_v03/` at 98bb6a7 | the same flags, with `harness_v03/run_eval.py` |
+| HSS-44 v5, 16/44 | `harness/` at 4faaef6 | `--vtools --overview --origins --reconcile` on the 44 indices in `scripts/evaluation/frozen_samples/hss_video44.json` (no speech overview: HSS videos are silent) |
+
+HSS-44 answers are free text and were graded by hand.
+
+## Layout
+
+| File | What |
 |---|---|
-| `vt info VIDEO` | size, fps, duration, audio |
-| `vt frames VIDEO --start S --end E [--fps F \| --n N] [--roi x0,y0,x1,y1]` | a window at a chosen rate/crop (<= 120 frames) |
-| `vt sweep VIDEO [--every S]` | whole clip at legible size, paged |
-| `vt zoom VIDEO --box x0,y0,x1,y1 --start S --end E` | one region over a span, enlarged |
-| `vt timeline VIDEO --start S --end E [--roi ...]` | change on every frame: spikes with strips, cuts, busiest seconds |
-| `vt measure VIDEO --at T --line x0,y0,x1,y1,label ...` | line lengths and ratio; depth warning with the depth extra |
-| `vt depth VIDEO --at T --box ... --point ...` | relative nearness of boxes/points |
-| `vt index build\|search\|scene\|transcript\|overview VIDEO ...` | transcript + scene index for long videos |
+| `run_eval.py` | the runner: sandbox, tool servers, overview, agent turn, check turn |
+| `vtools/` | the `vt` commands (`vt --help` is what the agent reads) and the GPU server |
+| `prompt_vtools.txt`, `agent/` | the tools paragraph added to the agent's prompt; sandbox and agent configuration |
+| `install.sh`, `download.sh`, `reproduce_videoindex.sh`, `score.py` | the reproduction steps |
+| `requirements-*.txt`, `models.json`, `question_plans.json` | what those steps pin |
 
-## Running an evaluation (any machine: `run_eval.py`)
+## Integrity
 
-One-time machine setup (agent environment, Whisper and depth models, the pinned agent CLI, HSS and Video-Index):
-
-```bash
-bash harness/setup_remote.sh          # SKIP_DATA=1 to skip the dataset downloads
-```
-
-Then, with the DeepSeek key in `~/.secrets/deepseek.env` (mode 600):
-
-```bash
-source ~/.secrets/deepseek.env
-cd harness
-.venv/bin/python run_eval.py --dataset ../datasets/hss --name hss44_bare_01   --workers 8 --index 2 --index 3 ...
-.venv/bin/python run_eval.py --dataset ../datasets/hss --name hss44_vtools_01 --workers 8 --vtools --index 2 --index 3 ...
-```
-
-`run_eval.py` reproduces the Della bare baseline exactly (prompt verified identical on 40 Video-Index questions; same
-dsh 0.2.1-rc.2, headless profile, web tools off, 3600 s). `--vtools` adds only `vt` on PATH and
-`prompt_vtools.txt`, and pre-builds the index for videos over 10 minutes. Each agent runs in bubblewrap with its own PID
-namespace (no orphaned agents) and with the dataset, all run folders except its workspace, `~/.secrets` and Hugging
-Face dataset caches hidden. Results: `runs/<name>/predictions.jsonl` (closed-form answers are scored; open HSS answers
-need the rubric judge, `scripts/evaluation/grading/grade_hss.py`) and `runs/<name>/traces/q<N>/` (prompt, stdout,
-stderr, full session log, any vt images). Rerunning a name resumes. Frozen HSS-44 indices:
-`scripts/evaluation/frozen_samples/hss_video44.json`.
-
-## Running on Della (old runner)
-
-Bare vs bare + tools differ only in `--vtools` (same model, prompt and sandbox; the tools paragraph is
-`prompt_vtools.txt`):
-
-```bash
-source <api key env>
-bash scripts/evaluation/run_deepseek_bare_sample.sh --dataset datasets/<set> --base <name>_bare_01   --workers 10 --whisper --index ...
-bash scripts/evaluation/run_deepseek_bare_sample.sh --dataset datasets/<set> --base <name>_vtools_01 --workers 10 --whisper --vtools --index ...
-```
-
-With `--vtools` the runner builds the index for every video longer than 10 minutes before the agents start. The runner
-expects the Della layout under `VR_ROOT` (default: the folder holding the repository): `conda/envs/dsh` (agent CLI),
-`pylibs/whisper` and `hf_cache`; override `VR_ROOT`, `DSH_BIN_DIR`, `VR_WHISPER_PYLIB` or `HF_HOME` on another machine.
-Develop on dev sets (HSS; long-video dev items from ALLVB / Video-MME / Video-Holmes not in Video-Index) and evaluate
-on Video-Index once, with at least two runs per arm.
+The agent never sees gold answers. Its sandbox hides the datasets, all run folders except its own workspace,
+`~/.secrets`, Hugging Face tokens and dataset caches. Prompts contain the question and options only, and the question
+plan is made from the question text alone. A leakage audit of both Video-Index runs (every agent session) found no
+network commands and no access to any file holding answers.

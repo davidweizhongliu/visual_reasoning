@@ -1,0 +1,2928 @@
+{
+ "ec0ba7dbaa35973ab640a46d23c0c0a947b2dc2d": {
+  "things": [
+   {
+    "name": "basketball",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "court",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "bench",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "successful basketball block, then sits at court end",
+  "subject": "player making block",
+  "contact": "basketball",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "7af208881b76e390536054e2e5c50fcce8fea06b": {
+  "things": [
+   {
+    "name": "ball",
+    "tracked": true,
+    "handled": true
+   },
+   {
+    "name": "red shirt",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "ball thrown into scrum",
+  "subject": "player no.9",
+  "contact": "ball",
+  "read": true,
+  "replays": false,
+  "motion": false
+ },
+ "0bb01ebc2801af469b025a7bd0d8f6c6f80d8397": {
+  "things": [
+   {
+    "name": "metal strip",
+    "tracked": true,
+    "handled": true
+   },
+   {
+    "name": "rods",
+    "tracked": true,
+    "handled": true
+   },
+   {
+    "name": "machine",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man lifts metal strip out of machine",
+  "subject": "man lifting metal strip",
+  "contact": "rods",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "6aa808ec9f96e8a663b086978a6f323d60e614c2": {
+  "things": [
+   {
+    "name": "blue vest",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "woman in blue vest acting like animal",
+  "subject": "woman in blue vest",
+  "contact": "",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "ab72e60fdebe31e1910de9a6b40e0a0b3ccd80fd": {
+  "things": [
+   {
+    "name": "blue block",
+    "tracked": true,
+    "handled": true
+   },
+   {
+    "name": "yellow block",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "block",
+    "tracked": true,
+    "handled": true
+   }
+  ],
+  "event": "pink elephant places blue block on yellow block",
+  "subject": "pink elephant",
+  "contact": "blue L-shaped block",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "2660828bad92d8897a0eaaab30bd8f72a6ff1207": {
+  "things": [
+   {
+    "name": "counter",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "top counter turns green",
+  "subject": "top counter",
+  "contact": "",
+  "read": true,
+  "replays": false,
+  "motion": false
+ },
+ "7db31d7bc8c4b6317e12d5d5747031b5a7a26540": {
+  "things": [
+   {
+    "name": "ball",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "paddle",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "green bowl",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "young man hits balls with paddle",
+  "subject": "young man in grey shorts",
+  "contact": "paddle and balls",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "085449d389de14d0d5d34d21c558f18cfe2efd09": {
+  "things": [],
+  "event": "wind blowing during the event",
+  "subject": "wind",
+  "contact": "",
+  "read": false,
+  "replays": false,
+  "motion": true
+ },
+ "6331bcc6e4bcd97d37baa192d4dbf0de57d5b97c": {
+  "things": [
+   {
+    "name": "crane",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "shipping containers",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "crane falling toward shipping containers",
+  "subject": "crane",
+  "contact": "shipping containers",
+  "read": false,
+  "replays": false,
+  "motion": true
+ },
+ "88abaf7b90891cf21e58eeeddd62acffd00d588c": {
+  "things": [
+   {
+    "name": "log",
+    "tracked": true,
+    "handled": true
+   },
+   {
+    "name": "front-end loader",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man lifts left hand and puts it against side",
+  "subject": "man next to front-end loader",
+  "contact": "his side",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "c82df794d1e8d7fa84dcb7e02a3506b6e13bc4a2": {
+  "things": [
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "watch",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "woman looks at watch in car",
+  "subject": "woman in car",
+  "contact": "watch",
+  "read": true,
+  "replays": false,
+  "motion": false
+ },
+ "26fc6c9bf902436d54f009de939f5ea7f57a1682": {
+  "things": [],
+  "event": "two jump sequences shown together",
+  "subject": "two jump sequences",
+  "contact": "",
+  "read": false,
+  "replays": false,
+  "motion": false
+ },
+ "c7285da6d8ae116ed289ffdeb33655b5c4a1ca1e": {
+  "things": [
+   {
+    "name": "basketball",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "bench",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "player blocks basketball then sits on court",
+  "subject": "player making the block",
+  "contact": "basketball",
+  "read": false,
+  "motion": false
+ },
+ "3233706426af7c9aa004ee9ecb9da212951f828d": {
+  "things": [
+   {
+    "name": "ball",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "ball fed into packed scrum",
+  "subject": "player feeding ball",
+  "contact": "ball",
+  "read": false,
+  "motion": false
+ },
+ "37bd2008f1656ce976ec4c83a22297709ee2aee0": {
+  "things": [
+   {
+    "name": "metal strip",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "metal rods",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "machine",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man lifts metal strip out of machine",
+  "subject": "man",
+  "contact": "rods",
+  "read": false,
+  "motion": false
+ },
+ "5aa86cebf1c0bb2ab410f6b4c2e10085afd13ef9": {
+  "things": [],
+  "event": "woman in blue vest imitating an animal",
+  "subject": "woman in blue vest",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "12c5654e14e5d2ee9c37939fa7dea7f73779db84": {
+  "things": [
+   {
+    "name": "blue L-shaped block",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "yellow block",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "additional block",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "placing blue L-shaped block on yellow block",
+  "subject": "other standing characters",
+  "contact": "blue L-shaped block",
+  "read": false,
+  "motion": false
+ },
+ "942ed0abf04ccc41ce5730cec12dbe19e293337c": {
+  "things": [
+   {
+    "name": "top counter",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "left counter",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "bottom counter",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "top counter turns green",
+  "subject": "top counter",
+  "contact": "",
+  "read": true,
+  "motion": false
+ },
+ "0f634c3bd74539f374dfec9f7324ad806a4bd834": {
+  "things": [
+   {
+    "name": "ball",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "paddle",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "green bowl",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "man hits ball with paddle",
+  "subject": "young man grey shorts black T-shirt",
+  "contact": "ball",
+  "read": false,
+  "motion": false
+ },
+ "71c2099775d8edffc43e0ba2f6ef1ce20b30465c": {
+  "things": [
+   {
+    "name": "flag",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "banner",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "tree",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "flags or banners moving or still",
+  "subject": "flags",
+  "contact": "",
+  "read": false,
+  "motion": true
+ },
+ "1fdd83b2a8859a0103d20958a263b15157d1498c": {
+  "things": [
+   {
+    "name": "crane",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "shipping containers",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "crane falling toward shipping containers",
+  "subject": "crane",
+  "contact": "shipping containers",
+  "read": false,
+  "motion": false
+ },
+ "e83565f3af22e1006a6314178508bc9e72ff3554": {
+  "things": [
+   {
+    "name": "log",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "front-end loader",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man puts left hand at his side",
+  "subject": "man next to front-end loader",
+  "contact": "his side",
+  "read": false,
+  "motion": false
+ },
+ "bd46c1b4bf38b635e996164fffa7e6d3b9990650": {
+  "things": [
+   {
+    "name": "watch",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "woman looks at watch in car",
+  "subject": "woman seated in car",
+  "contact": "watch",
+  "read": true,
+  "motion": false
+ },
+ "dcefd29c0c5163125161237ec5192f6d54fa88f9": {
+  "things": [],
+  "event": "two jump sequences compared",
+  "subject": "two jump sequences",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "6ab17f0515c2a752f8b85216c328295593337b72": {
+  "things": [
+   {
+    "name": "bull",
+    "tracked": true,
+    "handled": true
+   }
+  ],
+  "event": "people release second bull at once",
+  "subject": "people holding second bull",
+  "contact": "second bull",
+  "read": false,
+  "motion": false
+ },
+ "a8582d2b5025f35ee29c54d21845ccf05332faf7": {
+  "things": [
+   {
+    "name": "white SUV",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "paved road",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "front tire",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "white SUV attempting U-turn on street",
+  "subject": "white SUV",
+  "contact": "paved road",
+  "read": false,
+  "motion": false
+ },
+ "7926e1f1fa929932f35e4bfa42d4879f304c144e": {
+  "things": [
+   {
+    "name": "green tractor",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "front end loader",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "trailer",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "green tractor and loader approach with trailers on road",
+  "subject": "green tractor and front end loader",
+  "contact": "road",
+  "read": false,
+  "motion": false
+ },
+ "2c016f812becab122ee18582e66c5531219c1163": {
+  "things": [
+   {
+    "name": "bike",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "truck",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "vacuum",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "closest bike in foreground, truck approaching",
+  "subject": "closest bike",
+  "contact": "road",
+  "read": false,
+  "motion": false
+ },
+ "723b80b7706245f878b4526b65cafe682f911a40": {
+  "things": [
+   {
+    "name": "glass door",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "exit sign",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "person walks through glass door",
+  "subject": "person near exit door",
+  "contact": "glass door",
+  "read": false,
+  "motion": false
+ },
+ "f30b0e4532e163d02dc554602c9180d269317559": {
+  "things": [
+   {
+    "name": "building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "traffic light",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "group crosses intersection left to right",
+  "subject": "four men in light shirts",
+  "contact": "street",
+  "read": false,
+  "motion": true
+ },
+ "93b26922a457d2d148522c70141d93d0f8e93e1e": {
+  "things": [
+   {
+    "name": "sun",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "cigarette",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "shack",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man with headband lights cigarette by shack",
+  "subject": "man with headband",
+  "contact": "cigarette",
+  "read": false,
+  "motion": false
+ },
+ "4dafdbd09aaa0bb143a2b19deac73134f4839ffe": {
+  "things": [
+   {
+    "name": "sun",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "sun position before and after camera pan",
+  "subject": "sun",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "b7066f177bda73a880a4000f29119ecfb26667ff": {
+  "things": [
+   {
+    "name": "boat",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "boats",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "camera boat and other boats on river",
+  "subject": "camera boat",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "ac4b5c7dc6e32ecb33dfa8485839c8db93333446": {
+  "things": [],
+  "event": "men in office startled before cut to woman",
+  "subject": "two men in office",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "43aafe15f5fe18255cd7191722e2d81e3a0d410b": {
+  "things": [
+   {
+    "name": "green laptop",
+    "tracked": true,
+    "handled": true
+   }
+  ],
+  "event": "end of video green laptop location",
+  "subject": "lady in blue top",
+  "contact": "green laptop",
+  "read": false,
+  "motion": false
+ },
+ "e36e5f0e9f5ff4318ca7467ae38c1889e2f5a313": {
+  "things": [
+   {
+    "name": "light bar",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "tower",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "green light sequence ending on bars",
+  "subject": "green sequence light bars",
+  "contact": "",
+  "read": false,
+  "motion": true
+ },
+ "4bd324a605f9d4c05823574ebc493697910ddab8": {
+  "things": [
+   {
+    "name": "beam lights",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "camera stops on red beam light",
+  "subject": "red beam light",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "e9d1db4059d729f0febd060deb1f399a16888688": {
+  "things": [
+   {
+    "name": "floor",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man falling down onto floor",
+  "subject": "man",
+  "contact": "floor",
+  "read": false,
+  "motion": false
+ },
+ "5b7e8b0c038b54561e3c6e5a1616ce8a7afa0166": {
+  "things": [
+   {
+    "name": "skateboard",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man riding skateboard with one foot forward",
+  "subject": "man on skateboard",
+  "contact": "skateboard",
+  "read": false,
+  "motion": false
+ },
+ "1faae379cb78ce18aa0fa57584717c48a07c1d32": {
+  "things": [
+   {
+    "name": "hat",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "people release headwear into air",
+  "subject": "man in ceremonial robes",
+  "contact": "headwear",
+  "read": false,
+  "motion": false
+ },
+ "582730d778c774a24537e3a7511ef100b55a81fc": {
+  "things": [],
+  "event": "four men watch athlete",
+  "subject": "four men watching athlete",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "53babdf0befa159d7e2ae7b55b08fea756ced24e": {
+  "things": [
+   {
+    "name": "water",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "face",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "splash hits man's face; return splash hits boy",
+  "subject": "boy and ornately dressed man",
+  "contact": "water",
+  "read": false,
+  "motion": true
+ },
+ "d7b9123d884134fa71fb28229063c028b3c67c79": {
+  "things": [
+   {
+    "name": "van",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "van veers right",
+  "subject": "van",
+  "contact": "",
+  "read": false,
+  "motion": true
+ },
+ "cc2b383833ea55db4b5fb36884b2675482c7056a": {
+  "things": [
+   {
+    "name": "white van",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "white tent",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "chairlift cable",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "beginning scene with two groups near chairlift",
+  "subject": "leftmost walkers and three people",
+  "contact": "road",
+  "read": false,
+  "motion": false
+ },
+ "b11c6feb6e99177986c279053e4860d953d89160": {
+  "things": [
+   {
+    "name": "escalator",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "sign",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "lady on escalator before Huawei sign",
+  "subject": "lady on escalator",
+  "contact": "escalator",
+  "read": false,
+  "motion": false
+ },
+ "664d7835b602e23b2f2648ef8253afff627fd30b": {
+  "things": [
+   {
+    "name": "black couch",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "beginning, avatar in dark black T-shirt visible",
+  "subject": "avatar in dark black T-shirt",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "12ad543217401f9465587d03679ac278d4f11bb9": {
+  "things": [
+   {
+    "name": "ball",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "ball travels after first-point shot",
+  "subject": "opponent waiting to receive",
+  "contact": "ball",
+  "read": false,
+  "motion": false
+ },
+ "94c925048d31544277b438be42fbecbb725676c1": {
+  "things": [],
+  "event": "third running pair, girl reaches out",
+  "subject": "girl blue chest protector yellow belt",
+  "contact": "another runner",
+  "read": false,
+  "motion": false
+ },
+ "b935faf5aa1b54e390b56b6768442a625b028a41": {
+  "things": [
+   {
+    "name": "7-Eleven sign",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "seat",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "seated one-hand reach to sign",
+  "subject": "seated man in red or white",
+  "contact": "7-Eleven sign",
+  "read": false,
+  "motion": false
+ },
+ "e60c6f6b714ad44278f8f5bac9a9c8eca145a7ea": {
+  "things": [
+   {
+    "name": "white powder",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man puts white powder on object",
+  "subject": "man",
+  "contact": "white powder",
+  "read": false,
+  "motion": false
+ },
+ "7fade43984e0f9fd152cbe582fc35de8368173d1": {
+  "things": [],
+  "event": "man and woman look around confused",
+  "subject": "man and woman",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "5923e5aace460d626584c5c75214792e08576d45": {
+  "things": [],
+  "event": "bride looks out from circle and waves hand",
+  "subject": "bride",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "4db021c701f5cedf32c08b03c97a806e3b399d52": {
+  "things": [
+   {
+    "name": "book",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man in suit closes book",
+  "subject": "man in suit",
+  "contact": "book",
+  "read": false,
+  "motion": false
+ },
+ "d460744f72994540fe1c9eb7cd1835f6481f945a": {
+  "things": [
+   {
+    "name": "fish",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "ocean floor",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "fish moving on or near ocean floor",
+  "subject": "certain species of fish",
+  "contact": "ocean floor",
+  "read": false,
+  "motion": true
+ },
+ "2ca47f7e8ea60044ca7dc27e7a9ea064115c2149": {
+  "things": [
+   {
+    "name": "gymnastics pad",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "young girl runs near gymnastics pad",
+  "subject": "young girl",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "81252f0af998a62d917d58e3470ae2a4ec74aad9": {
+  "things": [
+   {
+    "name": "white mask",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "sunglasses",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "woman removes mask and sunglasses",
+  "subject": "woman in brown",
+  "contact": "mask and sunglasses",
+  "read": false,
+  "motion": false
+ },
+ "4806a30d3e8698c74e27bcab56db0afa505bcd48": {
+  "things": [
+   {
+    "name": "yarn",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "sticks",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "hands manipulate yarn and two sticks",
+  "subject": "woman or girl handling yarn",
+  "contact": "yarn and sticks",
+  "read": false,
+  "motion": false
+ },
+ "455eaa325a5a2fc361756c4bc8e412ecdb96862c": {
+  "things": [
+   {
+    "name": "book",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "old lady handling a book",
+  "subject": "old lady with blue mask",
+  "contact": "book",
+  "read": false,
+  "motion": false
+ },
+ "79e1f0e1854872ed8bc4afeff1969a04eebd5bbf": {
+  "things": [
+   {
+    "name": "legs",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "track simulator",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "support equipment",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man does rehabilitation exercises with support equipment",
+  "subject": "man",
+  "contact": "support equipment",
+  "read": false,
+  "motion": false
+ },
+ "637c3c290d9f2706a46325d6f1ac872538e817f7": {
+  "things": [
+   {
+    "name": "paper sheet",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "colored paper sheets moved slowly one after another",
+  "subject": "colored paper sheets",
+  "contact": "hands",
+  "read": false,
+  "motion": false
+ },
+ "e1a21b6d55c1470fbf4d91d04aecc210c275df0e": {
+  "things": [
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "road",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "mountain",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "cars driving on winding mountain road",
+  "subject": "cars on winding road",
+  "contact": "asphalt road",
+  "read": false,
+  "motion": true
+ },
+ "8add1354c2b2b11e1c89aee2e4cbe36ce20b6ecf": {
+  "things": [
+   {
+    "name": "headphones",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "yoga mat",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "woman closes eyes, holds cheeks, drops hands or lies on mat",
+  "subject": "young woman",
+  "contact": "cheeks or yoga mat",
+  "read": false,
+  "motion": false
+ },
+ "2dad533c08e20e369a372490cb58e33401215a9c": {
+  "things": [
+   {
+    "name": "oven",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "touch screen",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "start button",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man operates oven touch screen",
+  "subject": "man at oven",
+  "contact": "oven touch screen",
+  "read": false,
+  "motion": false
+ },
+ "277a506693a8160e3e57bf0b7f2a2f470b1a7736": {
+  "things": [
+   {
+    "name": "gun",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "woman crawling in mud holding gun",
+  "subject": "woman holding gun",
+  "contact": "gun",
+  "read": false,
+  "motion": false
+ },
+ "1e464432298a02738991b38ca3647dd5e9f51a24": {
+  "things": [],
+  "event": "people waiting in different depicted situations",
+  "subject": "waiting person",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "d9c4b7eca818dd135b242e026c7a1d466a877a82": {
+  "things": [
+   {
+    "name": "vehicle",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "person travels to high promontory",
+  "subject": "person traveling to promontory",
+  "contact": "vehicle",
+  "read": false,
+  "motion": false
+ },
+ "2dd6a6c4e4746523b670296d7f920b8f1102fdd8": {
+  "things": [],
+  "event": "text Mayfield visible on screen",
+  "subject": "the Mayfield text",
+  "contact": "",
+  "read": true,
+  "motion": false
+ },
+ "f6dd46a25bb605085b76f48aed9e9504c8734b35": {
+  "things": [],
+  "event": "man expresses wish to leave hospital",
+  "subject": "man in meeting room",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "df638204fc28dcf57829264ef30dd4ca1298b731": {
+  "things": [],
+  "event": "mansion scene changing to beach scene",
+  "subject": "mansion to beach",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "a7d77654049c6f9e4eb46b97b5fb4fa0fbedfeaf": {
+  "things": [],
+  "event": "Gregory throws punches at Smith",
+  "subject": "man punching Smith",
+  "contact": "Smith",
+  "read": false,
+  "motion": false
+ },
+ "aae7a8af1975cb05f0d180f6a27b96710ae091ea": {
+  "things": [
+   {
+    "name": "paper",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "timer",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man stands up to start his turn",
+  "subject": "man starting his turn",
+  "contact": "paper",
+  "read": false,
+  "motion": false
+ },
+ "9c51bdfa75a2cb9d15ffc8397f42f66caab24e4e": {
+  "things": [
+   {
+    "name": "door lock",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "door",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man checks door lock",
+  "subject": "man in apartment",
+  "contact": "door lock",
+  "read": false,
+  "motion": false
+ },
+ "fc95c8b7d865092e760fc7d8b5fdc208c0f9323a": {
+  "things": [
+   {
+    "name": "Range Rover",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "microphone",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "edit from speech to Range Rover conversation",
+  "subject": "Gwendolyn in Range Rover",
+  "contact": "Range Rover",
+  "read": false,
+  "motion": false
+ },
+ "092b5b10ecbc7ce14370e4ba7d3c45819775b766": {
+  "things": [
+   {
+    "name": "heavy bag",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "bellhop cart",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "vase",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man lifts heavy bag in hotel lobby",
+  "subject": "man lifting heavy bag",
+  "contact": "heavy bag",
+  "read": false,
+  "motion": false
+ },
+ "558370189640432358f46915a87003fdf47b4e93": {
+  "things": [
+   {
+    "name": "prescription",
+    "tracked": true,
+    "handled": true
+   }
+  ],
+  "event": "doctor hands prescription to patient",
+  "subject": "doctor",
+  "contact": "prescription",
+  "read": false,
+  "motion": false
+ },
+ "f347a1fd3c1b478babd8ede0a2b472f2528a7799": {
+  "things": [
+   {
+    "name": "phone",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man waiting at bar becomes alert",
+  "subject": "man waiting at bar",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "f304dfccd4d97de8100c38a2ff0798dd3e6468fe": {
+  "things": [],
+  "event": "man confessing con to woman",
+  "subject": "confessing man",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "a1ec482d66362afdd0320a9e3e33c35b0cd9fb82": {
+  "things": [
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "Juan and Paula confront by car",
+  "subject": "man and woman",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "f16605f14774c1f4d8a7320a3675d54fb2820858": {
+  "things": [
+   {
+    "name": "set wall",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "set wall tipping over",
+  "subject": "character at wall",
+  "contact": "set wall",
+  "read": false,
+  "motion": false
+ },
+ "6e2564eee77b0d94e8947bc70281c2ae44e739b3": {
+  "things": [
+   {
+    "name": "green pants",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "current green pants shade",
+  "subject": "these green pants",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "7b73f3c6eff191263b33265b47b4673bb3d3fab2": {
+  "things": [
+   {
+    "name": "yellow taxi",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "after stopping before crossing street",
+  "subject": "yellow taxis",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "87d9b7b4c9f11823370594862e3032b80bbb0ec3": {
+  "things": [
+   {
+    "name": "white card",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "person handling second blank white card",
+  "subject": "person holding white card",
+  "contact": "second white card",
+  "read": false,
+  "motion": false
+ },
+ "ba9aadf17fb648b7b65a70cf53884cf1646c86f0": {
+  "things": [
+   {
+    "name": "LEGO figures",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "two LEGO figures beside two other LEGO figures",
+  "subject": "two LEGO figures",
+  "contact": "winter scene",
+  "read": false,
+  "motion": false
+ },
+ "51b348222f3cf263bb053b41d561f4ffa8c1e528": {
+  "things": [
+   {
+    "name": "white plate",
+    "tracked": true,
+    "handled": true
+   }
+  ],
+  "event": "plate removed from dishwasher",
+  "subject": "white plate with blue design",
+  "contact": "dishwasher",
+  "read": false,
+  "motion": false
+ },
+ "e5e211cc8eecfec389d0c92f83ed5d8083aacfe7": {
+  "things": [
+   {
+    "name": "spoon",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "pot",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "spoon lifted out of pot after seasoning",
+  "subject": "spoon",
+  "contact": "pot",
+  "read": false,
+  "motion": false
+ },
+ "66cce935e42b9e5ca8c7872e1238c8523733fd9b": {
+  "things": [
+   {
+    "name": "wipe",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "box",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "pull wipe out of box",
+  "subject": "person pulling wipe",
+  "contact": "wipe",
+  "read": false,
+  "motion": false
+ },
+ "2bfff087abb1033b940666b3b7ba86d0854c7aa4": {
+  "things": [
+   {
+    "name": "faucet",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "water",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "person turns on faucet",
+  "subject": "person at sink",
+  "contact": "faucet",
+  "read": false,
+  "motion": false
+ },
+ "8564dde7b481454be78556556e611de741125bb7": {
+  "things": [
+   {
+    "name": "Lego box",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "pointing at the Lego box",
+  "subject": "person pointing",
+  "contact": "Lego box",
+  "read": false,
+  "motion": false
+ },
+ "8ee09e5052bb12a8a7f06cfe78c2f96fc6085e86": {
+  "things": [
+   {
+    "name": "white hat",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "rope",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "pointing at white hat next to rope",
+  "subject": "person pointing",
+  "contact": "white hat",
+  "read": false,
+  "motion": false
+ },
+ "60bd12ff4f44e14a2f68dc4fd91a9764407624f4": {
+  "things": [
+   {
+    "name": "box",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "wrapping paper",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "scissors",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "cutting wrapping paper after box is placed",
+  "subject": "person cutting paper",
+  "contact": "wrapping paper",
+  "read": false,
+  "motion": false
+ },
+ "42074b4aa11493981608f61fac390e09c78e7375": {
+  "things": [
+   {
+    "name": "black vehicle",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "black vehicle on left just before walking",
+  "subject": "black vehicle on left",
+  "contact": "",
+  "read": false,
+  "motion": true
+ },
+ "5c9a8ba587e76f1cc08d9bc28400b1b88de121b5": {
+  "things": [
+   {
+    "name": "stylus",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "tablet",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "pick up stylus then use on tablet",
+  "subject": "hand holding stylus",
+  "contact": "tablet",
+  "read": false,
+  "motion": false
+ },
+ "5ae2389a23c84a71b70961f2859af0691f04a5a3": {
+  "things": [
+   {
+    "name": "book",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "pointing at book spine before opening",
+  "subject": "person pointing at book",
+  "contact": "book spine",
+  "read": false,
+  "motion": false
+ },
+ "8e9d10823f32be3921b6b9f78f4a8d3a0cc07f12": {
+  "things": [
+   {
+    "name": "brush",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "pink paint bottle",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "brush dips into pink paint bottle",
+  "subject": "brush",
+  "contact": "pink paint bottle",
+  "read": false,
+  "motion": false
+ },
+ "d3c791e55de557d39ea5c3fb9cece603ae9eda22": {
+  "things": [
+   {
+    "name": "spoon",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "liquid",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "cup",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "spoon takes liquid out of cup",
+  "subject": "spoon",
+  "contact": "liquid in cup",
+  "read": false,
+  "motion": false
+ },
+ "354e0e9500760ad05a68b73b9303a881742140d0": {
+  "things": [],
+  "event": "people walking into store entrance",
+  "subject": "people entering Nintendo store",
+  "contact": "store entrance",
+  "read": false,
+  "motion": true
+ },
+ "a5a3f5f4076009c60d42f9b9e1aad8af72a410d8": {
+  "things": [
+   {
+    "name": "tweezers",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "sticker",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "using tweezers to peel sticker",
+  "subject": "hands holding tweezers",
+  "contact": "sticker",
+  "read": false,
+  "motion": false
+ },
+ "f70b135842ba9ae7b89c015d63cb525b7672c314": {
+  "things": [
+   {
+    "name": "white pillows",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "white pillows on store shelves",
+  "subject": "white Threshold pillows",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "8808f414d5b48b6f518b0d18cdaa2b4a7ab522a4": {
+  "things": [
+   {
+    "name": "tree",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "path",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "sun",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "person points at large tree blocking sun",
+  "subject": "person pointing at tree",
+  "contact": "large tree",
+  "read": false,
+  "motion": false
+ },
+ "7eaf75340c5a7cd21e192c90b534d51823a30973": {
+  "things": [
+   {
+    "name": "carousel",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "paved path",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "path and carousel entrance visible",
+  "subject": "carousel entrance",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "4de16a52342f340ef71effbca42df5c5d6da2852": {
+  "things": [
+   {
+    "name": "door",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "walking along hallway toward a doorway",
+  "subject": "person walking in hallway",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "5af17f58e40bf476ae2fbd6a9b6338ebd56e8685": {
+  "things": [
+   {
+    "name": "sidewalk",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "road",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "bank building",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "view along sidewalk toward intersection",
+  "subject": "sidewalk and road",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "02b744cc15151f91c45636e37cbdda999f65210f": {
+  "things": [
+   {
+    "name": "phone",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "papers",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man with glasses places phone before handing shares",
+  "subject": "man with glasses",
+  "contact": "phone",
+  "read": false,
+  "motion": false
+ },
+ "fb2d5bff7760e7f4deed9e2d6586b5965a5714dd": {
+  "things": [
+   {
+    "name": "rack",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "sign",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "endcap display",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "current view down store aisle and racks",
+  "subject": "store aisle and racks",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "1f01606c87b1d952032804b3962c5cda10648d78": {
+  "things": [],
+  "event": "clothing item between pink sweater and cream set",
+  "subject": "pink sweater and cream set",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "18b88e4b2115e745bf495973591124c623ad13c4": {
+  "things": [
+   {
+    "name": "eggs",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "eggs fully hidden from view",
+  "subject": "eggs",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "832d461603ba8d28f6fbcdc39f697c03f953b916": {
+  "things": [
+   {
+    "name": "metallic containers",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "metallic containers gone from scene",
+  "subject": "metallic containers",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "009fb6f9eb35eef413a283bc26c3a3ccf9c7f490": {
+  "things": [
+   {
+    "name": "white cloth",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "white cloth no longer visible",
+  "subject": "white cloth",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "f5ec4e9b6728606a60928028d228659dd05376e1": {
+  "things": [
+   {
+    "name": "black pen",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "black pen fully hidden from view",
+  "subject": "black pen",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "87f43c0b1b948f53952d6e8cbe755f577a2719d9": {
+  "things": [
+   {
+    "name": "magnet",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "refrigerator",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "magnets leaving the camera frame",
+  "subject": "magnets on refrigerator",
+  "contact": "refrigerator",
+  "read": false,
+  "motion": false
+ },
+ "59a02c8249ff166d8788196341e4e21a36661225": {
+  "things": [
+   {
+    "name": "cherry",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "two cherries touching each other",
+  "subject": "cherry",
+  "contact": "cherry",
+  "read": false,
+  "motion": false
+ },
+ "19cb0240a2683b730c0e55f657189e5419c5f961": {
+  "things": [
+   {
+    "name": "glass",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "dark liquid",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "yellow paper",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "glass partly hidden and yellow paper fully hidden",
+  "subject": "glass and yellow paper",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "fa72a47d5b11315c78673b775d1f4610ae2a3b5f": {
+  "things": [
+   {
+    "name": "sticker set",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "third sticker set beside two other sets",
+  "subject": "third sticker set",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "18064a5cf0cb74294abcd874c06502e03f4b67b5": {
+  "things": [],
+  "event": "person gives opinion about Pakistan's talent",
+  "subject": "person giving opinion",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "7b693e4c6b7703e2840d4c712240d7afdf55075a": {
+  "things": [],
+  "event": "",
+  "subject": "",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "5507cd0e3bad9d37472b676a81cab26532d5c802": {
+  "things": [
+   {
+    "name": "phone",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "car",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "dog",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "video opening shot",
+  "subject": "man in opening scene",
+  "contact": "phone car dog",
+  "read": false,
+  "motion": false
+ },
+ "6ecfb1579c86d6170b39147cd4055411e87cd2d3": {
+  "things": [
+   {
+    "name": "firewood",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "close-up view of firewood pile",
+  "subject": "pile of firewood",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "0c00957758718895338daa22137335e48f7001db": {
+  "things": [
+   {
+    "name": "item",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "girl holds item in her hand",
+  "subject": "girl holding item",
+  "contact": "item",
+  "read": false,
+  "motion": false
+ },
+ "2bd4425c2333eca8582607c4375d4598c8ab1f19": {
+  "things": [
+   {
+    "name": "cup",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "cup position during camera perspective shift",
+  "subject": "the cup",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "783c489bdf491f549167a86e74be55e84b105912": {
+  "things": [
+   {
+    "name": "shoes",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "ground",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "shoes relative to ground",
+  "subject": "the shoes",
+  "contact": "ground",
+  "read": false,
+  "motion": false
+ },
+ "35a39c01432157822850c19ff87972a6468ba55a": {
+  "things": [
+   {
+    "name": "bottle",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "bottle cap",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "cup handle",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "bottle transferred into left hand",
+  "subject": "person holding bottle",
+  "contact": "bottle",
+  "read": false,
+  "motion": false
+ },
+ "3b83708cae55ba9f4bbb585af364388ea65c7a9e": {
+  "things": [
+   {
+    "name": "dining table",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "documents",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man speaking while moving hands and body",
+  "subject": "man with light-colored tie",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "27e99d5d7109087968ae473b012dcc296f1ac9f4": {
+  "things": [],
+  "event": "woman in pink coat speaking while crying",
+  "subject": "woman in pink coat",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "bdbeffba1b46b5c85e9d52cd8b96d93af1f97425": {
+  "things": [
+   {
+    "name": "chair",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "man in red shirt moves chair",
+  "subject": "man in red shirt",
+  "contact": "chair",
+  "read": false,
+  "motion": false
+ },
+ "c21becebd57ed72287193430edc348624582074b": {
+  "things": [
+   {
+    "name": "cat",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "cat appears to sing",
+  "subject": "cat",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "7b86bec502d3934ed275beb72b148492666b54bf": {
+  "things": [
+   {
+    "name": "motorcycle",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "green vehicle",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "road",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "second photo shown on camera display",
+  "subject": "motorcyclists and green vehicle",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "fcffa22deec887a298bcc8216bf4b238c2cd7819": {
+  "things": [
+   {
+    "name": "hair",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "sixth United States player appears in match",
+  "subject": "sixth United States player",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "d48b7dfe86f8af1c7a27ac7ab1dc948e0ef05082": {
+  "things": [],
+  "event": "players huddle in circle arms over shoulders",
+  "subject": "huddling players",
+  "contact": "shoulders",
+  "read": false,
+  "motion": false
+ },
+ "ca4ce346876223593fc3f0f8ea82e61bfcc17e55": {
+  "things": [],
+  "event": "dinner cooking on third day",
+  "subject": "person cooking dinner",
+  "contact": "food",
+  "read": false,
+  "motion": false
+ },
+ "4f6376ea7a36c056aec0fc8cde37ffe9c74db931": {
+  "things": [
+   {
+    "name": "passport",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "luggage",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "money",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man in white shirt stopped and questioned",
+  "subject": "man in white shirt",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "2d5d8766ec3fddbf86117ecf9959511bb3952ed3": {
+  "things": [
+   {
+    "name": "mat",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "gymnast's preceding tumbling move",
+  "subject": "gymnast",
+  "contact": "mat",
+  "read": false,
+  "motion": false
+ },
+ "3d70d7494caa6ae42ae76ad505032ee83413e1fc": {
+  "things": [
+   {
+    "name": "loom",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "hooks",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "warp threads",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "hooks lift alternate warp threads, weft woven through",
+  "subject": "person at loom",
+  "contact": "hooks",
+  "read": false,
+  "motion": false
+ },
+ "657d287c9503e85aa04560a02960f7383d1ee034": {
+  "things": [
+   {
+    "name": "damaged branch",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "roots",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "plant",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "speaker introduces next root rot treatment",
+  "subject": "the speaker",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "dfdb4039713302a421216772c22f3457a09b825d": {
+  "things": [],
+  "event": "host mimics Trump remarks about affordability",
+  "subject": "the host",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "5987d8f975f9b18bb4ca4bf4ad7c20ef85e47e9a": {
+  "things": [
+   {
+    "name": "yellow arrow",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "yellow arrow first appears showing body posture",
+  "subject": "yellow arrow",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "ffbfbe75efa579c0df4e1db80bbf370be3685a6e": {
+  "things": [],
+  "event": "crowd quiet, man speaking",
+  "subject": "the man",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "c19cd51bb69ff1fbc51bf2fd5491ebcf58e66e65": {
+  "things": [
+   {
+    "name": "acorn",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "acorn falling, sprouting, growing through seasons",
+  "subject": "acorn",
+  "contact": "ground",
+  "read": false,
+  "motion": false
+ },
+ "4877ad9a9289ce9f3e94696eec99abe066a2460d": {
+  "things": [],
+  "event": "man holds woman and kisses her",
+  "subject": "woman being kissed",
+  "contact": "man",
+  "read": false,
+  "motion": false
+ },
+ "ab7a35fa6ed4ddd13fa29853196f30c61328f324": {
+  "things": [
+   {
+    "name": "wheelchair",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "speaker discusses accessible room for woman",
+  "subject": "speaker",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "31be6ddb7f2bb8b07fff214aa013a556b5196266": {
+  "things": [
+   {
+    "name": "magnifying glass icon",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "phone screen",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "magnifying glass icon on mobile GUI",
+  "subject": "magnifying glass icon",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "e55e5d45e2fcfe17f5ef2516070f15013a9189c1": {
+  "things": [
+   {
+    "name": "seaplane",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "hot spring",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "parking lot",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "view of beach and unique feature",
+  "subject": "unique beach feature",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "cb1818839c4fcde6e5edcb477c3f11a1d4166965": {
+  "things": [
+   {
+    "name": "row of trees",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "yellow sign",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "awning",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "start and end locations of route",
+  "subject": "route endpoint landmarks",
+  "contact": "",
+  "read": true,
+  "motion": false
+ },
+ "6bf2a95f0558d1a392330da363db1658efaed79d": {
+  "things": [
+   {
+    "name": "balcony",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "building",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "view rises toward top balcony",
+  "subject": "top balcony with white clothes",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "23bb34ba3543a8db571dda581366b8d3541ebf12": {
+  "things": [
+   {
+    "name": "pond",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "white building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "road",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "initial takeoff and right turn",
+  "subject": "aerial drone",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "bf57a55a26a9e84117b1d38e0198a8a8a3404f1d": {
+  "things": [
+   {
+    "name": "bus",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "current viewpoint relative to bus row",
+  "subject": "row of buses",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "e5f0af09b7746495ec7280a363a0a837759247da": {
+  "things": [
+   {
+    "name": "bus stop",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "parking lot entrance next to store",
+  "subject": "you",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "96c683b683b373bd99e89509000fae1dd47db163": {
+  "things": [
+   {
+    "name": "bridge",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "billboard",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "bottle cap",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "camera reaches landmark on route",
+  "subject": "camera",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "10d5488663acd40ad0ffdc9cfbe90a622b3d9588": {
+  "things": [
+   {
+    "name": "balcony",
+    "tracked": true,
+    "handled": false
+   },
+   {
+    "name": "high-rise building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "highway",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "current field of view at initial position",
+  "subject": "8th floor balcony",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "12ae994a93a7ee6ff69709b085df02ccb71fd902": {
+  "things": [
+   {
+    "name": "balcony",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "high-rise building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "highway",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "wide view of high-rise facade and surroundings",
+  "subject": "target high-rise building",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "8bce0ccec2ba4926e14ab960fde5716e378b6e85": {
+  "things": [
+   {
+    "name": "office building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "hill",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "tall building",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "camera at top of adjacent hill",
+  "subject": "tallest building",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "d90be9f4fa1b5bc6e6a068da4415bcce302f5b6f": {
+  "things": [
+   {
+    "name": "stairs",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "at top of stairs preparing to descend",
+  "subject": "person at top of stairs",
+  "contact": "stairs",
+  "read": false,
+  "motion": false
+ },
+ "bde6cee6903cb8aeb5b05b0ef05be6b85279c7d2": {
+  "things": [
+   {
+    "name": "drone",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "high-rise building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "fountain",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "drone flies over buildings toward fountain",
+  "subject": "drone",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "2bcdb245348fe0a3c2233a080c5f6209986ba0fa": {
+  "things": [
+   {
+    "name": "yellow low-rise building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "high-rise building",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "swimming pool",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "behind the yellow and white low-rise building",
+  "subject": "yellow and white low-rise building",
+  "contact": "",
+  "read": true,
+  "motion": false
+ },
+ "55de4f2036af4a2aba4ab52ad90de672d826c1af": {
+  "things": [
+   {
+    "name": "drone",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "red roof",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "pavilion",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "drone turns right and flies toward pavilion",
+  "subject": "drone",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "b241c987bc8c019429bcf062465896beb89411d7": {
+  "things": [
+   {
+    "name": "badminton racket",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "net",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "racket near or touching net",
+  "subject": "player's badminton racket",
+  "contact": "net",
+  "read": false,
+  "motion": false
+ },
+ "3cd66b61fd4284b5dea2f27267f1ed4078fd8735": {
+  "things": [
+   {
+    "name": "wire fence",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "wolf",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "wolf moving near wire fence",
+  "subject": "wolf",
+  "contact": "wire fence",
+  "read": false,
+  "motion": true
+ },
+ "11acde713efb65cf597545b9bda142ab305109a7": {
+  "things": [],
+  "event": "viewpoint shifts or stays fixed",
+  "subject": "background features",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "9bdfc92cad1f5a2f3dd232d7703d8a3ef55a2538": {
+  "things": [
+   {
+    "name": "salt shaker",
+    "tracked": true,
+    "handled": false
+   }
+  ],
+  "event": "salt shaker position in first and second observation",
+  "subject": "salt shaker",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "33b2071c7abfd3b656366ab4ef82ec73e4be26df": {
+  "things": [
+   {
+    "name": "machine",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "tennis balls",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "rabbits",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "rabbits watch machine make tennis balls",
+  "subject": "rabbits",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "c06d9f32e08cadd8e1c9a077b2f83c33f8ae0094": {
+  "things": [
+   {
+    "name": "bus",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "mobile phone",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "crosswalk",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "bus driver holds mobile phone while driving",
+  "subject": "bus driver",
+  "contact": "mobile phone",
+  "read": false,
+  "motion": false
+ },
+ "3112fb453208a92636cbf20f501d22c2ef755b05": {
+  "things": [
+   {
+    "name": "vehicle",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "control lever",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "back doors",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "vehicle moves, Rabbids tumble, back doors open",
+  "subject": "Rabbids inside vehicle",
+  "contact": "control lever",
+  "read": false,
+  "motion": true
+ },
+ "b60df3ec900d5b3a4acc85be29c9915117306ba6": {
+  "things": [
+   {
+    "name": "mop",
+    "tracked": false,
+    "handled": true
+   }
+  ],
+  "event": "repeatedly squeezing mop while mopping floor",
+  "subject": "hero mopping floor",
+  "contact": "mop",
+  "read": false,
+  "motion": false
+ },
+ "89ba3662606188864882c63a2e789227ab9bda15": {
+  "things": [
+   {
+    "name": "face",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "black-clad goddess has tense facial expression",
+  "subject": "black-clad goddess",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "f6cc5346f8949279c4cd13d5c57dc3545eab2282": {
+  "things": [],
+  "event": "girl bows head to check clothes after bump",
+  "subject": "girl who was bumped",
+  "contact": "her clothes",
+  "read": false,
+  "motion": false
+ },
+ "63dd627907d45e2625d108c3dfff14e3e24f9015": {
+  "things": [],
+  "event": "man talking, no yellow-clothed woman visible",
+  "subject": "shirt-wearing man",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "7696579580eb7d67b094c2fb0cb1fd21b6384979": {
+  "things": [
+   {
+    "name": "knife",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "telephone",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "light",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man collapses and dies",
+  "subject": "man",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "6f7dc28dfece87ec70c2b6fc8f8153dd6212b7b7": {
+  "things": [
+   {
+    "name": "gun",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "door",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "white-clad man near door smiles after firing shot",
+  "subject": "white-clad man near door",
+  "contact": "gun",
+  "read": false,
+  "motion": false
+ },
+ "250f056d4dbf83d172579b1f13410613b1d74722": {
+  "things": [
+   {
+    "name": "map",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "marked points",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "lines",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "lines from marked points intersect",
+  "subject": "map",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "2e9944ce263b2c2520dc6613bde33334435b3028": {
+  "things": [
+   {
+    "name": "tree",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "river",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "backpack",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "man in gray jacket in previous scene",
+  "subject": "man in gray jacket",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "bfd35cc4644d3ef2d945b271a1beffd36b28d8cd": {
+  "things": [
+   {
+    "name": "application form",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "recommendation letter",
+    "tracked": false,
+    "handled": false
+   },
+   {
+    "name": "money",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "housing application form shown",
+  "subject": "housing application form",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "4d6309060dbfbb720d2ff94129154f77bf29dd61": {
+  "things": [],
+  "event": "end: man singing with tears in eyes",
+  "subject": "man singing tearfully",
+  "contact": "",
+  "read": false,
+  "motion": false
+ },
+ "a6abae98da45454a233d6ac49b6ea8d393041a75": {
+  "things": [
+   {
+    "name": "lamp",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "plug",
+    "tracked": false,
+    "handled": true
+   },
+   {
+    "name": "outlet",
+    "tracked": false,
+    "handled": false
+   }
+  ],
+  "event": "person tries to turn on lamp",
+  "subject": "person",
+  "contact": "lamp switch",
+  "read": false,
+  "motion": false
+ }
+}

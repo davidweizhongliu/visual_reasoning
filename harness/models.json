@@ -1,0 +1,11 @@
+{
+  "_note": "Hugging Face models the vt tools load, at the revisions used for the HSS-44 and Video-Index runs (Nov 2026). download.sh fetches each at this revision and points the cache's main ref at it, because the runs load them offline (HF_HUB_OFFLINE=1) by name.",
+  "facebook/sam3": "3c879f39826c281e95690f02c7821c4de09afae7",
+  "Ruicheng/moge-3-vitl": "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be",
+  "google/siglip2-so400m-patch14-384": "e8e487298228002f3d8a82e0cd5c8ea9c567f57f",
+  "usyd-community/vitpose-base-simple": "a93ac0c67e0b7e2c55287d21d4c460c8f3c54d45",
+  "zai-org/GLM-OCR": "2e85a62840ccac27daa451df36c736c4636b8628",
+  "depth-anything/Depth-Anything-V2-Small-hf": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+  "Systran/faster-whisper-large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+  "Systran/faster-whisper-small": "536b0662742c02347bc0e980a01041f333bce120"
+}
