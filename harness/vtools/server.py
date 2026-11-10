@@ -24,7 +24,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GPU_COMMANDS = {'objects', 'find', 'depth', 'measure', 'read', 'origins', 'passes', 'reach', 'sightline',
-                'index', 'contact', 'body', 'replays', 'handling', 'motion'}   # index: the agent's shell cannot write the transcript cache; the server can      # plus `frames --guided`
+                'index', 'contact', 'body', 'replays', 'handling', 'motion', 'support'}   # index: the agent's shell cannot write the transcript cache; the server can      # plus `frames --guided`
 RESULT_TTL = 1800
 
 _run_lock = threading.Lock()          # one GPU job at a time (chdir is process-wide, too)

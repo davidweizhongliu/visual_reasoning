@@ -610,19 +610,20 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
     return head + '\n' + '\n'.join(lines) if lines else 'Overview: not available for this video.'
 
 
-def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
+def run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots, sample=1):
     gpu = gpu_slots.get() if gpu_slots else None    # one slot per worker (4 per GPU with 8 workers), returned when done
     try:
-        return _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu)
+        return _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu, sample)
     finally:
         if gpu_slots:
             gpu_slots.put(gpu)
 
 
-def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu):
+def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu, sample=1):
     src = args.dataset / q['video_path']
-    workspace = out_dir / 'work' / f'q{idx:04d}'
-    trace = out_dir / 'traces' / f'q{idx:04d}'
+    tag = f'q{idx:04d}' + (f'_s{sample}' if getattr(args, 'samples', 1) > 1 else '')
+    workspace = out_dir / 'work' / tag
+    trace = out_dir / 'traces' / tag
     if workspace.exists():
         shutil.rmtree(workspace)
     workspace.mkdir(parents=True)
@@ -692,7 +693,7 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
         digest = measurement_digest(trace / 'session.jsonl')
         unopened = unopened_evidence(trace / 'session.jsonl', workspace)
         sid = newest_session_id(dsh_home, workspace)
-        if (digest or unopened) and sid:
+        if sid:
             first_answer = ANSWER_LINE.findall(stdout)[-1].strip()
             task = RECONCILE.format(digest=digest or '(no vt measurements were run)', marker=MARKER,
                                     unopened=UNOPENED.format(files='\n'.join(unopened)) if unopened else '')
@@ -726,7 +727,7 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
                timed_out=timed_out, wall_seconds=round(time.monotonic() - started, 1), trace=str(trace),
                agent=DSH_PACKAGE, route=args.route, model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]),
                vtools=args.vtools, overview=args.overview, gpu=gpu, first_answer=first_answer, reconciled=reconciled,
-               resumed_for_answer=resumed_for_answer)
+               resumed_for_answer=resumed_for_answer, sample=sample)
     if 'rubric_criteria' in q:
         rec['rubric_criteria'] = q['rubric_criteria']
     with lock:
@@ -740,7 +741,7 @@ RECONCILE = """Before your answer is final: below is every measurement your vt c
 
 {digest}
 
-{unopened}For each measurement that bears on the question, say in one line whether your answer agrees with it. If your answer contradicts a measurement, do one of two things: open the specific frames or images that show the measurement is wrong (you can still run vt and look), or change your answer to fit the measurement. How the picture looks at a glance, ground rows or apparent sizes, and recalled knowledge of the place do not override a measurement on their own. If the person or thing the question is about changes posture or moves suddenly at some moment (posture.txt, event.txt, vt motion), say what it is doing at that moment and whether the question is really about that moment, before settling on another one. Then give your final answer.
+{unopened}For each measurement that bears on the question, say in one line whether your answer agrees with it. If your answer contradicts a measurement, do one of two things: open the specific frames or images that show the measurement is wrong (you can still run vt and look), or change your answer to fit the measurement. How the picture looks at a glance, ground rows or apparent sizes, and recalled knowledge of the place do not override a measurement on their own. Then check your answer against the question and against yourself: it must answer every part of the question, and it must say the same as your own findings above - if your reasoning concludes something (for example that neither of two people could reach a thing), the ANSWER line must state that conclusion, not a different one. If the person or thing the question is about changes posture or moves suddenly at some moment (posture.txt, event.txt, vt motion), say what it is doing at that moment and whether the question is really about that moment, before settling on another one. Then give your final answer.
 
 {marker}
 ANSWER: <your answer>"""
@@ -900,6 +901,8 @@ def main():
                         '(longer) in ./overview/ before the agent starts, and point the prompt at it')
     p.add_argument('--no-whisper', action='store_true', help='omit the speech-toolbox environment line')
     p.add_argument('--route', choices=['deepseek', 'kaggle', 'openai'], default='deepseek')
+    p.add_argument('--samples', type=int, default=1,
+                   help='answer each question this many times, independently (aggregate with aggregate_samples.py)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
     args = p.parse_args()
     args.dataset = args.dataset.resolve()
@@ -923,8 +926,8 @@ def main():
         for line in preds_path.read_text().splitlines():
             r = json.loads(line)
             if not r.get('error'):
-                done.add(r['index'])
-    todo = [i for i in picked if i not in done]
+                done.add((r['index'], r.get('sample', 1)))
+    todo = [(i, k) for k in range(1, args.samples + 1) for i in picked if (i, k) not in done]
     dsh_home = Path(os.environ.get('VT_DSH_HOME', HOME / '.dsh_home'))
     bin_dirs = []
     agent_py = Path(os.environ.get('VT_AGENT_PYTHON', HERE / 'agent-env' / 'bin' / 'python'))
@@ -951,7 +954,7 @@ def main():
     if args.vtools:
         bin_dirs.insert(0, HERE / 'bin')
         extras.append((HERE / 'prompt_vtools.txt').read_text().strip())
-        long = [i for i in todo if float(subprocess.run(
+        long = [i for i in sorted({i for i, _ in todo}) if float(subprocess.run(
             ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
              str(args.dataset / questions[i - 1]['video_path'])], capture_output=True, text=True).stdout.strip() or 0) > 600]
         for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
@@ -974,8 +977,10 @@ def main():
     json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
                    reconcile=args.reconcile, origins=args.origins, route=args.route,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
-                   whisper=not args.no_whisper, code=code_version()), open(out_dir / 'run.json', 'w'), indent=1)
-    print(f'{args.name}: {len(todo)} to run ({len(done & set(picked))} already done), {args.workers} at a time; '
+                   whisper=not args.no_whisper, samples=args.samples, code=code_version()),
+              open(out_dir / 'run.json', 'w'), indent=1)
+    print(f'{args.name}: {len(todo)} to run ({len([d for d in done if d[0] in set(picked)])} already done), '
+          f'{args.samples} sample(s) per question, {args.workers} at a time; '
           f'vtools={args.vtools}', flush=True)
     lock = threading.Lock()
     gpus = visible_gpus()
@@ -998,9 +1003,10 @@ def main():
 def _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futs = {pool.submit(run_one, questions[i - 1], i, args, out_dir, dsh_home, bin_dirs, extras, lock,
-                            preds_path, gpu_slots): i for i in todo}
+                            preds_path, gpu_slots, k): (i, k) for i, k in todo}
         for f in as_completed(futs):
-            i = futs[f]
+            i, k = futs[f]
+            i = f'{i}' + (f' s{k}' if args.samples > 1 else '')
             try:
                 r = f.result()
                 mark = {True: 'RIGHT', False: 'wrong', None: '(open)' if not r['error'] else 'ERROR'}[r['correct']]
@@ -1018,7 +1024,7 @@ def _summary(args, picked, preds_path):
     for line in preds_path.read_text().splitlines():
         r = json.loads(line)
         if r['index'] in picked:
-            rows[r['index']] = r                 # latest attempt per question
+            rows[(r['index'], r.get('sample', 1))] = r      # latest attempt per question and sample
     closed = [r for r in rows.values() if r['correct'] is not None]
     print(f'{args.name}: {sum(r["correct"] for r in closed)}/{len(closed)} closed-form correct; '
           f'{sum(1 for r in rows.values() if r["error"])} errors; '

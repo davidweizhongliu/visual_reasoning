@@ -26,6 +26,9 @@
         enlarged close-ups of one person's head, hands and feet on every sampled frame (default 6/s, at most 96
         frames), one row per part: what the head hits, what the hands hold or turn, where the feet land. "not
         found" = the pose model missed that part on that frame, not that it is absent
+  vt support VIDEO "<thing>" --start S --end E [--thing-at x,y]
+        what touches a thing and where along it over a window (wheels, legs, stands, chains, ropes, hooks, hands,
+        people), and how much of its lower edge is hidden. For would-it-tip / what-holds-it-up questions
   vt motion VIDEO "<who>" --start S --end E [--who-at x,y]
         HOW one followed thing moves over a few seconds (at most 72 frames, 15 a second), measured: sudden moves or a
         steady pace, the body stretching out and folding back (springing, lunging), posture. Frames show poses;
@@ -220,6 +223,15 @@ def main(argv=None):
         a = p.parse_args(argv[1:])
         from . import body
         media.emit(body.body(a.video, a.who, a.start, a.end, a.fps, a.who_at))
+    elif cmd == 'support':
+        p.add_argument('thing', help='the thing whose support you ask about ("log", "bull float", "ladder")')
+        p.add_argument('--start', type=float, required=True)
+        p.add_argument('--end', type=float, required=True)
+        p.add_argument('--fps', type=float)
+        p.add_argument('--thing-at', help='x,y source pixel on the one you mean (first frame)')
+        a = p.parse_args(argv[1:])
+        from . import support
+        media.emit(support.support(a.video, a.thing, a.start, a.end, a.fps, a.thing_at))
     elif cmd == 'motion':
         p.add_argument('who', help='the thing to follow ("woman in blue vest", "dog", "ball")')
         p.add_argument('--start', type=float, required=True)
