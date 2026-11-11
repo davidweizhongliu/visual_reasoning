@@ -1,9 +1,9 @@
 # Remove the agent's web access for benchmark integrity.
 #
-# VSTAT is a public HuggingFace dataset. Given web_search/web_fetch, the agent
-# looked up its own gold answers: 35 of 77 subset runs pulled the annotation
-# JSON from huggingface.co/api/datasets and reasoned from it rather than from
-# the video, worth ~11 points of inflated score.
+# Benchmarks are public on Hugging Face. Given web_search/web_fetch, the agent
+# looked up its own gold answers: on an earlier benchmark, 35 of 77 runs pulled
+# the annotation JSON from huggingface.co/api/datasets and reasoned from it
+# rather than from the video, worth ~11 points of inflated score.
 #
 # `search: false` / `fetch: false` are tool-web's own registration flags, so the
 # two tools are never offered to the model. This is done by config rather than

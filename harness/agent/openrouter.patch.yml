@@ -3,7 +3,7 @@
 # Reasoning: OpenRouter's nested reasoning object (thinkingFormat openrouter), effort VR_LLM_EFFORT (default high, the
 # effort the deepseek route ran at in hss44_bare_01). OpenRouter serves this model only through third-party hosts
 # (no DeepSeek endpoint; several are fp4/fp8), and dsh does not let a profile pin the host - so runs on this route
-# are not the same deployment as the deepseek route.
+# are not the same deployment as the deepseek route. Not used by the reported runs.
 # Credentials are read at request time from OPENROUTER_API_KEY (source ~/.secrets/openrouter.env; never in the repo).
 - id: llm-pi-ai
   config:

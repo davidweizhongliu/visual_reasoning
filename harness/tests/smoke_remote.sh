@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end check of every vt command on a synthetic 30 s video (run on the inference machine, not on Della's login
-# node). Optional: VIDEO=/path/to/real_clip.mp4 adds the same checks on a real clip.
+# End-to-end check of every vt command on a synthetic 30 s video (run on a machine with the GPU
+# environment). Optional: VIDEO=/path/to/real_clip.mp4 adds the same checks on a real clip.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 vt="$here/bin/vt"

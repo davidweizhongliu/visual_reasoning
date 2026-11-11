@@ -1,6 +1,6 @@
-# Serve the evaluation model through Kaggle's model proxy (Kaggle Benchmarks; llm_route.py adds this patch last when
-# VR_LLM_ROUTE=kaggle). Model: VR_LLM_MODEL (default openai/gpt-6.1-sol); reasoning effort: VR_LLM_EFFORT (high | xhigh |
-# max; default high; the Video-Index Codex baselines used max).
+# Serve the evaluation model through Kaggle's model proxy (run_eval.py --route kaggle adds this patch last).
+# Model: VR_LLM_MODEL (default openai/gpt-6.1-sol); reasoning effort: VR_LLM_EFFORT (high | xhigh | max; default high).
+# Not used by the reported runs.
 # Credentials are read at request time from MODEL_PROXY_API_KEY; the proxy base is MODEL_PROXY_URL
 # (e.g. https://mp-staging.kaggle.net/models), whose OpenAI-compatible API is at <base>/openapi.
 # Proxy tokens are short-lived (MODEL_PROXY_EXPIRY_TIME): a run must finish before they expire.

@@ -1,7 +1,7 @@
 [project]
 name = "vtools"
 version = "0.1.0"
-description = "Video inspection tools for a bare VideoQA agent: dense looks, sweeps, activity timeline, measuring, depth, and a long-video transcript/scene index"
+description = "vt: video measurement tools for a VideoQA agent (exact pins: requirements-vt.txt, installed by install.sh)"
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26",
@@ -17,7 +17,7 @@ depth = ["torch>=2.3", "transformers>=4.45"]
 all = ["faster-whisper>=1.1", "torch>=2.3", "transformers>=4.45"]
 
 # PyTorch from the CUDA 12.8 wheel index: the default PyPI wheels are built for CUDA 13 and need a newer driver
-# (keen-fermi's driver supports 12.8, so they fell back to CPU). Override with UV_INDEX if a machine needs another build.
+# (on a driver supporting only 12.8 they fall back to CPU). Override with UV_INDEX if a machine needs another build.
 [[tool.uv.index]]
 name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"

@@ -3,7 +3,7 @@
 # putting that environment's python on the agent's PATH, so the agent's python3 stays the same as in bare runs.
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 py="${VT_PYTHON:-$here/.venv/bin/python}"
-[[ -x "$py" ]] || { echo "vt: no environment at $py (cd harness && uv venv && uv pip install -e '.[all]')" >&2; exit 2; }
+[[ -x "$py" ]] || { echo "vt: no environment at $py (run harness/install.sh)" >&2; exit 2; }
 # Quiet model loading: agents usually run `vt ... 2>&1 | tail`, so progress bars and warnings would crowd out results.
 export TRANSFORMERS_VERBOSITY="${TRANSFORMERS_VERBOSITY:-error}" HF_HUB_DISABLE_PROGRESS_BARS=1 TQDM_DISABLE=1 \
   PYTHONWARNINGS="${PYTHONWARNINGS:-ignore}"

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Lean evaluation runner: bare DeepSeek agent (dsh) on a dataset, optionally with the vt video tools.
+"""Evaluation runner: the DeepSeek agent CLI (dsh) on a dataset, bare or with the vt video tools.
 
-Reproduces the bare baseline used on Della (scripts/evaluation/run_deepseek_bare_sample.sh + agent_evaluation.py):
-same prompt template, integrity paragraph, ANSWER contract and environment line, the same agent CLI version and profile
-with web tools off, the same 3600 s limit. --vtools adds only `vt` on PATH and one prompt paragraph.
+Without flags it is the bare baseline: the prompt template, integrity paragraph, ANSWER contract and environment line,
+the pinned agent CLI version and headless profile with web tools off, and a 3600 s limit per question. --vtools adds
+`vt` on PATH and one prompt paragraph; --overview, --origins, --speech-overview and --reconcile add the prepared
+overview and the check turn (v5 uses all of them; see reproduce_videoindex.sh).
 
 Isolation: every agent runs in bubblewrap with its own PID namespace (when it ends or is killed, everything it started
 ends too), and with the dataset (gold answers), all run folders except its own workspace, ~/.secrets, Hugging Face
@@ -13,7 +14,7 @@ dataset caches and other questions' agent sessions hidden.
   python run_eval.py --dataset DATA_DIR --name hss_vtools_01 --workers 8 --vtools --all
 Rerunning the same --name resumes (finished questions are skipped; failed ones are retried).
 
-Setup (once per machine): see harness/README.md (agent CLI, agent python environment, Whisper models, keys).
+Setup (once per machine): harness/install.sh and harness/download.sh (see README.md).
 """
 import argparse
 import json
@@ -100,10 +101,9 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
     repo = HERE.parent
     hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets']
-    # Everything else that holds gold answers or answer discussion (the Della sandboxed_npx list): every dataset, not
-    # just the one being run; result/archive folders; the handoff docs; Claude's transcripts, memory and scratchpads.
-    hide += [repo / 'datasets', repo / 'PROJECT_OVERVIEW.md', repo / 'question_harnesses', repo / 'tools' / 'run_archives',
-             repo / 'scripts' / 'evaluation' / 'results', repo / 'scripts' / 'evaluation' / 'docs', HOME / '.claude',
+    # Everything else that may hold gold answers or answer discussion: every dataset, not just the one being run;
+    # Claude's transcripts, memory and scratchpads; Hugging Face tokens. More paths: VT_SANDBOX_HIDE (colon-separated).
+    hide += [repo / 'datasets', HOME / '.claude',
              HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
@@ -401,8 +401,8 @@ def _pass_key(video, args):
 
 
 def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
-    """Evidence the agent sees from the start (VideoSeek: the overview is the tool that matters most; Della: agents
-    skip optional tools). Built by the runner outside the sandbox, into ./overview/. Raw evidence only.
+    """Evidence the agent sees from the start (VideoSeek found the overview is the tool that matters most, and agents
+    tend to skip optional tools). Built by the runner outside the sandbox, into ./overview/. Raw evidence only.
 
     Always: sweep pages, camera motion, the every-frame change timeline, one people-tracking pass (first appearances,
     exits, posture drops - the completeness check that does not depend on the question's wording) and the event
@@ -968,7 +968,7 @@ def main():
         sys.exit(f'Export {key} first (e.g. source ~/.secrets/deepseek.env)')
     for tool in ('bwrap', 'npx', 'ffmpeg'):
         if not shutil.which(tool):
-            sys.exit(f'{tool} not found on PATH (see harness/README.md)')
+            sys.exit(f'{tool} not found on PATH (see README.md)')
     questions = load_questions(args.dataset)
     picked = list(range(1, len(questions) + 1)) if args.all else sorted(set(args.index))
     if not picked:
