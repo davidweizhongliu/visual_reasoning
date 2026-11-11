@@ -1,9 +1,0 @@
-.venv/
-.specialist-venv/
-__pycache__/
-sam3_jobs/
-d4rt_jobs/
-specialist_jobs/
-model_cache/
-model_builder_jobs/
-dsh_home/

@@ -1,6 +1,0 @@
-transformers==4.57.1
-huggingface_hub>=0.34,<1
-safetensors>=0.4
-av>=14
-Pillow>=11
-PyYAML>=6

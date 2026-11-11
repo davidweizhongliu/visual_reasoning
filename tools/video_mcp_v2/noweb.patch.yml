@@ -1,5 +1,0 @@
-# Disable web tools for manual video-only runs. Bash still has host access.
-- id: tool-web
-  config:
-    search: false
-    fetch: false

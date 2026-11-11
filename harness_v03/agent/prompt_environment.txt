@@ -1,1 +1,0 @@
-Environment: a shell with ffmpeg/ffprobe and Python with OpenCV, Pillow, NumPy and faster-whisper. The Whisper models "large-v3" and "small" are available locally and load offline (for example faster_whisper.WhisperModel("large-v3")).

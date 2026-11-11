@@ -16,7 +16,8 @@ are unchanged. The harness adds three things:
 3. **A check turn** after the first answer, in the same session: the agent reconciles its answer with every
    measurement it made and is shown the evidence it produced but never opened.
 
-`harness/` is v5 (HSS-44 16/44, Video-Index 38/144). `harness_v03/` is v2 (HSS-44 14/44, Video-Index 35/144).
+This is v5: HSS-44 16/44, Video-Index 38/144. The earlier v2 (HSS-44 14/44, Video-Index 35/144) is `harness_v03/` in
+the git history at 98bb6a7.
 
 ## Reproduce the Video-Index result (three commands)
 
@@ -52,7 +53,7 @@ configuration and code commit.
 | Run | Code | Flags |
 |---|---|---|
 | Video-Index v5, 38/144 | `harness/` at 992bba5 | `reproduce_videoindex.sh`: `--vtools --overview --origins --reconcile --speech-overview --workers 12 --all` |
-| Video-Index v2, 35/144 | `harness_v03/` at 98bb6a7 | the same flags, with `harness_v03/run_eval.py` |
+| Video-Index v2, 35/144 | `harness_v03/` at 98bb6a7 (git history) | the same flags, with `harness_v03/run_eval.py` |
 | HSS-44 v5, 16/44 | `harness/` at 4faaef6 | `--vtools --overview --origins --reconcile` on the 44 indices in `scripts/evaluation/frozen_samples/hss_video44.json` (no speech overview: HSS videos are silent) |
 
 HSS-44 answers are free text and were graded by hand.

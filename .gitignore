@@ -1,119 +1,40 @@
-# Dataset: ~2GB of videos, cloned separately from
-# https://huggingface.co/datasets/nyu-visionx/vstat
-datasets/
-# Evaluation results stay local, except the training research cache (pushed via Git LFS, see .gitattributes)
-scripts/evaluation/results/*
-!scripts/evaluation/results/research_cache/
-scripts/evaluation/results/research_cache/*
-!scripts/evaluation/results/research_cache/training/
-scripts/evaluation/docs
-models/downloaded_models/
-tools/video_mcp/sam3_outputs
-tools/video_mcp/sam3_jobs
-# Preserved evaluation bundles: traces, images, masks, videos, and job caches
-/tools/run_archives/
-# Media and model weights
+# Data, run outputs and environments stay out of git (runs are on Hugging Face: dl3533/vt-harness-runs)
+/datasets/
+/runs/
+harness/.venv/
+harness/agent-env/
+harness/.agent_bin/
+vt_out/
+dsh_home/
+*.egg-info/
+__pycache__/
+*.py[cod]
+*.log
+*.lock
+
+# Credentials
+.env
+.env.*
+.secrets/
+
+# Media, arrays and model weights
 *.mp4
 *.avi
 *.mov
 *.mkv
+*.webm
+*.wav
+*.mp3
 *.png
 *.jpg
 *.jpeg
+*.npy
+*.npz
 *.safetensors
 *.bin
 *.pt
 *.pth
-*.pth.tar
 *.ckpt
 *.onnx
-*.pkl
-*.pickle
 *.csv
-*.tsv
 *.parquet
-*.arrow
-*.h5
-*.hdf5
-*.wav
-*.mp3
-*.webm
-*.pdf
-*.zip
-*.tar
-*.tar.gz
-*.tgz
-
-# Generated frame arrays and raw grayscale dumps
-*.npy
-*.npz
-*.gray
-
-# Codec-vector reports generated in inspection workspaces
-codec_motion_reports/
-
-# Evaluation outputs and disposable agent workspaces
-/scripts/evaluation/dsh_ws/
-/scripts/evaluation/agent_tmp/
-*.jsonl
-scripts/logs/
-slurm-*.out
-*.err
-*.out
-*.txt
-*.pid
-*.log
-
-# Runtime state, credentials, and generated tool artifacts
-.env
-.env.*
-!.env.example
-.dsh/
-dsh_home/
-node_modules/
-/tools/video_mcp*/jobs/
-/tools/video_mcp*/*_jobs/
-/tools/video_mcp*/*_outputs/
-/tools/video_mcp*/model_cache/
-/tools/video_mcp*/model_builder_results/
-/tools/video_mcp*/external_model_results/
-
-# Dependency specifications are source files, including reproducible lockfiles.
-!requirements*.txt
-!constraints*.txt
-!CMakeLists.txt
-
-# Python
-__pycache__/
-*.py[cod]
-.ipynb_checkpoints/
-*.egg-info/
-.venv/
-
-# Model-builder environment store (hard-linked Python/torch/CUDA environments, tens of GB)
-/tools/video_mcp*/env_store/
-# Machine-specific model roots: symlinks into build folders and the shared weight store
-/tools/video_mcp_workflow*/*_model_root/
-/scripts/evaluation/.gc_candidates.json
-
-# Shared ffprobe results (tools/video_mcp_v2/video.py)
-tools/video_mcp_v2/.probe_cache/
-
-# Runtime caches and locks written by tools and runs
-tools/*/*_track_cache/
-*.lock
-# Run logs (launchers tee into the repo root; old ones are moved here)
-/run_logs/
-
-# harness: local environment and tool output
-harness/.venv/
-vt_out/
-*.egg-info/
-harness/agent-env/
-harness/.agent_bin/
-/runs/
-# harness prompt texts are code
-!harness/*.txt
-!harness/agent/*.txt
-!harness_v03/*.txt
-!harness_v03/agent/*.txt
