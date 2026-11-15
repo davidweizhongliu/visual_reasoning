@@ -6,7 +6,7 @@ set -a; . ~/.secrets/deepseek.env; set +a
 export VT_RUNS=/mnt/video/visual_reasoning/runs VT_DSH_HOME=/mnt/video/dsh_home
 BASE=/mnt/video/vtdev:/mnt/video/visual_reasoning/datasets:/mnt/video/vr_native
 R=/mnt/video/visual_reasoning/runs; SC=/mnt/video/visual_reasoning/harness
-FLAGS="--workers 12 --vtools --overview --origins --reconcile --speech-overview"
+FLAGS="--workers 8 --vtools --overview --origins --reconcile --speech-overview"
 ovl()    { ( cd /mnt/video/vr_ablation/harness && VT_SANDBOX_HIDE=$BASE .venv/bin/python run_eval.py --dataset $1 --runs $R --name $2 $FLAGS --observation overlay "${@:3}" 2>&1 | tee -a $R/$2.log; $SC/.venv/bin/python $SC/score.py $R/$2 2>&1 | tee -a $R/$2.log ); }
 models() { ( cd /mnt/video/vr_ablation_tools/harness && VT_SANDBOX_HIDE=$BASE .venv/bin/python run_eval.py --dataset $1 --runs $R --name $2 $FLAGS --tools models "${@:3}" 2>&1 | tee -a $R/$2.log; $SC/.venv/bin/python $SC/score.py $R/$2 2>&1 | tee -a $R/$2.log ); }
 VS=/mnt/video/visual_reasoning/datasets/vstat
