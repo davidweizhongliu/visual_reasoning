@@ -258,16 +258,6 @@
  },
  {
   "agent": "gemini",
-  "model": "gemini-3.6-flash",
-  "name": "vi144_native_gem36flash_v5",
-  "v5": 1,
-  "args": [
-   "--all"
-  ],
-  "env": {}
- },
- {
-  "agent": "gemini",
   "model": "gemini-4-hydrogen",
   "name": "vi144_native_hydrogen_v5",
   "v5": 1,
