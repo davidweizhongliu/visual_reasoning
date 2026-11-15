@@ -31,3 +31,10 @@ YouTube MCQ; per set, models in the order Sol, Argon, 3.8 Flash, Terra, Hydrogen
 Fixes in effect for every run from 2026-11-14 ~19:10 UTC: faster-whisper works in agent-env (PyAV 19 option
 removed from faster_whisper/audio.py); Gemini CLI audio token estimate (both parts) patched in 0.57 and 0.64; agents
 see no secrets in their environment. Hydrogen runs use Gemini CLI 0.64 and the nudge (no leaderboard run exists).
+
+## Submission (double-blind)
+
+Repo and Hugging Face runs stay private; the paper says code, prompts and run traces will be released upon
+acceptance. Anonymized supplementary code zip only if time remains (no git history, usernames or HF repo names).
+Reproducibility cleanup (ablation arms merged into main as switches, download_vstat.sh, repo-relative paths, direct
+provider API keys for native.py) is camera-ready work, from a separate instance off what is pushed.

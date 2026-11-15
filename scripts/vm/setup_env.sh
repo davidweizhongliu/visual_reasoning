@@ -62,8 +62,9 @@ if need "test \$(find $V/vtdev/lbprompts -name prompt.txt 2>/dev/null | wc -l) -
   python3 $VM/extract_lbprompts.py --traces $REPO/datasets/video_index_v1_1/traces --out $V/vtdev/lbprompts
 else echo "leaderboard prompts ok"; fi
 
-say "7. run scripts into runs/ (existing files are kept)"
-mkdir -p $REPO/runs
+say "7. run scripts into runs/ (existing files are kept) and the cached DeepSeek question plans"
+mkdir -p $REPO/runs/_cache
+[[ -f $REPO/runs/_cache/question_plan.json ]] || cp $REPO/scripts/cache/question_plan.json $REPO/runs/_cache/   # v5 overviews, exactly as run
 for f in $REPO/scripts/runs/*; do [[ -e $REPO/runs/$(basename "$f") ]] || cp "$f" $REPO/runs/; done
 echo "ok"
 
