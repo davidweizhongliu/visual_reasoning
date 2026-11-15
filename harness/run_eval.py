@@ -108,6 +108,12 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+    if os.environ.get('VT_OBSERVATION') == 'overlay':
+        # Sealed overlay arm: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
+        # server, which draws the overlays. Hide the vt code and the model environment (this worktree's and the main
+        # repo's) and the other worktrees, so the agent cannot import vtools and read the measured values directly.
+        venv = (HERE / '.venv').resolve()
+        hide += [HERE / 'vtools', venv, venv.parent / 'vtools', Path('/mnt/video/vr_ablation_tools'), Path('/mnt/video/vr_native')]
     empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
     if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
         empty.write_text('')
@@ -299,6 +305,7 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
 
 
 SPEECH_OVERVIEW = False              # set by --speech-overview
+_OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
 
 
@@ -411,8 +418,25 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
     plan = plan or {}
     out = workspace / 'overview'
     out.mkdir(exist_ok=True)
-    env = dict(os.environ, VT_OUT=str(out))
+    env = dict(os.environ, VT_OUT=str(out), VT_RAW_JSON='1')     # the runner reads the JSON itself
     vt = [str(HERE / 'bin' / 'vt')]
+    # Overlay observation format (--observation overlay): the overview's files carry no measured values; each pass's
+    # measurements are drawn on frames (vtools/observe.py) and the files point to those images.
+    ovl = os.environ.get('VT_OBSERVATION') == 'overlay'
+
+    def ovl_images(o, cmd, folder):
+        """The overlay version of one pass's result: its own images plus the overlays drawn from its JSON."""
+        from vtools import media, observe
+        with _OVL_LOCK:                     # media.OUT_DIR is one global; overviews are built in parallel threads
+            prev = media.OUT_DIR
+            media.OUT_DIR = str(folder)
+            try:
+                return observe.to_overlay(o, dict(cmd=cmd, video=str(workspace / video.name))).get('images', [])
+            except (Exception, SystemExit) as e:          # never let a drawing end the question (SystemExit
+                log.append(f'overlay {cmd} failed: {type(e).__name__}: {e}')   # escaped here before: 17 questions)
+                return list(o.get('images', []) or [])
+            finally:
+                media.OUT_DIR = prev
     run = lambda *a: subprocess.run(vt + list(a), cwd=workspace, env=env, capture_output=True, text=True, timeout=900)
     lines, log = [], [f'plan: {json.dumps(plan, ensure_ascii=False)}']
     slug = lambda t: re.sub(r'\W+', '_', t).strip('_')[:24] or 'x'
@@ -429,7 +453,7 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             return json.loads((cdir / 'stdout.json').read_text().replace('@@OV@@', str(sub)))
         sub.mkdir(exist_ok=True)
         r = _vt_until_done(vt, [args[0], video.name] + args[1:], workspace,
-                           dict(os.environ, VT_OUT=str(sub), VT_SERVER=vt_server), tries=tries)
+                           dict(os.environ, VT_OUT=str(sub), VT_SERVER=vt_server, VT_RAW_JSON='1'), tries=tries)
         try:
             o = json.loads(r.stdout)
         except ValueError:
@@ -454,13 +478,22 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
         lines.append(f"- sweep_pNN.jpg ({len(sw['images'])} pages): the whole clip, one frame every {sw['every_s']} s, "
                      'in time order.')
         cam = json.loads(run('camera', video.name).stdout)
-        (out / 'camera.txt').write_text('\n'.join(cam['shots'] + [''] + cam['camera_motion']
-                                                  + ([f"confidence: {cam['confidence']}"] if cam.get('confidence') else [])
-                                                  + ['', cam['note']]) + '\n')
-        lines.append(f"- camera.txt: how the camera moves (pans, tilts, turns per shot, measured){'; LOW confidence on this clip' if (cam.get('confidence') or '').startswith('LOW') else ''}.")
+        if ovl:
+            (out / 'camera.txt').write_text('How the camera moves over the clip, drawn on frames (arrow = where the '
+                                            'camera turned in that shot or segment; ticks every 10 degrees; a ring = no '
+                                            'turn): ' + ', '.join(ovl_images(cam, 'camera', out)) + '\n')
+            lines.append('- camera.txt: how the camera moves (pans, tilts, turns per shot), drawn as arrows on frames.')
+        else:
+            (out / 'camera.txt').write_text('\n'.join(cam['shots'] + [''] + cam['camera_motion']
+                                                      + ([f"confidence: {cam['confidence']}"] if cam.get('confidence') else [])
+                                                      + ['', cam['note']]) + '\n')
+            lines.append(f"- camera.txt: how the camera moves (pans, tilts, turns per shot, measured){'; LOW confidence on this clip' if (cam.get('confidence') or '').startswith('LOW') else ''}.")
         short = dur <= OVERVIEW_TIMELINE_MAX_S and bool(vt_server)
 
         def origin_block(th, o):
+            if ovl:                         # the numbered boxes on each first-seen frame carry it
+                return f'"{th}": where each one first appears and leaves view, numbered boxes on the frames: ' + \
+                    ', '.join(o.get('images', []))
             rows = o.get('new_instances_by_first_appearance', [])[:8]
             return (f'"{th}" ({len(rows)} listed; images: {", ".join(o.get("images", []))}):\n' + '\n'.join(
                 f"  {x['id']}: first seen {x['first_seen_s']}s at {x['first_box']}, {x['how']}"
@@ -476,16 +509,17 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             o = gpu_pass('people', ['origins', 'person'] + whole + ['--fps', '2', '--no-cap'])
             if o:
                 blocks.append(origin_block('person', o))
-                drops = o.get('box_height_drops', [])
+                drops = [] if ovl else o.get('box_height_drops', [])      # overlay: the close-ups show the drops
                 pimg = [im for im in o.get('images', []) if 'posture_' in im]
                 (out / 'posture.txt').write_text(
                     'Brief drops in each person\'s box height (every person followed over the whole clip, 2 frames a '
                     'second; measured against the same person\'s height in the surrounding seconds, beyond 3x their '
                     'own jitter): bending, crouching, kneeling, falling - or being partly hidden. Look densely '
-                    '(vt frames --fps 10, vt zoom --follow, vt body) around each time.\n' + '\n'.join(drops)
+                    '(vt frames --fps 10, vt zoom --follow, vt body) around each time'
+                    + (' shown in the close-ups.\n' if ovl else '.\n') + '\n'.join(drops)
                     + (f"\nimages (before / lowest): {', '.join(pimg)}" if pimg else '') + '\n')
-                lines.append('- posture.txt: when anyone in view briefly bends, crouches or falls (measured), with '
-                             'before/lowest close-ups.')
+                lines.append('- posture.txt: when anyone in view briefly bends, crouches or falls ('
+                             + ('shown' if ovl else 'measured') + '), with before/lowest close-ups.')
             # chosen by the question: things whose comings and goings matter
             for th in [t['name'] for t in plan.get('things', []) if t.get('tracked')]:
                 o = gpu_pass(f'origins_{slug(th)}', ['origins', th] + whole + ['--fps', '2', '--no-cap', '--with', 'person'])
@@ -505,11 +539,13 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             for th in held:
                 o = gpu_pass(f'hands_{slug(th)}', ['handling', th, '--closeups'], tries=90)
                 if o:
-                    hb.append(f'"{th}" (images: {", ".join(o.get("images", [])) or "none"}):\n  '
-                              + '\n  '.join(o.get('hands_on_segments_in_time_order', []))
+                    hb.append(f'"{th}" (images: {", ".join(ovl_images(o, "handling", out / f"hands_{slug(th)}") if ovl else o.get("images", [])) or "none"}):\n  '
+                              + ('green border = hands on it on that frame, grey = not' if ovl else
+                                 '\n  '.join(o.get('hands_on_segments_in_time_order', [])))
                               + ('\n  the hands close up on every frame (15 a second) around each segment - what they '
                                  'do (turn, grip, place) shows here:\n    '
-                                 + '\n    '.join(o['hands_close_up_every_frame'])
+                                 + '\n    '.join(s.split(': ', 1)[-1] if ovl else s
+                                                 for s in o['hands_close_up_every_frame'])
                                  if o.get('hands_close_up_every_frame') else ''))
             if hb:
                 (out / 'hands.txt').write_text('When people\'s hands are on each thing (over the whole clip, 2 frames a '
@@ -538,10 +574,13 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             rp = gpu_pass('replays', ['replays'], tries=20)      # wording rarely says that a moment is shown twice
             if rp:
                 (out / 'replays.txt').write_text('Later shots that re-show an earlier moment (replays, slow motion, '
-                                                 'recaps):\n' + '\n'.join(rp.get('replays', []))
+                                                 'recaps)' + (', each shown as its frames above the matched original '
+                                                              'frames' if ovl else '') + ':\n'
+                                                 + ('' if ovl else '\n'.join(rp.get('replays', [])))
                                                  + (f"\nimages: {', '.join(rp.get('images', []))}" if rp.get('images') else '')
                                                  + '\n\n' + rp.get('note', '') + '\n')
-                lines.append('- replays.txt: later shots that re-show an earlier moment (replays, slow motion), measured.')
+                lines.append('- replays.txt: later shots that re-show an earlier moment (replays, slow motion), '
+                             + ('shown.' if ovl else 'measured.'))
                 for m in re.finditer(r'P\d+: ([\d.]+)-([\d.]+)s re-shows ([\d.]+)-([\d.]+)s', '\n'.join(rp.get('replays', []))):
                     replay_spans.append(tuple(float(v) for v in m.groups()))
         if plan.get('event') and vt_server:
@@ -561,7 +600,8 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             eb = []
             for k, t in enumerate(picks, 1):
                 s0, e0 = max(0.0, t - 5.0), min(dur, t + 2.0)
-                b = [f'E{k}: best match at {t:.1f}s; dense window {s0:.1f}-{e0:.1f}s']
+                b = [f'E{k}: the best-matching moment, from 5 s before to 2 s after' if ovl else
+                     f'E{k}: best match at {t:.1f}s; dense window {s0:.1f}-{e0:.1f}s']
                 try:
                     fr = json.loads(run('frames', video.name, '--start', f'{s0:.2f}', '--end', f'{e0:.2f}', '--fps',
                                         '10').stdout)
@@ -586,7 +626,11 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                             if z:
                                 imgs += z.get('images', [])
                                 missed += z.get('not_found_on', 0)
-                        if imgs:
+                        if ovl:                         # no times or counts in the text: the sheets are labelled
+                            where = f'  {tag.strip(" ()")}: ' if tag else '  '
+                            b.append(where + (f'15 frames a second, CLOSE UP following "{thing}": ' + ', '.join(imgs)
+                                              if imgs else f'"{thing}" not found to follow'))
+                        elif imgs:
                             b.append(f'  {a0:.1f}-{a1:.1f}s{tag}, 15 frames a second, CLOSE UP following "{thing}"'
                                      + (f' (not found on {missed} frames)' if missed else '') + ': ' + ', '.join(imgs))
                         else:
@@ -599,22 +643,26 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                         o = gpu_pass(f'event_E{k}_motion_{ci}', ['motion', subj, '--start', f'{c0:.2f}', '--end',
                                                                   f'{c1:.2f}'], tries=20)
                         if o:
-                            mv += [f'    {x}' for x in o.get('movement', [])[1:]] + [f"    images: {', '.join(o.get('images', []))}"]
+                            mv += ([] if ovl else [f'    {x}' for x in o.get('movement', [])[1:]]) \
+                                + [f"    images: {', '.join(o.get('images', []))}"]
                     if mv:
-                        b.append(f'  HOW "{subj}" moves in this window, measured on every frame (frames show poses; '
-                                 'this states the movement):\n' + '\n'.join(mv))
+                        b.append(f'  HOW "{subj}" moves in this window, '
+                                 + ('its path drawn on the frame (dots at equal time steps) and its poses:\n' if ovl else
+                                    'measured on every frame (frames show poses; this states the movement):\n')
+                                 + '\n'.join(mv))
                     o = gpu_pass(f'event_E{k}_body', ['body', subj, '--start', f'{s0:.2f}', '--end', f'{e0:.2f}',
                                                        '--fps', '10'], tries=30)
                     if o and o.get('images'):
                         b.append(f'  head, hands and feet of "{subj}" close up on every frame (what the head hits, what '
                                  f"the hands hold): {', '.join(o['images'])}"
-                                 + (f" [{'; '.join(o.get('person_found', []))}]" if o.get('person_found') else ''))
+                                 + (f" [{'; '.join(o.get('person_found', []))}]" if o.get('person_found') and not ovl else ''))
                 eb.append('\n'.join(b))
             if eb:
                 (out / 'event.txt').write_text(
                     f'The moment the question hinges on, described from the question alone: "{plan["event"]}" '
                     f'(subject "{plan.get("subject", "")}", touching "{plan.get("contact", "")}"). A text search placed '
-                    'it at the times below - it can be wrong: if these frames do not show that moment, find it '
+                    + ('it in the windows below' if ovl else 'it at the times below')
+                    + ' - it can be wrong: if these frames do not show that moment, find it '
                     'yourself. Each window starts 5 s before, because what decides the answer often happens just '
                     'before the moment the question names. Open the CLOSE UP images: in the whole picture the subject '
                     'can be too small to read.\n\n' + '\n\n'.join(eb) + '\n')
@@ -627,8 +675,16 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                 if (mm.get('confidence') or '').startswith('LOW'):
                     for im in mm.get('images', []):          # a misleading map is worse than none
                         Path(workspace / im).unlink(missing_ok=True) if not Path(im).is_absolute() else Path(im).unlink(missing_ok=True)
-                    (out / 'motion.txt').write_text('No motion map for this clip. ' + mm['confidence'] + '\n')
+                    (out / 'motion.txt').write_text('No motion map for this clip. ' + (
+                        'The camera moves through the scene too much to separate where things move.' if ovl
+                        else mm['confidence']) + '\n')
                     lines.append('- motion.txt: why there is no motion map (the camera moves through the scene).')
+                elif ovl:
+                    (out / 'motion.txt').write_text('Where in the frame things move over the clip (camera motion '
+                                                    'removed), as a heat map with numbered regions: '
+                                                    + ', '.join(ovl_images(mm, 'motionmap', out)) + '\n')
+                    lines.append('- motionmap_*.jpg and motion.txt: where in the frame things move over the whole clip '
+                                 '(camera motion removed).')
                 else:
                     (out / 'motion.txt').write_text('\n'.join(mm['regions_most_active_first'] + ['', 'confidence: ' +
                                                     mm.get('confidence', ''), mm['note']]) + '\n')
@@ -637,8 +693,12 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
             tl = json.loads(run('timeline', video.name, '--start', '0', '--end', f'{dur:.3f}', '--top', '6').stdout)
             spikes = ', '.join(f"{s['spike']} {s['seconds']}s" for s in tl['spikes']) or 'none above threshold'
             cuts = ', '.join(f'{c}s' for c in tl['cuts_seconds'][:15]) or 'none'
-            lines.append(f'- timeline_0_*.jpg: change measured on every frame (camera shift removed). Spikes: {spikes}; '
-                         f'cuts: {cuts}. spike_SN.jpg shows every frame around each spike.')
+            if ovl:
+                lines.append('- timeline_0_*.jpg: change measured on every frame (camera shift removed), spikes marked '
+                             'S1, S2, ... on the plot. spike_SN.jpg shows every frame around each spike.')
+            else:
+                lines.append(f'- timeline_0_*.jpg: change measured on every frame (camera shift removed). Spikes: {spikes}; '
+                             f'cuts: {cuts}. spike_SN.jpg shows every frame around each spike.')
             if SPEECH_OVERVIEW:
                 # for datasets with audio (off by default; same as harness_v03 --speech-overview): what is said
                 tr = json.loads(run('index', 'transcript', video.name, '0', f'{dur + 1:.0f}').stdout)
@@ -959,7 +1019,14 @@ def main():
     p.add_argument('--samples', type=int, default=1,
                    help='answer each question this many times, independently (aggregate with aggregate_samples.py)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
+    p.add_argument('--observation', choices=['json', 'overlay'], default='json',
+                   help='how vt results reach the agent: json (v5: measurements as JSON, plus images) or overlay '
+                        '(ablation: images only, every measurement drawn on frames; see vtools/observe.py)')
     args = p.parse_args()
+    if args.observation == 'overlay':
+        os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
+    else:
+        os.environ.pop('VT_OBSERVATION', None)
     args.dataset = args.dataset.resolve()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
         sys.exit('--name must be a safe folder name')
@@ -1007,7 +1074,7 @@ def main():
         print(f'warning: no agent python at {agent_py}; agents get the system python3', file=sys.stderr)
     extras = [] if args.no_whisper else [(AGENT_DIR / 'prompt_environment.txt').read_text().strip()]
     if args.vtools:
-        bin_dirs.insert(0, HERE / 'bin')
+        bin_dirs.insert(0, HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
         extras.append((HERE / 'prompt_vtools.txt').read_text().strip())
         if args.speech_overview:
             globals()['SPEECH_OVERVIEW'] = True
@@ -1035,7 +1102,7 @@ def main():
                    reconcile=args.reconcile, origins=args.origins, route=args.route,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
                    whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
-                   code=code_version()),
+                   observation=args.observation, code=code_version()),
               open(out_dir / 'run.json', 'w'), indent=1)
     print(f'{args.name}: {len(todo)} to run ({len([d for d in done if d[0] in set(picked)])} already done), '
           f'{args.samples} sample(s) per question, {args.workers} at a time; '

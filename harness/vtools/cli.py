@@ -139,6 +139,13 @@ def _forward(argv):
                               next_step='Run exactly the same command again now: it waits for this result and '
                                         'returns it (do not answer before reading it).'), indent=1))
         return 3
+    from . import observe
+    if observe.CONVERT and res['code'] == 0:      # overlay observation format: convert the server's JSON here
+        try:
+            res['stdout'] = json.dumps(observe.to_overlay(json.loads(res['stdout']), media.CONTEXT), indent=1,
+                                       ensure_ascii=False) + '\n'
+        except ValueError:
+            pass
     sys.stdout.write(res['stdout'])
     sys.stderr.write(res['stderr'])
     return res['code']
@@ -150,6 +157,7 @@ def main(argv=None):
         print(__doc__)
         return 0
     cmd = argv[0]
+    media.CONTEXT = dict(cmd=cmd, video=argv[1] if len(argv) > 1 else None)
     if os.environ.get('VT_SERVER') and not os.environ.get('VT_IN_SERVER'):
         from . import server
         if server.needs_gpu(argv):

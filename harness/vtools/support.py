@@ -135,7 +135,8 @@ def support(video, thing, start, end, fps=None, thing_at=None, parts=PARTS, thre
         for word, items in touch.items():
             for along, where, pb in items:
                 d.rectangle(pb, outline=(255, 220, 0), width=3)
-                d.text((pb[0] + 3, pb[1] + 2), f'{word} {along:.0f}%', fill=(255, 220, 0))
+                from . import observe             # overlay observation format: no measured value in the image
+                d.text((pb[0] + 3, pb[1] + 2), word if observe.OVERLAY else f'{word} {along:.0f}%', fill=(255, 220, 0))
         images.append(media.save(draw_img, f'support_{start:.0f}_{end:.0f}.jpg'))
     return dict(command='support', thing=thing, window=[round(start, 2), round(end, 2)], fps=round(fps, 2), images=images,
                 note='What touches the thing and where along it (outlines meeting, or in the band just under its lower '

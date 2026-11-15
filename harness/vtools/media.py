@@ -153,5 +153,11 @@ def parse_box(text, info=None, line=False):
     return x0, y0, x1, y1, label
 
 
+CONTEXT = {}            # set by cli.main: the command and video, for the overlay observation format
+
+
 def emit(obj):
+    from . import observe
+    if observe.CONVERT and not os.environ.get('VT_SERVER_PROCESS'):  # the GPU server always returns JSON; the agent's
+        obj = observe.to_overlay(obj, CONTEXT)                      # own vt process converts it (cli._forward)
     print(json.dumps(obj, indent=1, ensure_ascii=False))

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# vt for sealed overlay-arm agents: a standard-library client; every command runs on the vt server, which returns overlays.
+exec /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/vtclient.py" "$@"
