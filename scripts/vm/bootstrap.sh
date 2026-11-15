@@ -25,6 +25,10 @@ say "1. persistent volume at $V"
 # is the volume mounted here (by UUID, and added to /etc/fstab).
 if [[ -d $V/ && -n "$(ls -A $V/ 2>/dev/null)" ]]; then
   echo "$V -> $(readlink -f $V) (already set up)"
+  # mounted by hand: still make it mount itself after a reboot (only when $V is this volume)
+  if [[ "$(findmnt -no UUID $V 2>/dev/null)" == "$VOL_UUID" ]] && ! grep -q "$VOL_UUID" /etc/fstab; then
+    echo "UUID=$VOL_UUID $V ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab >/dev/null && echo "added $V to /etc/fstab"
+  fi
 else
   sudo mkdir -p $V
   sudo mount "/dev/disk/by-uuid/$VOL_UUID" $V
