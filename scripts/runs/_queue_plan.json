@@ -306,32 +306,6 @@
   "env": {}
  },
  {
-  "agent": "codex",
-  "model": "gpt-6.1-sol",
-  "name": "hss_heldout50_native_gpt61sol_bare",
-  "v5": 0,
-  "args": [
-   "--bench",
-   "hss",
-   "--sample",
-   "hss_heldout50"
-  ],
-  "env": {}
- },
- {
-  "agent": "codex",
-  "model": "gpt-6.1-sol",
-  "name": "hss_heldout50_native_gpt61sol_v5",
-  "v5": 1,
-  "args": [
-   "--bench",
-   "hss",
-   "--sample",
-   "hss_heldout50"
-  ],
-  "env": {}
- },
- {
   "agent": "gemini",
   "model": "gemini-4-argon",
   "name": "vstat_ytnum100_native_argon_bare",
@@ -788,6 +762,32 @@
    "vstat",
    "--sample",
    "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "hss_heldout50_native_gpt61sol_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "hss",
+   "--sample",
+   "hss_heldout50"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "hss_heldout50_native_gpt61sol_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "hss",
+   "--sample",
+   "hss_heldout50"
   ],
   "env": {}
  }
