@@ -2,6 +2,9 @@
 skipped, except README.md, which is always re-uploaded.
   python _hf_upload_parts.py README.md vstat/vstat50_bare_01 vstat/vstat50_bare_01.log ...
 """
+import os as _os
+if not _os.environ.get('HF_TOKEN') and _os.path.exists(_os.path.expanduser('~/.secrets/hf.env')):   # token lives in ~/.secrets (2026-11-15)
+    _os.environ['HF_TOKEN'] = open(_os.path.expanduser('~/.secrets/hf.env')).read().split("'")[1]
 import os
 import sys
 import time

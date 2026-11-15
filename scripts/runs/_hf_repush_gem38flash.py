@@ -3,6 +3,9 @@
 the run in _queue_done.txt, stages it (hard links; files with a key are redacted copies), replaces the 43 trace folders
 on HF (no stale files left in them), uploads the old versions under _broken_whisper_20261114/, updates the README row,
 and verifies every file size.  python3 runs/_hf_repush_gem38flash.py   (tmux window hf_flash)"""
+import os as _os
+if not _os.environ.get('HF_TOKEN') and _os.path.exists(_os.path.expanduser('~/.secrets/hf.env')):   # token lives in ~/.secrets (2026-11-15)
+    _os.environ['HF_TOKEN'] = open(_os.path.expanduser('~/.secrets/hf.env')).read().split("'")[1]
 import glob
 import json
 import os

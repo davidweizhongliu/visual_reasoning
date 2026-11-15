@@ -101,7 +101,9 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
     repo = HERE.parent
     hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets', HOME / '.git-credentials',
-            Path(os.environ.get('VT_SECRETS_DIR', '/mnt/video/vtdev/secrets'))]   # credentials kept on the volume (2026-11-15)
+            Path(os.environ.get('VT_SECRETS_DIR', '/mnt/video/vtdev/secrets')),   # credentials kept on the volume (2026-11-15)
+            Path('/mnt/video/cache/huggingface/token'), Path('/mnt/video/cache/huggingface/stored_tokens'),
+            HOME / '.ssh']
     # Everything else that may hold gold answers or answer discussion: every dataset, not just the one being run;
     # Claude's transcripts, memory and scratchpads; Hugging Face tokens. More paths: VT_SANDBOX_HIDE (colon-separated).
     hide += [repo / 'datasets', HOME / '.claude',

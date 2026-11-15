@@ -5,7 +5,9 @@
 # is only fetched, and a branch is fast-forwarded only when it has no uncommitted changes.
 set -euo pipefail
 V=/mnt/video
-REPO_URL="${REPO_URL:-https://github.com/davidweizhongliu/visual_reasoning.git}"
+if [[ -f "$HOME/.ssh/id_ed25519" ]]; then DEFAULT_URL=git@github.com:davidweizhongliu/visual_reasoning.git
+else DEFAULT_URL=https://github.com/davidweizhongliu/visual_reasoning.git; fi   # https uses the token from bootstrap.sh
+REPO_URL="${REPO_URL:-$DEFAULT_URL}"
 MAIN_BRANCH="${MAIN_BRANCH:-clean}"
 WORKTREES=("vr_native native-cli" "vr_ablation ablation-observation" "vr_ablation_tools ablation-actions")
 

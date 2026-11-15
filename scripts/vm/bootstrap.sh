@@ -100,7 +100,17 @@ export MODEL_PROXY_EXPIRY_TIME='unknown'
   ask GITHUB_TOKEN "GitHub token (repo access)"
   [[ -n "$GITHUB_TOKEN" ]] && save github.env "export GITHUB_TOKEN='$GITHUB_TOKEN'
 "; }
-chmod 600 "$S"/* 2>/dev/null || true
+chmod 600 "$S"/*.env 2>/dev/null || true
+if [[ -f "$S/ssh/id_ed25519" && ! -f "$HOME/.ssh/id_ed25519" ]]; then    # GitHub over SSH (the key pushes have used)
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  cp -p "$S/ssh/id_ed25519" "$S/ssh/id_ed25519.pub" "$HOME/.ssh/"
+  [[ -f "$HOME/.ssh/known_hosts" ]] || cp -p "$S/ssh/known_hosts" "$HOME/.ssh/"
+  chmod 600 "$HOME/.ssh/id_ed25519"; echo "GitHub SSH key restored"
+fi
+if [[ -f "$HOME/.ssh/id_ed25519" && ! -f "$S/ssh/id_ed25519" ]]; then mkdir -p "$S/ssh"; cp -p "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ed25519.pub" "$S/ssh/"; fi
+if [[ -n "${HF_TOKEN:-}" || -f "$S/hf.env" ]]; then :; elif [[ -f "$HOME/.cache/huggingface/token" ]]; then   # move a login token out of the cache
+  printf "export HF_TOKEN='%s'\n" "$(cat "$HOME/.cache/huggingface/token")" > "$S/hf.env"; rm -f "$HOME/.cache/huggingface/token" "$HOME/.cache/huggingface/stored_tokens"
+fi
 for f in "$S"/*.env; do [[ -e "$f" ]] && cp -p "$f" "$HOME/.secrets/"; done      # install into ~/.secrets
 if [[ -f "$HOME/.secrets/github.env" ]]; then                                    # git over https with the token
   ( . "$HOME/.secrets/github.env"; printf 'https://x-access-token:%s@github.com\n' "$GITHUB_TOKEN" > "$HOME/.git-credentials" )
