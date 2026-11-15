@@ -1,0 +1,42 @@
+Tool-menu ablation: the vision models and signal tools behind vt, each a command of its own (flat, like the
+expanding harness's fixed tools). Each prints the model's raw output as JSON; larger arrays are saved under ./vt_out/
+(.npy, .png) for you to load with Python. Combining the outputs into an answer (which detection is which, distances,
+contact, counts, timing) is up to you.
+
+Looking
+  video-info VIDEO                                          size, fps, duration, audio
+  frames VIDEO --start S --end E [--fps F | --n N] [--roi x0,y0,x1,y1] [--tile W]   labelled frame sheets
+  sweep VIDEO [--every S] [--tile W]                        the whole clip, one frame every S seconds, paged
+  zoom VIDEO --box x0,y0,x1,y1 --start S --end E [--fps F]  one fixed region over a span, enlarged
+
+Models
+  sam3 VIDEO "<text>" --at T [--threshold P] [--top K]
+        SAM3 (text-prompted instance segmentation) on one frame: per instance its score, box, mask area and centroid;
+        masks saved as PNG
+  sam3-video VIDEO "<text>" --start S --end E [--fps F] [--threshold P] [--top K]
+        SAM3 on every sampled frame of a window (default 2/s, at most 160 frames): per frame, each detection's box,
+        mask area and centroid; all masks saved in one .npz. Detections are NOT linked across frames
+  siglip VIDEO "<text>" ["<text>" ...] [--start S --end E]
+        SigLIP 2 image-text match probability (0..1) for every embedded frame of the clip, per text
+  siglip-embed VIDEO [--start S --end E]
+        SigLIP 2 image embeddings of every embedded frame (unit vectors), saved as .npy with their times: compare
+        frames with each other (cosine similarity = dot product), e.g. to find where a moment is shown again
+  depth-anything VIDEO --at T [--point x,y ...] [--box x0,y0,x1,y1 ...]
+        Depth Anything relative inverse depth (larger = nearer, no units) at points and box medians; full map saved
+        as .npy
+  moge VIDEO --at T [--point x,y ...] [--box x0,y0,x1,y1 ...]
+        MoGe-3 metric point map (metres, camera space: x right, y down, z forward) at points and box medians; full
+        (H, W, 3) map and validity mask saved as .npy
+  vitpose VIDEO --at T --box x0,y0,x1,y1 [--box ...]
+        ViTPose body keypoints (17 COCO joints: x, y, confidence) for the person in each box
+  text-detect VIDEO --at T [--min-score P]                  PP-OCRv5 text detection: boxes and scores
+  ocr VIDEO --at T --box x0,y0,x1,y1 [--box ...]             GLM-OCR text recognition of each box
+  whisper VIDEO [--start S --end E]                         Whisper transcript lines with times
+  flow VIDEO --start S --end E [--fps F] [--roi x0,y0,x1,y1]
+        dense optical flow (Farneback) between consecutive sampled frames: mean dx, dy and mean magnitude (pixels)
+  framediff VIDEO --start S --end E [--roi x0,y0,x1,y1]
+        mean absolute grey-level difference between every pair of consecutive frames (after removing a global shift)
+  camera-shift VIDEO --start S --end E [--fps F] [--roi x0,y0,x1,y1]
+        global image shift between consecutive sampled frames (phase correlation, pixels): a camera-motion signal
+
+Coordinates are source pixels (video-info gives the size). Times are seconds from the start of the file.

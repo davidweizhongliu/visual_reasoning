@@ -7,4 +7,5 @@ py="${VT_PYTHON:-$here/.venv/bin/python}"
 # Quiet model loading: agents usually run `vt ... 2>&1 | tail`, so progress bars and warnings would crowd out results.
 export TRANSFORMERS_VERBOSITY="${TRANSFORMERS_VERBOSITY:-error}" HF_HUB_DISABLE_PROGRESS_BARS=1 TQDM_DISABLE=1 \
   PYTHONWARNINGS="${PYTHONWARNINGS:-ignore}"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
 exec "$py" -m vtools.cli "$@"
