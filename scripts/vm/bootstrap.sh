@@ -118,7 +118,14 @@ grep -q 'secrets/hf.env' "$HOME/.bashrc" 2>/dev/null || \
   echo '[ -f ~/.secrets/hf.env ] && . ~/.secrets/hf.env   # HF_TOKEN for model/dataset downloads' >> "$HOME/.bashrc"
 echo "credentials installed: $(ls "$HOME/.secrets" | tr '\n' ' ')"
 
+say "6b. Claude Code memory (kept on the volume in $V/vtdev/claude_memory; synced every 30 min)"
+MEM="$HOME/.claude/projects/-home-ubuntu/memory"
+if [[ -d $V/vtdev/claude_memory && -z "$(ls -A "$MEM" 2>/dev/null)" ]]; then
+  mkdir -p "$MEM" && rsync -a $V/vtdev/claude_memory/ "$MEM/" && echo "memory restored ($(ls "$MEM" | wc -l) files)"
+fi
+( crontab -l 2>/dev/null | grep -v claude_memory; echo "*/30 * * * * mkdir -p $V/vtdev/claude_memory && rsync -a $MEM/ $V/vtdev/claude_memory/" ) | crontab -
+
 say "7. checks"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "!! no NVIDIA GPU visible"
 df -h $V | tail -1
-echo "BOOTSTRAP DONE. Next: bash /mnt/video/install.sh   (clone or update the repo and its worktrees)"
+echo "BOOTSTRAP DONE. Next: bash /mnt/video/install.sh, then scripts/vm/setup_env.sh, then runs/resume_runs.sh"
