@@ -1,0 +1,524 @@
+{
+ "seed": 20261111,
+ "rule": "stratified on the VLM4D authors' four reporting groups (acc_final_statistics.py: real ids <= 922 exo-centric, > 922 ego-centric; synthetic false-positive = answer \"no\"/\"no ...\"); one question per video across the whole sample; groups drawn smallest first from one seeded RNG",
+ "dataset": "datasets/vlm4d (scripts/evaluation/convert_vlm4d.py)",
+ "hf_revision": "9562dc8608cf9715f979ed0c6a5409a11b3978ca",
+ "quota": {
+  "synthetic_fp": 10,
+  "synthetic_other": 20,
+  "real_ego": 30,
+  "real_exo": 40
+ },
+ "strata": {
+  "synthetic_fp": [
+   {
+    "index": 1372,
+    "item_id": "synthetic_validation_2"
+   },
+   {
+    "index": 1492,
+    "item_id": "synthetic_validation_122"
+   },
+   {
+    "index": 1551,
+    "item_id": "synthetic_validation_181"
+   },
+   {
+    "index": 1601,
+    "item_id": "synthetic_validation_231"
+   },
+   {
+    "index": 1631,
+    "item_id": "synthetic_validation_261"
+   },
+   {
+    "index": 1681,
+    "item_id": "synthetic_validation_311"
+   },
+   {
+    "index": 1691,
+    "item_id": "synthetic_validation_321"
+   },
+   {
+    "index": 1751,
+    "item_id": "synthetic_validation_381"
+   },
+   {
+    "index": 1771,
+    "item_id": "synthetic_validation_401"
+   },
+   {
+    "index": 1812,
+    "item_id": "synthetic_validation_442"
+   }
+  ],
+  "synthetic_other": [
+   {
+    "index": 1386,
+    "item_id": "synthetic_validation_16"
+   },
+   {
+    "index": 1394,
+    "item_id": "synthetic_validation_24"
+   },
+   {
+    "index": 1415,
+    "item_id": "synthetic_validation_45"
+   },
+   {
+    "index": 1461,
+    "item_id": "synthetic_validation_91"
+   },
+   {
+    "index": 1464,
+    "item_id": "synthetic_validation_94"
+   },
+   {
+    "index": 1505,
+    "item_id": "synthetic_validation_135"
+   },
+   {
+    "index": 1574,
+    "item_id": "synthetic_validation_204"
+   },
+   {
+    "index": 1593,
+    "item_id": "synthetic_validation_223"
+   },
+   {
+    "index": 1670,
+    "item_id": "synthetic_validation_300"
+   },
+   {
+    "index": 1676,
+    "item_id": "synthetic_validation_306"
+   },
+   {
+    "index": 1697,
+    "item_id": "synthetic_validation_327"
+   },
+   {
+    "index": 1703,
+    "item_id": "synthetic_validation_333"
+   },
+   {
+    "index": 1705,
+    "item_id": "synthetic_validation_335"
+   },
+   {
+    "index": 1710,
+    "item_id": "synthetic_validation_340"
+   },
+   {
+    "index": 1711,
+    "item_id": "synthetic_validation_341"
+   },
+   {
+    "index": 1737,
+    "item_id": "synthetic_validation_367"
+   },
+   {
+    "index": 1742,
+    "item_id": "synthetic_validation_372"
+   },
+   {
+    "index": 1746,
+    "item_id": "synthetic_validation_376"
+   },
+   {
+    "index": 1800,
+    "item_id": "synthetic_validation_430"
+   },
+   {
+    "index": 1803,
+    "item_id": "synthetic_validation_433"
+   }
+  ],
+  "real_ego": [
+   {
+    "index": 938,
+    "item_id": "real_validation_939"
+   },
+   {
+    "index": 945,
+    "item_id": "real_validation_946"
+   },
+   {
+    "index": 946,
+    "item_id": "real_validation_947"
+   },
+   {
+    "index": 986,
+    "item_id": "real_validation_987"
+   },
+   {
+    "index": 1009,
+    "item_id": "real_validation_1010"
+   },
+   {
+    "index": 1030,
+    "item_id": "real_validation_1031"
+   },
+   {
+    "index": 1051,
+    "item_id": "real_validation_1052"
+   },
+   {
+    "index": 1062,
+    "item_id": "real_validation_1063"
+   },
+   {
+    "index": 1072,
+    "item_id": "real_validation_1073"
+   },
+   {
+    "index": 1082,
+    "item_id": "real_validation_1083"
+   },
+   {
+    "index": 1097,
+    "item_id": "real_validation_1098"
+   },
+   {
+    "index": 1099,
+    "item_id": "real_validation_1100"
+   },
+   {
+    "index": 1126,
+    "item_id": "real_validation_1127"
+   },
+   {
+    "index": 1129,
+    "item_id": "real_validation_1130"
+   },
+   {
+    "index": 1132,
+    "item_id": "real_validation_1133"
+   },
+   {
+    "index": 1140,
+    "item_id": "real_validation_1141"
+   },
+   {
+    "index": 1161,
+    "item_id": "real_validation_1162"
+   },
+   {
+    "index": 1170,
+    "item_id": "real_validation_1171"
+   },
+   {
+    "index": 1174,
+    "item_id": "real_validation_1175"
+   },
+   {
+    "index": 1181,
+    "item_id": "real_validation_1182"
+   },
+   {
+    "index": 1192,
+    "item_id": "real_validation_1193"
+   },
+   {
+    "index": 1206,
+    "item_id": "real_validation_1207"
+   },
+   {
+    "index": 1208,
+    "item_id": "real_validation_1209"
+   },
+   {
+    "index": 1239,
+    "item_id": "real_validation_1240"
+   },
+   {
+    "index": 1243,
+    "item_id": "real_validation_1244"
+   },
+   {
+    "index": 1248,
+    "item_id": "real_validation_1249"
+   },
+   {
+    "index": 1298,
+    "item_id": "real_validation_1299"
+   },
+   {
+    "index": 1324,
+    "item_id": "real_validation_1325"
+   },
+   {
+    "index": 1328,
+    "item_id": "real_validation_1329"
+   },
+   {
+    "index": 1352,
+    "item_id": "real_validation_1353"
+   }
+  ],
+  "real_exo": [
+   {
+    "index": 11,
+    "item_id": "real_validation_11"
+   },
+   {
+    "index": 19,
+    "item_id": "real_validation_19"
+   },
+   {
+    "index": 25,
+    "item_id": "real_validation_25"
+   },
+   {
+    "index": 95,
+    "item_id": "real_validation_95"
+   },
+   {
+    "index": 109,
+    "item_id": "real_validation_109"
+   },
+   {
+    "index": 118,
+    "item_id": "real_validation_118"
+   },
+   {
+    "index": 196,
+    "item_id": "real_validation_196"
+   },
+   {
+    "index": 213,
+    "item_id": "real_validation_213"
+   },
+   {
+    "index": 223,
+    "item_id": "real_validation_223"
+   },
+   {
+    "index": 259,
+    "item_id": "real_validation_259"
+   },
+   {
+    "index": 283,
+    "item_id": "real_validation_283"
+   },
+   {
+    "index": 329,
+    "item_id": "real_validation_329"
+   },
+   {
+    "index": 379,
+    "item_id": "real_validation_379"
+   },
+   {
+    "index": 398,
+    "item_id": "real_validation_398"
+   },
+   {
+    "index": 425,
+    "item_id": "real_validation_425"
+   },
+   {
+    "index": 437,
+    "item_id": "real_validation_437"
+   },
+   {
+    "index": 445,
+    "item_id": "real_validation_445"
+   },
+   {
+    "index": 480,
+    "item_id": "real_validation_480"
+   },
+   {
+    "index": 490,
+    "item_id": "real_validation_490"
+   },
+   {
+    "index": 511,
+    "item_id": "real_validation_511"
+   },
+   {
+    "index": 543,
+    "item_id": "real_validation_543"
+   },
+   {
+    "index": 545,
+    "item_id": "real_validation_545"
+   },
+   {
+    "index": 556,
+    "item_id": "real_validation_556"
+   },
+   {
+    "index": 603,
+    "item_id": "real_validation_603"
+   },
+   {
+    "index": 647,
+    "item_id": "real_validation_648"
+   },
+   {
+    "index": 651,
+    "item_id": "real_validation_652"
+   },
+   {
+    "index": 664,
+    "item_id": "real_validation_665"
+   },
+   {
+    "index": 671,
+    "item_id": "real_validation_672"
+   },
+   {
+    "index": 677,
+    "item_id": "real_validation_678"
+   },
+   {
+    "index": 680,
+    "item_id": "real_validation_681"
+   },
+   {
+    "index": 685,
+    "item_id": "real_validation_686"
+   },
+   {
+    "index": 705,
+    "item_id": "real_validation_706"
+   },
+   {
+    "index": 712,
+    "item_id": "real_validation_713"
+   },
+   {
+    "index": 800,
+    "item_id": "real_validation_801"
+   },
+   {
+    "index": 814,
+    "item_id": "real_validation_815"
+   },
+   {
+    "index": 815,
+    "item_id": "real_validation_816"
+   },
+   {
+    "index": 833,
+    "item_id": "real_validation_834"
+   },
+   {
+    "index": 840,
+    "item_id": "real_validation_841"
+   },
+   {
+    "index": 892,
+    "item_id": "real_validation_893"
+   },
+   {
+    "index": 917,
+    "item_id": "real_validation_918"
+   }
+  ]
+ },
+ "indices": [
+  11,
+  19,
+  25,
+  95,
+  109,
+  118,
+  196,
+  213,
+  223,
+  259,
+  283,
+  329,
+  379,
+  398,
+  425,
+  437,
+  445,
+  480,
+  490,
+  511,
+  543,
+  545,
+  556,
+  603,
+  647,
+  651,
+  664,
+  671,
+  677,
+  680,
+  685,
+  705,
+  712,
+  800,
+  814,
+  815,
+  833,
+  840,
+  892,
+  917,
+  938,
+  945,
+  946,
+  986,
+  1009,
+  1030,
+  1051,
+  1062,
+  1072,
+  1082,
+  1097,
+  1099,
+  1126,
+  1129,
+  1132,
+  1140,
+  1161,
+  1170,
+  1174,
+  1181,
+  1192,
+  1206,
+  1208,
+  1239,
+  1243,
+  1248,
+  1298,
+  1324,
+  1328,
+  1352,
+  1372,
+  1386,
+  1394,
+  1415,
+  1461,
+  1464,
+  1492,
+  1505,
+  1551,
+  1574,
+  1593,
+  1601,
+  1631,
+  1670,
+  1676,
+  1681,
+  1691,
+  1697,
+  1703,
+  1705,
+  1710,
+  1711,
+  1737,
+  1742,
+  1746,
+  1751,
+  1771,
+  1800,
+  1803,
+  1812
+ ]
+}
