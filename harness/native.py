@@ -32,6 +32,7 @@ import run_eval as rv
 
 DATASET = Path('/mnt/video/visual_reasoning/datasets/video_index_v1_1')
 VSTAT = Path('/mnt/video/visual_reasoning/datasets/vstat')
+HSS = Path('/mnt/video/visual_reasoning/datasets/hss')
 SAMPLES = Path('/mnt/video/visual_reasoning/scripts/evaluation/frozen_samples')
 LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', '/mnt/video/vtdev/lbprompts'))   # extracted leaderboard prompts
 CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', '/mnt/video/native_cli'))
@@ -50,7 +51,7 @@ V5_NOTE_NO_OVERVIEW = ('Also available for this question (in addition to the too
 def answer_again(agent, key='answer_letter'):
     """The leaderboard's closing instruction of each CLI, for the answer key of the question (answer_letter on
     Video-Index; answer_number for VSTAT numeric questions)."""
-    slot = '<letter>' if key == 'answer_letter' else '<number>'
+    slot = {'answer_letter': '<letter>', 'answer_number': '<number>'}.get(key, '<answer>')
     return {
         'claude': f'Then return the required JSON {key} and a brief reason.',
         'codex': f'Then return the required JSON {key} and a brief reason.',
@@ -184,24 +185,28 @@ def vstat_prompts(agent, q, video):
     prompt (Claude; Codex as on Video-Index) or preamble (Gemini), taken from a Video-Index item and changed only where
     the question type differs (multiple choice: one letter; numeric: one number, JSON key answer_number)."""
     ref = sorted(p.name for p in (LB_PROMPTS / LB_REF['claude']).iterdir())[0]
-    numeric = q['answer_type'] != 'mcq'
-    key = 'answer_number' if numeric else 'answer_letter'
+    kind = 'mcq' if q['answer_type'] == 'mcq' else 'open' if q['answer_type'] == 'open' else 'numeric'
+    numeric = kind != 'mcq'
+    key = {'mcq': 'answer_letter', 'numeric': 'answer_number', 'open': 'answer_text'}[kind]
     question = q['question']
     if not numeric and '(A)' not in question:
         question += '\n\n' + '\n'.join(f'({chr(65 + i)}) {c}' for i, c in enumerate(q['choices']))
     letters = sorted(set(re.findall(r'^\(([A-Z])\)', question, re.M))) if not numeric else []
     shown = './' + VIDEO_PATH[agent] if agent != 'codex' else VIDEO_PATH[agent]
-    ending = (' Inspect it however you choose, then answer with a single number.' if numeric else
-              f" Inspect it however you choose, then answer with one letter from {', '.join(letters)}.")
+    ending = {'numeric': ' Inspect it however you choose, then answer with a single number.',
+              'open': (' Inspect it however you choose, then answer in a few sentences, stating your conclusion and '
+                       'the visual evidence for it.'),
+              'mcq': f" Inspect it however you choose, then answer with one letter from {', '.join(letters)}."}[kind]
     task = question + '\n\n' + video_line(video, shown) + ending
 
     def adapt(s):
         s = s.replace('Answer the supplied multiple-choice question', 'Answer the supplied question')
         if numeric:
+            slot = '<number>' if kind == 'numeric' else '<answer>'
             s = (s.replace('Return the required JSON answer_letter and a brief reason.',
-                           'Return the required JSON answer_number and a brief reason.')
+                           f'Return the required JSON {key} and a brief reason.')
                  .replace('{"answer_letter": "<letter>", "reason": "<brief reason>"}',
-                          '{"answer_number": "<number>", "reason": "<brief reason>"}'))
+                          f'{{"{key}": "{slot}", "reason": "<brief reason>"}}'))
         return s
     system, user_ref, _ = lb_prompts(agent, ref)
     if agent == 'gemini':
@@ -209,7 +214,8 @@ def vstat_prompts(agent, q, video):
         system, user = None, adapt(preamble) + '\n\n' + task
     else:
         system, user = adapt(system), task
-    props = ({'answer_number': {'type': 'number'}} if numeric else
+    props = ({'answer_number': {'type': 'number'}} if kind == 'numeric' else
+             {'answer_text': {'type': 'string', 'minLength': 1, 'maxLength': 4000}} if kind == 'open' else
              {'answer_letter': {'type': 'string', 'enum': letters}})
     props['reason'] = {'type': 'string', 'minLength': 1, 'maxLength': 1600}
     schema = json.dumps({'type': 'object', 'additionalProperties': False, 'properties': props,
@@ -534,7 +540,7 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
     (workspace / 'scratch').mkdir()
     vpath = workspace / VIDEO_PATH[args.agent]
     vpath.parent.mkdir(exist_ok=True)
-    if args.bench == 'vstat':
+    if args.bench in ('vstat', 'hss'):           # HSS: open answers, same leaderboard-style prompt
         system, user, schema, answer_key = vstat_prompts(args.agent, q, src)
     else:
         (system, user, schema), answer_key = lb_prompts(args.agent, item), 'answer_letter'
@@ -663,7 +669,7 @@ def main():
                    help='bare runs too: a session that ends without an answer is resumed once to ask for it (as v5 '
                         'always does), and no-answer rows are redone on resume. For models not on the leaderboard '
                         '(Gemini 4 Hydrogen ends turns mid-task); the user, 2026-11-14')
-    p.add_argument('--bench', choices=['videoindex', 'vstat'], default='videoindex',
+    p.add_argument('--bench', choices=['videoindex', 'vstat', 'hss'], default='videoindex',
                    help='vstat: VSTAT questions in the leaderboard protocol (prompts built from the leaderboard\'s own '
                         'text; numeric answers as answer_number, scored by VSTAT MRA in score.py)')
     p.add_argument('--sample', help='with --bench vstat: frozen sample name (scripts/evaluation/frozen_samples/NAME.json)')
@@ -680,11 +686,11 @@ def main():
         sys.exit('--name must be a safe folder name')
     if not os.environ.get('MODEL_PROXY_API_KEY'):
         sys.exit('source ~/.secrets/kaggle.env first')
-    args.dataset = VSTAT if args.bench == 'vstat' else DATASET
+    args.dataset = {'vstat': VSTAT, 'hss': HSS}.get(args.bench, DATASET)
     args.route = 'deepseek'                         # only for run_eval's question plans (cached)
     questions = rv.load_questions(args.dataset)
-    if args.bench == 'vstat':
-        args.items = {i: q.get('video_id', f'vstat_{i}') for i, q in enumerate(questions, 1)}
+    if args.bench in ('vstat', 'hss'):
+        args.items = {i: q.get('video_id', f'{args.bench}_{i}') for i, q in enumerate(questions, 1)}
         if args.sample:
             picked = sorted(json.load(open(SAMPLES / f'{args.sample}.json'))['indices'])
         else:
@@ -697,7 +703,7 @@ def main():
     if not picked:
         sys.exit('Give --index N (repeatable), --all, or (vstat) --sample NAME')
     for i in picked:                                # the leaderboard prompt must exist and match our question
-        if args.bench == 'vstat':
+        if args.bench in ('vstat', 'hss'):
             continue
         _, user, _ = lb_prompts(args.agent, args.items[i])
         if questions[i - 1]['question'].split('\n')[0][:60] not in user:
