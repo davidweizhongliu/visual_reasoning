@@ -1,14 +1,16 @@
 {
- "name": "hss_heldout43",
+ "name": "hss_heldout50",
  "seed": 20261115,
+ "extra_seed": 20261116,
  "dataset": "datasets/hss",
  "hf_revision": "9add42c59783cdd0d5b871473374e59f05f2b3cb",
- "rule": "up to 4 questions per HSS video subdomain (11 subdomains) from the 190 never used in development (disjoint from hss_video44); Affordance & Feasibility has only 3 left, so 43",
+ "rule": "50 questions from the 190 never used in development (disjoint from hss_video44): up to 4 per HSS video subdomain (43; Affordance & Feasibility has only 3 left), then 7 more drawn uniformly from the remaining held-out pool",
  "dataset_sha256": "52b994e0da07803cd670b315ef178fd80ca4a071bfeac53ab0b42674a292fe68",
  "indices": [
   1,
   5,
   6,
+  12,
   14,
   21,
   24,
@@ -24,6 +26,8 @@
   84,
   86,
   87,
+  90,
+  91,
   100,
   106,
   111,
@@ -36,11 +40,14 @@
   128,
   130,
   140,
+  142,
+  146,
   158,
   166,
   167,
   172,
   173,
+  176,
   180,
   182,
   185,
@@ -48,7 +55,8 @@
   191,
   195,
   196,
-  203
+  203,
+  214
  ],
  "by_subdomain": {
   "Affordance & Feasibility": [
@@ -57,6 +65,7 @@
    6
   ],
   "Change & Consequence": [
+   12,
    14,
    21,
    24,
@@ -78,6 +87,8 @@
    84,
    86,
    87,
+   90,
+   91,
    100
   ],
   "Patterns & Pareidolia": [
@@ -96,6 +107,8 @@
    128,
    130,
    140,
+   142,
+   146,
    158
   ],
   "Spatial \"Alien Viewpoint\"": [
@@ -105,6 +118,7 @@
    173
   ],
   "Spatial Reachability": [
+   176,
    180,
    182,
    185,
@@ -114,7 +128,17 @@
    191,
    195,
    196,
-   203
+   203,
+   214
   ]
- }
+ },
+ "extra": [
+  12,
+  90,
+  91,
+  142,
+  146,
+  176,
+  214
+ ]
 }

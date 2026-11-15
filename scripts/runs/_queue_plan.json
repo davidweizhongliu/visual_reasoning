@@ -254,26 +254,26 @@
  {
   "agent": "codex",
   "model": "gpt-6.1-sol",
-  "name": "hss_heldout43_native_gpt61sol_bare",
+  "name": "hss_heldout50_native_gpt61sol_bare",
   "v5": 0,
   "args": [
    "--bench",
    "hss",
    "--sample",
-   "hss_heldout43"
+   "hss_heldout50"
   ],
   "env": {}
  },
  {
   "agent": "codex",
   "model": "gpt-6.1-sol",
-  "name": "hss_heldout43_native_gpt61sol_v5",
+  "name": "hss_heldout50_native_gpt61sol_v5",
   "v5": 1,
   "args": [
    "--bench",
    "hss",
    "--sample",
-   "hss_heldout43"
+   "hss_heldout50"
   ],
   "env": {}
  },
