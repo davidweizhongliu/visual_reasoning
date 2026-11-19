@@ -34,6 +34,21 @@ DATASET = Path('/mnt/video/visual_reasoning/datasets/video_index_v1_1')
 VSTAT = Path('/mnt/video/visual_reasoning/datasets/vstat')
 HSS = Path('/mnt/video/visual_reasoning/datasets/hss')
 SAMPLES = Path('/mnt/video/visual_reasoning/scripts/evaluation/frozen_samples')
+# 2026-11-16 (user decision): Gemini CLI questions whose request grew past the Kaggle proxy's 100 MiB limit (the CLI
+# resends the whole history, images included, every turn) fail with "fetch failed" inside streamWithRetries, or the CLI
+# runs out of memory first (Node heap OOM, exit 134; "Invalid string length"). They count as no answer, a cost of the
+# harness, and a resume does not retry them (NATIVE_RETRY_OVERSIZE=1 retries them anyway).
+OVERSIZE = re.compile(r'streamWithRetries|reamWithRetries|exit 134|Invalid string length')
+
+
+def key_rejected(out_dir, index):
+    """True when the question failed because the proxy rejected the key (HTTP 401, e.g. an expired Kaggle key): those
+    are retried on resume even though the CLI reports them through the same retry path as oversized requests."""
+    for f in (out_dir / 'traces' / f'q{int(index):04d}').glob('stderr*.txt'):
+        t = f.read_text(errors='replace')
+        if any(k in t for k in ('status: 401', 'status: 403', '"code":401', '"code":403', 'Authorization', 'PERMISSION_DENIED')):
+            return True
+    return False
 LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', '/mnt/video/vtdev/lbprompts'))   # extracted leaderboard prompts
 CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', '/mnt/video/native_cli'))
 PROXY = os.environ.get('MODEL_PROXY_URL', 'https://mp-staging.kaggle.net/models').rstrip('/')
@@ -717,6 +732,9 @@ def main():
             r = json.loads(line)
             if not r.get('error') and (r.get('prediction') or not (args.v5 or args.nudge)):
                 done.add(r['index'])            # v5: a question that ended without an answer is redone (resume step)
+            elif (r.get('error') and OVERSIZE.search(str(r['error'])) and os.environ.get('NATIVE_RETRY_OVERSIZE') != '1'
+                  and not key_rejected(out_dir, r['index'])):
+                done.add(r['index'])            # oversized Gemini request: final, counted as no answer (see OVERSIZE)
             else:
                 done.discard(r['index'])
     todo = [i for i in picked if i not in done]
