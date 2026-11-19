@@ -9,6 +9,7 @@
 set -euo pipefail
 R=/mnt/video/visual_reasoning/runs
 export NVM_DIR="$HOME/.nvm"; [[ -s "$NVM_DIR/nvm.sh" ]] && . "$NVM_DIR/nvm.sh"
+tmux has-session -t runs 2>/dev/null && tmux set-environment -t runs PATH "$PATH"   # windows get Node
 tmux has-session -t runs 2>/dev/null || tmux new-session -d -s runs -n status "cd $R && watch -n 60 python3 _native_status.py"
 w() { tmux list-windows -t runs -F '#{window_name}' | grep -qx "$1" || tmux new-window -d -t runs -n "$1" "$2; exec bash"; }
 rm -f $R/_vt_servers.json

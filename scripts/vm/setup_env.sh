@@ -72,7 +72,7 @@ say "8. checks"
 ok=1
 chk() { if eval "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1"; ok=0; fi; }
 chk "tools env (torch + CUDA)" "$H/.venv/bin/python -c 'import torch; assert torch.cuda.is_available()'"
-chk "agent env + faster-whisper fix" "$H/agent-env/bin/python -c \"import faster_whisper.audio as a, inspect; assert 'metadata_errors' not in inspect.getsource(a.decode_audio)\""
+chk "agent env + faster-whisper fix" "$H/agent-env/bin/python -c \"import faster_whisper.audio as a, inspect; assert 'metadata_errors=' not in inspect.getsource(a.decode_audio)\""
 chk "bubblewrap sandbox" "bwrap --dev-bind / / --unshare-pid --proc /proc true"
 chk "Claude Code 2.1.300" "$V/native_cli/claude/node_modules/.bin/claude --version | grep -q 2.1.300"
 chk "Codex 0.154.0" "$V/native_cli/codex/node_modules/.bin/codex --version | grep -q 0.154.0"

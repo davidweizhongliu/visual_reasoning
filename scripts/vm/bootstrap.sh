@@ -51,6 +51,9 @@ if ! command -v uv >/dev/null || [[ "$(uv --version | cut -d' ' -f2)" != "$UV_VE
   curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | sh
 fi
 export PATH="$HOME/.local/bin:$PATH"
+# uv's installer adds an unguarded `. "$HOME/.local/bin/env"` to ~/.profile; agent shells without HOME then print an
+# error at the top of every command output, so guard it
+sed -i 's|^\. "\$HOME/.local/bin/env"$|[ -f "$HOME/.local/bin/env" ] \&\& . "$HOME/.local/bin/env"|' "$HOME/.profile" 2>/dev/null || true
 export NVM_DIR="$HOME/.nvm"
 [[ -s "$NVM_DIR/nvm.sh" ]] || curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" | bash
 # shellcheck disable=SC1091
@@ -137,7 +140,14 @@ MEM="$HOME/.claude/projects/-home-ubuntu/memory"
 if [[ -d $V/vtdev/claude_memory && -z "$(ls -A "$MEM" 2>/dev/null)" ]]; then
   mkdir -p "$MEM" && rsync -a $V/vtdev/claude_memory/ "$MEM/" && echo "memory restored ($(ls "$MEM" | wc -l) files)"
 fi
-( crontab -l 2>/dev/null | grep -v claude_memory; echo "*/30 * * * * mkdir -p $V/vtdev/claude_memory && rsync -a $MEM/ $V/vtdev/claude_memory/" ) | crontab -
+# Claude Code conversations (to resume a session with `claude --resume <id>` from $HOME): restored without overwriting
+SES="$HOME/.claude/projects/-home-ubuntu"
+if [[ -d $V/vtdev/claude_sessions/-home-ubuntu ]]; then
+  mkdir -p "$SES" && rsync -a --ignore-existing $V/vtdev/claude_sessions/-home-ubuntu/ "$SES/" && echo "Claude sessions restored"
+fi
+( crontab -l 2>/dev/null | grep -v 'claude_memory\|claude_sessions'
+  echo "*/30 * * * * mkdir -p $V/vtdev/claude_memory && rsync -a $MEM/ $V/vtdev/claude_memory/"
+  echo "*/30 * * * * mkdir -p $V/vtdev/claude_sessions/-home-ubuntu && rsync -a $SES/ $V/vtdev/claude_sessions/-home-ubuntu/" ) | crontab -
 
 say "7. checks"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "!! no NVIDIA GPU visible"
