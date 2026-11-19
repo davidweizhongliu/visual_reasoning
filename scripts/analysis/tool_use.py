@@ -11,9 +11,12 @@ Correction (2026-11-19): the submitted paper's Table 4 (1,267 / 2,285 questions;
 (vi144_native_hydrogen_bare, Gemini CLI 0.57, 51/144) instead of Table 1's (vi144_native_hydrogen_bare064, 68/144).
 With Table 1's baselines: used vt 50.2 -> 53.9 (180 fixed / 133 broken), no vt 65.5 -> 65.7 (190 / 185).
 
-Own vision code (Sec. 5.4's "write their own OpenCV code on 96-98% of questions"): the share of questions, pooled over
-the four sets, where the agent ran at least three shell commands that run Python, OpenCV, ffmpeg/ffprobe, NumPy or
-PIL without vt.
+Significance: exact McNemar on the discordant pairs (descriptive: pairs share questions across models), and a
+question-clustered sign-flip test (each question's paired differences, summed over models, flipped together); the gap
+between the two groups' gains gets a question-cluster bootstrap CI. The split is observational (agents choose).
+
+Own OpenCV code (Sec. 5.4's "write their own OpenCV code on 96-98% of questions"): share of questions, over all four
+sets, where the agent ran at least one shell command using OpenCV (cv2).
    python3 scripts/analysis/tool_use.py
 """
 import json
@@ -73,7 +76,9 @@ def exact(rs):
 
 acc = {'vt': [0] * 5, 'no': [0] * 5}
 rate = defaultdict(lambda: [0, 0])     # (model, set): questions, used vt
-own = defaultdict(lambda: [0, 0])      # model: questions, >= 3 own vision-code commands
+own = defaultdict(lambda: [0, 0])      # model: questions, any OpenCV command
+clusters = {True: defaultdict(int), False: defaultdict(int)}   # group -> (set, question) -> summed paired difference
+cl_n = {True: defaultdict(int), False: defaultdict(int)}
 for m in MODELS:
     sets = [('Video-Index', vi_pair(m)[0], *vi_correct(m))]
     for s, lab in [('ytnum100', 'YT numeric'), ('yt100', 'YT MC'), ('selfrec100', 'Self-rec.')]:
@@ -93,17 +98,30 @@ for m in MODELS:
             cmds = shell_commands(q) if q else []
             u = uses_vt(cmds)
             r = rate[(m, lab)]; r[0] += 1; r[1] += u
-            own[m][0] += 1; own[m][1] += sum(1 for c in cmds if OWN.search(c) and not VT.search(c)) >= 3
+            own[m][0] += 1; own[m][1] += any('cv2' in c for c in cmds)
+            clusters[u][(lab, i)] += int(co[i]) - int(cb[i]); cl_n[u][(lab, i)] += 1
             a = acc['vt' if u else 'no']
             a[0] += 1; a[1] += co[i]; a[2] += cb[i]; a[3] += co[i] and not cb[i]; a[4] += cb[i] and not co[i]
 
-print('=== Table 4 (all eight models x four sets) ===')
+import numpy as np  # noqa: E402
+rng = np.random.default_rng(20261119)
+print('=== Table 4 (all eight models x four sets; baselines as in Table 1) ===')
 for k, lab in [('vt', 'Used vt'), ('no', 'No vt')]:
     n, o, b, w, l_ = acc[k]
-    print(f'{lab:8s} questions {n}  base {100 * b / n:.1f}  ours {100 * o / n:.1f}  fixed {w}  broken {l_}  McNemar p={mcnemar(w, l_):.4f} (observational)')
-print('\n=== % of questions with at least one vt command, per set; own vision code (>= 3 commands), pooled ===')
-print(f'{"Model":26s} {"Video-Index":>11s} {"YT numeric":>11s} {"YT MC":>7s} {"Self-rec.":>10s} {"own code":>9s}')
+    x = np.array(list(clusters[k == 'vt'].values()), float); K = 200000
+    p_cl = np.mean(np.abs((rng.choice([-1, 1], (K, len(x))) * x).sum(1)) >= abs(x.sum()) - 1e-9)
+    print(f'{lab:8s} questions {n}  base {100 * b / n:.1f}  ours {100 * o / n:.1f}  ({100 * (o - b) / n:+.1f})  fixed {w}  broken {l_}'
+          f'  McNemar p={mcnemar(w, l_):.4f}  question-clustered sign-flip p={p_cl:.4f} ({len(x)} questions)')
+keys = sorted(set(clusters[True]) | set(clusters[False]))
+A = np.array([[clusters[True].get(q, 0), cl_n[True].get(q, 0), clusters[False].get(q, 0), cl_n[False].get(q, 0)] for q in keys], float)
+gap = lambda B: B[:, 0].sum() / B[:, 1].sum() - B[:, 2].sum() / B[:, 3].sum()  # noqa: E731
+bs = [gap(A[rng.integers(0, len(A), len(A))]) for _ in range(20000)]
+lo, hi = np.percentile(bs, [2.5, 97.5])
+print(f'gain difference, used vt minus no vt: {100 * gap(A):+.1f} pts, question-cluster bootstrap 95% CI [{100 * lo:+.1f}, {100 * hi:+.1f}]')
+print('\n=== % of questions where the agent ran at least one vt command ===')
+print(f'{"Model":26s} {"Video-Index":>11s} {"YT numeric":>11s} {"YT MC":>7s} {"Self-rec.":>10s}')
 for m in MODELS:
     print(f'{NAME[m]:26s} ' + ' '.join(f'{100 * rate[(m, s)][1] / rate[(m, s)][0]:{w}.0f}'
-                                       for s, w in [('Video-Index', 11), ('YT numeric', 11), ('YT MC', 7), ('Self-rec.', 10)])
-          + f' {100 * own[m][1] / own[m][0]:9.0f}')
+                                       for s, w in [('Video-Index', 11), ('YT numeric', 11), ('YT MC', 7), ('Self-rec.', 10)]))
+print('\n% of questions with at least one OpenCV (cv2) command, all four sets:',
+      ', '.join(f'{NAME[m]} {100 * own[m][1] / own[m][0]:.0f}' for m in MODELS))
