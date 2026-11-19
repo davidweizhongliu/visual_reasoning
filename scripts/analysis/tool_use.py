@@ -9,7 +9,11 @@ included). Baselines are exactly those of Table 1.
 Correction (2026-11-19): the submitted paper's Table 4 (1,267 / 2,285 questions; 48.6 -> 53.8 and 65.6 -> 65.7;
 191 fixed / 125 broken, 188 / 187) paired Gemini 4 Hydrogen's Video-Index questions with an earlier baseline run
 (vi144_native_hydrogen_bare, Gemini CLI 0.57, 51/144) instead of Table 1's (vi144_native_hydrogen_bare064, 68/144).
-With Table 1's baselines: used vt 50.2 -> 53.9 (180 fixed / 133 broken), no vt 65.5 -> 65.7 (190 / 185). Own code = a shell command running Python, OpenCV, ffmpeg/ffprobe, NumPy or PIL without vt.
+With Table 1's baselines: used vt 50.2 -> 53.9 (180 fixed / 133 broken), no vt 65.5 -> 65.7 (190 / 185).
+
+Own vision code (Sec. 5.4's "write their own OpenCV code on 96-98% of questions"): the share of questions, pooled over
+the four sets, where the agent ran at least three shell commands that run Python, OpenCV, ffmpeg/ffprobe, NumPy or
+PIL without vt.
    python3 scripts/analysis/tool_use.py
 """
 import json
@@ -68,7 +72,8 @@ def exact(rs):
 
 
 acc = {'vt': [0] * 5, 'no': [0] * 5}
-rate = defaultdict(lambda: [0, 0, 0])  # (model, set): questions, used vt, own code without vt
+rate = defaultdict(lambda: [0, 0])     # (model, set): questions, used vt
+own = defaultdict(lambda: [0, 0])      # model: questions, >= 3 own vision-code commands
 for m in MODELS:
     sets = [('Video-Index', vi_pair(m)[0], *vi_correct(m))]
     for s, lab in [('ytnum100', 'YT numeric'), ('yt100', 'YT MC'), ('selfrec100', 'Self-rec.')]:
@@ -87,7 +92,8 @@ for m in MODELS:
             q = next((f'{d}/q{i:04d}' for d in dirs if os.path.isdir(f'{d}/q{i:04d}')), None)
             cmds = shell_commands(q) if q else []
             u = uses_vt(cmds)
-            r = rate[(m, lab)]; r[0] += 1; r[1] += u; r[2] += any(OWN.search(c) and not VT.search(c) for c in cmds)
+            r = rate[(m, lab)]; r[0] += 1; r[1] += u
+            own[m][0] += 1; own[m][1] += sum(1 for c in cmds if OWN.search(c) and not VT.search(c)) >= 3
             a = acc['vt' if u else 'no']
             a[0] += 1; a[1] += co[i]; a[2] += cb[i]; a[3] += co[i] and not cb[i]; a[4] += cb[i] and not co[i]
 
@@ -95,8 +101,9 @@ print('=== Table 4 (all eight models x four sets) ===')
 for k, lab in [('vt', 'Used vt'), ('no', 'No vt')]:
     n, o, b, w, l_ = acc[k]
     print(f'{lab:8s} questions {n}  base {100 * b / n:.1f}  ours {100 * o / n:.1f}  fixed {w}  broken {l_}  McNemar p={mcnemar(w, l_):.4f} (observational)')
-print('\n=== vt use and own vision code, % of questions ===')
-print(f'{"Model":26s} {"Video-Index":>14s} {"YT numeric":>14s} {"YT MC":>14s} {"Self-rec.":>14s}   (vt / own code)')
+print('\n=== % of questions with at least one vt command, per set; own vision code (>= 3 commands), pooled ===')
+print(f'{"Model":26s} {"Video-Index":>11s} {"YT numeric":>11s} {"YT MC":>7s} {"Self-rec.":>10s} {"own code":>9s}')
 for m in MODELS:
-    print(f'{NAME[m]:26s} ' + ' '.join(f'{100 * rate[(m, s)][1] / rate[(m, s)][0]:6.0f} /{100 * rate[(m, s)][2] / rate[(m, s)][0]:5.0f}'
-                                       for s in ['Video-Index', 'YT numeric', 'YT MC', 'Self-rec.']))
+    print(f'{NAME[m]:26s} ' + ' '.join(f'{100 * rate[(m, s)][1] / rate[(m, s)][0]:{w}.0f}'
+                                       for s, w in [('Video-Index', 11), ('YT numeric', 11), ('YT MC', 7), ('Self-rec.', 10)])
+          + f' {100 * own[m][1] / own[m][0]:9.0f}')
