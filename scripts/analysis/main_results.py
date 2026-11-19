@@ -16,6 +16,11 @@ from common import MODELS, NAME, correct, mcnemar, rows, score, selfrec_official
 rng = np.random.default_rng(0)
 avg = lambda xs: sum(xs) / len(xs)  # noqa: E731
 T1 = {m: {} for m in MODELS}
+D = {c: {} for c in ['vi', 'vi_perc', 'exact', 'mra', 'mc', 'self']}   # column -> question -> sum over models of (ours - base)
+
+
+def add(col, i, x):
+    D[col][i] = D[col].get(i, 0.0) + float(x)
 
 # ---------------- Video-Index 1.1 ----------------
 cap = vi_capability()
@@ -27,6 +32,10 @@ for m in MODELS:
     w = sum(a[i] and not b[i] for i in a); l_ = sum(b[i] and not a[i] for i in a)
     T1[m]['vi'] = (100 * sum(b.values()) / 144, 100 * sum(a.values()) / 144)
     T1[m]['vi_perc'] = (100 * sum(b[i] for i in P) / 33, 100 * sum(a[i] for i in P) / 33)
+    for i in a:
+        add('vi', i, int(a[i]) - int(b[i]))
+        if i in P:
+            add('vi_perc', i, int(a[i]) - int(b[i]))
     print(f'{NAME[m]:26s} base {sum(b.values()):3d} ours {sum(a.values()):3d}  discordant {w}/{l_}  McNemar p={mcnemar(w, l_):.3f}'
           f'   perception {sum(b[i] for i in P)}/33 -> {sum(a[i] for i in P)}/33')
 
@@ -80,6 +89,8 @@ for m in MODELS:
     w = sum(ea[i] and not eb[i] for i in ea); l_ = sum(eb[i] and not ea[i] for i in ea); TW += w; TL += l_
     ma = 100 * avg([v[0] for v in na.values()]); mb = 100 * avg([v[0] for v in nb.values()])
     T1[m]['exact'] = (sum(eb.values()), sum(ea.values())); T1[m]['mra'] = (mb, ma)
+    for i in ea:
+        add('exact', i, int(ea[i]) - int(eb[i])); add('mra', i, 100 * (na[i][0] - nb[i][0]))
     print(f'{NAME[m]:26s} exact {sum(eb.values())} -> {sum(ea.values())}  discordant {w}/{l_}  p={mcnemar(w, l_):.3f}   MRA {mb:.1f} -> {ma:.1f}')
 print(f'pooled discordant {TW}/{TL}  McNemar p={mcnemar(TW, TL):.3f}')
 
@@ -89,6 +100,8 @@ for m in MODELS:
     a, bb = correct(rows(o)), correct(rows(b)); assert len(a) == len(bb) == 100, m
     w = sum(a[i] and not bb[i] for i in a); l_ = sum(bb[i] and not a[i] for i in a)
     T1[m]['mc'] = (sum(bb.values()), sum(a.values()))
+    for i in a:
+        add('mc', i, int(a[i]) - int(bb[i]))
     print(f'{NAME[m]:26s} {sum(bb.values())} -> {sum(a.values())}  discordant {w}/{l_}  p={mcnemar(w, l_):.3f}')
 
 print('\n=== VSTAT self-recorded (100 questions; official score = (MCQ correct + sum of numeric MRA) / 100) ===')
@@ -96,7 +109,13 @@ for m in MODELS:
     o, b = vstat_pair(m, 'selfrec100')
     ro, rb = rows(o), rows(b); assert len(ro) == len(rb) == 100, m
     T1[m]['self'] = (selfrec_official(rb), selfrec_official(ro))
-    print(f'{NAME[m]:26s} {T1[m]["self"][0]:.1f} -> {T1[m]["self"][1]:.1f}')
+    no, nb = score.numeric_scores(ro), score.numeric_scores(rb)
+    val = lambda r, n, i: n[i][0] if i in n else float(bool(r[i].get('correct')))      # noqa: E731  official credit
+    hit = lambda r, n, i: bool(n[i][1]) if i in n else bool(r[i].get('correct'))       # noqa: E731  exact / correct
+    for i in ro:
+        add('self', i, 100 * (val(ro, no, i) - val(rb, nb, i)))
+    w = sum(hit(ro, no, i) and not hit(rb, nb, i) for i in ro); l_ = sum(hit(rb, nb, i) and not hit(ro, no, i) for i in ro)
+    print(f'{NAME[m]:26s} {T1[m]["self"][0]:.1f} -> {T1[m]["self"][1]:.1f}   correct/exact discordant {w}/{l_}  McNemar p={mcnemar(w, l_):.3f}')
 
 print('\n=== Table 1 (Base / Ours) ===')
 cols = ['vi', 'vi_perc', 'exact', 'mra', 'mc', 'self']
@@ -104,3 +123,17 @@ print(f'{"Model":26s} ' + '  '.join(f'{c:>11s}' for c in cols))
 for m in MODELS:
     print(f'{NAME[m]:26s} ' + '  '.join(f'{T1[m][c][0]:5.1f} {T1[m][c][1]:5.1f}' for c in cols))
 print(f'{"Average":26s} ' + '  '.join(f'{avg([T1[m][c][0] for m in MODELS]):5.1f} {avg([T1[m][c][1] for m in MODELS]):5.1f}' for c in cols))
+
+print('\n=== Question-clustered tests for the Table 1 averages ===')
+print('Each question\'s paired differences are summed over the eight models; the sign-flip test flips each question\'s')
+print('sum as a unit, and the 95% CI is a bootstrap over questions. Units: points (accuracy, MRA or official score).')
+rng2 = np.random.default_rng(20261119)
+for c, lab in [('vi', 'Video-Index, all'), ('vi_perc', 'Video-Index, perception'), ('exact', 'YT numeric, exact'),
+               ('mra', 'YT numeric, MRA'), ('mc', 'YT multiple choice'), ('self', 'Self-recorded, official')]:
+    x = np.array(list(D[c].values()), float); n = len(x); M = len(MODELS)
+    scale = (1.0 if c in ('mra', 'self') else 100.0) / M      # per-question sum -> points averaged over models
+    K = 200000
+    p = np.mean(np.abs((rng2.choice([-1, 1], (K, n)) * x).sum(1)) >= abs(x.sum()) - 1e-9)
+    bs = x[rng2.integers(0, n, (20000, n))].mean(1) * scale
+    lo, hi = np.percentile(bs, [2.5, 97.5])
+    print(f'  {lab:26s} n={n:3d}  diff {x.mean() * scale:+.1f} pts  95% CI [{lo:+.1f}, {hi:+.1f}]  sign-flip p={p:.3f}')
