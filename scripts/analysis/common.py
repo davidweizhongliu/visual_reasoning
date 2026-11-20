@@ -45,6 +45,14 @@ def ok(r):
     return r.get('prediction') not in (None, '') and not r.get('error')
 
 
+# Answers obtained with leaked gold answers count as wrong (the user, 2026-11-20). The leakage audit
+# (scripts/analysis/leak_audit.py) found that during the 2026-11-15 redo of Gemini 3.8 Flash's Video-Index run, the agent
+# read gold answers from /mnt/video/cache/hf_keyscan (a local copy of the runs repo the sandbox did not hide):
+# q64 (grep for the question text printed other runs' predictions with the answer) and q121 (opened another run's
+# predictions.jsonl). Both answers were correct.
+LEAKED = {'vi144_native_gem38flash_v5': {64, 121}}
+
+
 def rows(name_or_path):
     p = name_or_path if name_or_path.endswith('.jsonl') else run_path(name_or_path) + '/predictions.jsonl'
     out = {}
@@ -53,6 +61,9 @@ def rows(name_or_path):
         i = int(x['index'])
         if i not in out or not ok(out[i]):
             out[i] = x
+    for i in LEAKED.get(os.path.basename(os.path.dirname(p)), ()):
+        if i in out:
+            out[i] = dict(out[i], correct=False, leaked=True)
     return out
 
 
