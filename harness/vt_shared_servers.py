@@ -2,7 +2,7 @@
 """One supervised vt GPU server per GPU, shared by every native.py run (run_eval.start_vt_servers, unchanged).
 Writes {gpu: url} to SERVERS_JSON and serves until killed; native.py --servers SERVERS_JSON uses them.
 
-  python vt_shared_servers.py /mnt/video/visual_reasoning/runs/_vt_servers.json
+  python vt_shared_servers.py ../runs/_vt_servers.json
 """
 import json
 import signal

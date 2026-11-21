@@ -4,9 +4,8 @@ Reads local files only (override the locations with environment variables):
   VT_RUNS      run folders, one per run (default runs/ in this repository; harness/download.sh tables fills it)
   the Video-Index leaderboard's official trace archives in datasets/video_index_v1_1/traces/ (baselines marked with a
                dagger in Table 1), read in place
-  VT_DS_BARE   the DeepSeek bare Video-Index per-question file (default
-               /mnt/video/vtdev/secrets/reviews/vidx_bare_deepseek_per_question.csv; also on the HF repo under bare/)
-Everything under /mnt/video/vtdev is hidden from agents by the run sandbox (it holds answer-bearing files).
+  VT_DS_BARE   the DeepSeek baseline's per-question Video-Index results (default runs/bare/, as downloaded; the runs
+               folder is hidden from agents by the run sandbox, since it holds answer-bearing files)
 
 Scoring rules (paper Sec. 4.4): per question, the first row with an answer and no error, else the last row (API failures
 are retried; requests over the provider's 100 MiB limit count as unanswered and were not rerun); no time limit.
@@ -21,9 +20,7 @@ from math import comb
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repository
 RUNS = os.environ.get('VT_RUNS', f'{ROOT}/runs')
-DS_BARE = os.environ.get('VT_DS_BARE', '/mnt/video/vtdev/secrets/reviews/vidx_bare_deepseek_per_question.csv')
-if 'VT_DS_BARE' not in os.environ and not os.path.exists(DS_BARE):   # runs downloaded with download_runs.py
-    DS_BARE = f'{RUNS}/bare/vidx_bare_deepseek_per_question.csv'
+DS_BARE = os.environ.get('VT_DS_BARE', f'{RUNS}/bare/vidx_bare_deepseek_per_question.csv')
 VI_DIR = f'{ROOT}/datasets/video_index_v1_1'
 sys.path.insert(0, f'{ROOT}/harness')
 import score  # noqa: E402  (harness/score.py: VSTAT exact match and MRA)

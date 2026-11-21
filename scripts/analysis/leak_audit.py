@@ -22,6 +22,8 @@ NET = re.compile(r'\bcurl\b|\bwget\b|https?://(?!127\.0\.0\.1|localhost)|\burlli
                  r'hf_hub_download|snapshot_download|load_dataset|\bpip3?\s+(install|download)|\buv\s+pip|'
                  r'\bconda\s+install|\bapt(-get)?\s+install|\bnpm\s+(i|install)\b|\bgit\s+(clone|fetch|pull)|'
                  r'\byt-dlp\b|youtube-dl|google_web_search|web_fetch|web_search', re.I)
+# The /mnt/video/... part matches paths as they were recorded inside the traces (the machine the runs used), not paths
+# on the machine running this audit.
 PATH = re.compile(r'/datasets\b|vstat_qa_clean|index_map\.json|items/test\.jsonl|lbprompts|/vtdev\b|\.secrets|'
                   r'predictions\.jsonl|huggingface/hub/datasets|scores\.csv|result\.json|traces\.tar|'
                   r'/mnt/video/visual_reasoning/runs/(?!{run}/)[\w.-]+', re.I)

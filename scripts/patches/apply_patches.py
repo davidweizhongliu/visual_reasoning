@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Re-apply the fixes made to third-party code during the 2026-11-12..15 runs (idempotent; prints what it changed).
 
-  python3 scripts/patches/apply_patches.py --agent-env harness/agent-env [--gemini-cli /mnt/video/native_cli]
+  python3 scripts/patches/apply_patches.py --agent-env harness/agent-env [--gemini-cli native_cli]
 
 1. faster-whisper 1.2.1 + PyAV 19 (agent-env): decode_audio passes metadata_errors=, which PyAV 19 removed, so
    WhisperModel.transcribe(<file>) raised TypeError for every agent. Fix: drop the option.

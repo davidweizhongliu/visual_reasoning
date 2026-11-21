@@ -96,14 +96,23 @@ def session_dir(dsh_home, cwd):
     return dsh_home / 'sessions' / ('--' + str(cwd).strip('/').replace('/', '-') + '--')
 
 
+def other_worktrees(repo):
+    """The other git worktrees of this repository (e.g. other arms' code), never this one: hidden from sealed agents."""
+    out = subprocess.run(['git', '-C', str(repo), 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
+    paths = [Path(l.split(' ', 1)[1]) for l in out.splitlines() if l.startswith('worktree ')]
+    return [p for p in paths if p.resolve() != repo.resolve()]
+
+
 def sandbox_cmd(cmd, workspace, args, dsh_home):
-    """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions."""
+    """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions.
+    Never hides this repository itself: dsh reads its configuration from it."""
     b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
     repo = HERE.parent
-    hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets', HOME / '.git-credentials',
-            Path(os.environ.get('VT_SECRETS_DIR', '/mnt/video/vtdev/secrets')),   # credentials kept on the volume (2026-11-15)
-            Path('/mnt/video/cache/huggingface/token'), Path('/mnt/video/cache/huggingface/stored_tokens'),
-            HOME / '.ssh']
+    hf_home = Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))
+    hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets', HOME / '.git-credentials', HOME / '.ssh',
+            hf_home / 'token', hf_home / 'stored_tokens']
+    # Credentials kept elsewhere (e.g. on a data volume): VT_SECRETS_DIR, colon-separated.
+    hide += [Path(p) for p in os.environ.get('VT_SECRETS_DIR', '').split(':') if p]
     # Everything else that may hold gold answers or answer discussion: every dataset, not just the one being run;
     # Claude's transcripts, memory and scratchpads; Hugging Face tokens. More paths: VT_SANDBOX_HIDE (colon-separated).
     hide += [repo / 'datasets', HOME / '.claude',
@@ -116,7 +125,7 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
         # server, which draws the overlays. Hide the vt code and the model environment (this worktree's and the main
         # repo's) and the other worktrees, so the agent cannot import vtools and read the measured values directly.
         venv = (HERE / '.venv').resolve()
-        hide += [HERE / 'vtools', venv, venv.parent / 'vtools', Path('/mnt/video/vr_ablation_tools'), Path('/mnt/video/vr_native')]
+        hide += [HERE / 'vtools', venv, venv.parent / 'vtools'] + other_worktrees(repo)
     empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
     if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
         empty.write_text('')
