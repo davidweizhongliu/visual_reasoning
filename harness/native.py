@@ -696,7 +696,18 @@ def main():
                         'them wrong at grading, so results past the leaderboard\'s 3600 s can still be compared)')
     p.add_argument('--runs', type=Path, default=rv.DEFAULT_RUNS)
     p.add_argument('--servers', help='JSON {gpu: url} written by vt_shared_servers.py (else this run starts its own)')
+    p.add_argument('--observation', choices=['json', 'overlay'], default='json',
+                   help='with --v5: how vt results reach the agent: json (v5) or overlay (ablation: measurements drawn '
+                        'on frames, sealed vt client; as run_eval.py --observation overlay)')
     args = p.parse_args()
+    if args.observation == 'overlay':
+        if not args.v5:
+            sys.exit('--observation overlay needs --v5')
+        if args.servers:
+            sys.exit('--observation overlay starts its own vt servers (shared servers serve JSON)')
+        os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
+    else:
+        os.environ.pop('VT_OBSERVATION', None)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
         sys.exit('--name must be a safe folder name')
     if not os.environ.get('MODEL_PROXY_API_KEY'):
@@ -755,14 +766,14 @@ def main():
         vt_env = str((rv.HERE / '.venv').resolve())
         os.environ['VT_SANDBOX_HIDE'] = ':'.join(p for p in [os.environ.get('VT_SANDBOX_HIDE', ''), vt_env] if p)
     if args.v5:
-        args.bin_dirs.insert(0, rv.HERE / 'bin')
+        args.bin_dirs.insert(0, rv.HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
         args.vt_paragraph = (rv.HERE / 'prompt_vtools.txt').read_text().strip()
         rv.SPEECH_OVERVIEW = True
         for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in todo}.values()), 1):
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',
                         'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]

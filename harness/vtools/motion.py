@@ -11,6 +11,8 @@ picks the first). Camera motion between frames is removed (whole-frame shift). F
 Raw evidence: it describes the movement, it does not say what the movement means. Crops of each burst (before, at the
 peak, after) are saved to check.
 """
+import sys
+
 import numpy as np
 from PIL import Image
 
@@ -164,22 +166,30 @@ def motion(video, who, start, end, fps=None, who_at=None, threshold=0.4):
             hops.append(f'{t[a]}-{t[b + 1]}s: centre rises {rise:.2f} body lengths and comes back down')
     if hops:
         lines.append('height: ' + '; '.join(hops[:8]))
+    from . import observe
+    overlay = observe.OVERLAY                     # overlay observation format: the same frames, labelled by time only
     for a, b in stretch[:6]:
         k = a + int(np.argmax(ratio[a:b + 1]))
         for idx, tag in ((max(0, a - 2), 'before'), (k, 'stretched'), (min(len(rows) - 1, b + 2), 'after')):
             tiles.append(crops[idx])
-            labels.append(f'{rows[idx]["t"]}s {tag}')
+            labels.append(f'{rows[idx]["t"]}s' if overlay else f'{rows[idx]["t"]}s {tag}')
     if not tiles:
         for d, a, b in big[:6]:
             for idx, tag in ((max(0, a - 1), 'before'), (min(len(rows) - 1, b + 1), 'after')):
                 tiles.append(crops[idx])
-                labels.append(f'{rows[idx]["t"]}s {tag} a sudden move')
+                labels.append(f'{rows[idx]["t"]}s' if overlay else f'{rows[idx]["t"]}s {tag} a sudden move')
     if not tiles:
         sel = list(range(0, len(crops), max(1, len(crops) // 12)))[:12]
         tiles, labels = [crops[i] for i in sel], [f'{rows[i]["t"]}s' for i in sel]
     img = media.save(media.sheet(tiles, labels, 6, f'"{who}" {t[0]}-{t[-1]}s: how it moves', None),
                      f'motion_{start:.0f}_{end:.0f}.jpg')
-    return dict(command='motion', who=who, window=[round(start, 2), round(end, 2)], fps=round(fps, 1), images=[img],
+    images = [img]
+    if overlay:
+        try:
+            images.append(observe.motion_path(rows, video, start, width))
+        except Exception as e:                    # an overlay is a help; never break the command
+            print(f'vt overlay: motion path: {type(e).__name__}: {e}', file=sys.stderr)
+    return dict(command='motion', who=who, window=[round(start, 2), round(end, 2)], fps=round(fps, 1), images=images,
                 note='Measured from the outline on every sampled frame, camera shift removed; distances are in the '
                      'thing\'s own typical length. It describes the movement, not what it means: a body that stays '
                      'compact and suddenly stretches to full length, again and again, is springing or lunging; a '
