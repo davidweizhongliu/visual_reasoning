@@ -2,6 +2,7 @@
 # Step 2 of 3: download every model and dataset from Hugging Face at the revisions the runs used.
 #   bash harness/download.sh                 # models + both datasets
 #   SKIP_HSS=1 bash harness/download.sh      # without HSS (Video-Index only)
+#   WITH_RUNS=1 bash harness/download.sh     # also the reported runs, into runs/ (for scripts/analysis/*.py)
 # Needs a Hugging Face login with access to the gated repos: facebook/sam3 (model) and the Video-Index and HSS
 # datasets (`.venv/bin/hf auth login`, or HF_TOKEN set). Models go to the normal Hugging Face cache (HF_HOME);
 # datasets go to datasets/ in this repository, which the agents never see.
@@ -45,4 +46,10 @@ if not skip_hss:
 PY
 .venv/bin/python "$repo/scripts/evaluation/convert_video_index.py" "$repo/datasets/video_index_v1_1"
 [[ -n "${SKIP_HSS:-}" ]] || .venv/bin/python "$repo/scripts/evaluation/prepare_hss.py"
+
+# 4. Optional: the reported runs (scores and traces), flattened into runs/ as the analysis scripts expect. Large
+#    (about 170,000 files); RUNS_NO_TRACES=1 downloads scores and logs only.
+if [[ -n "${WITH_RUNS:-}" ]]; then
+  .venv/bin/python "$repo/scripts/evaluation/download_runs.py" --dest "$repo/runs" ${RUNS_NO_TRACES:+--no-traces}
+fi
 echo "DOWNLOAD DONE. Next: DEEPSEEK_API_KEY=... bash harness/reproduce_videoindex.sh"

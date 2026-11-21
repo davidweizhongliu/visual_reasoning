@@ -22,6 +22,8 @@ from math import comb
 ROOT = '/mnt/video/visual_reasoning'
 RUNS = os.environ.get('VT_RUNS', f'{ROOT}/runs')
 DS_BARE = os.environ.get('VT_DS_BARE', '/mnt/video/vtdev/secrets/reviews/vidx_bare_deepseek_per_question.csv')
+if 'VT_DS_BARE' not in os.environ and not os.path.exists(DS_BARE):   # runs downloaded with download_runs.py
+    DS_BARE = f'{RUNS}/bare/vidx_bare_deepseek_per_question.csv'
 VI_DIR = f'{ROOT}/datasets/video_index_v1_1'
 sys.path.insert(0, f'{ROOT}/harness')
 import score  # noqa: E402  (harness/score.py: VSTAT exact match and MRA)
