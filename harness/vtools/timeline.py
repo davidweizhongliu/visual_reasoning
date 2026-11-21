@@ -118,7 +118,9 @@ def _plot(times, signal, peaks, cuts, base, mad):
         d.line([X(times[c]), pad, X(times[c]), H - pad], fill=(200, 80, 80))
     for n, p in enumerate(peaks, 1):
         d.ellipse([X(times[p]) - 5, Y(signal[p]) - 5, X(times[p]) + 5, Y(signal[p]) + 5], outline=(255, 220, 0), width=2)
-        d.text((X(times[p]) + 6, Y(signal[p]) - 14), f'S{n} {times[p]:.2f}s', fill=(255, 220, 0))
+        from . import observe                     # overlay observation format: identifier only, time read off the axis
+        d.text((X(times[p]) + 6, Y(signal[p]) - 14), f'S{n}' if observe.OVERLAY else f'S{n} {times[p]:.2f}s',
+               fill=(255, 220, 0))
     d.text((pad, 6), 'frame-to-frame change (camera shift removed); yellow = spikes, red = cuts, olive = threshold',
            fill=(220, 220, 220))
     return img

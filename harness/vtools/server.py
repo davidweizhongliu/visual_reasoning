@@ -49,10 +49,10 @@ def _inside(path, base):
     return path == base or path.startswith(base + os.sep)
 
 
-def _check(argv, cwd):
+def _check(argv, cwd, sealed=False):
     if not ROOT or not _inside(cwd, ROOT):
         raise ValueError(f'working directory {cwd} is outside this server\'s root')
-    if not needs_gpu(argv):
+    if not sealed and not needs_gpu(argv):
         raise ValueError('only GPU commands are served')
     for a in argv[1:]:                    # any argument naming an existing file or folder must be inside cwd
         p = os.path.join(cwd, a)
@@ -60,8 +60,8 @@ def _check(argv, cwd):
             raise ValueError(f'{a}: only files inside the working directory can be used')
 
 
-def _execute(argv, cwd, vt_out):
-    from . import cli, media
+def _execute(argv, cwd, vt_out, convert=False):
+    from . import cli, media, observe
     out, err, code = io.StringIO(), io.StringIO(), 0
     with _run_lock:
         prev = os.getcwd()
@@ -70,6 +70,13 @@ def _execute(argv, cwd, vt_out):
             os.chdir(cwd)
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = cli.main(list(argv)) or 0
+                if convert and code == 0 and observe.OVERLAY:
+                    # sealed overlay arm: draw the overlays here, so the agent never receives the measured values
+                    obj = json.loads(out.getvalue())
+                    obj = observe.to_overlay(obj, dict(cmd=argv[0], video=argv[1] if len(argv) > 1 else None, argv=argv))
+                    out.seek(0)
+                    out.truncate()
+                    out.write(json.dumps(obj, indent=1, ensure_ascii=False) + '\n')
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else 1
             if e.code and not isinstance(e.code, int):
@@ -80,6 +87,19 @@ def _execute(argv, cwd, vt_out):
         finally:
             os.chdir(prev)
     return dict(stdout=out.getvalue(), stderr=err.getvalue(), code=code)
+
+
+def _execute_cpu(argv, cwd, vt_out):
+    """Sealed overlay arm: a non-GPU vt command in its own subprocess (runs alongside GPU jobs), which draws its own
+    overlays (media.emit converts when VT_SERVER_PROCESS is unset)."""
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, VT_OUT=vt_out or 'vt_out', VT_IN_SERVER='1', PYTHONPATH=here)
+    for k in ('VT_SERVER', 'VT_SERVER_PROCESS', 'VT_RAW_JSON'):
+        env.pop(k, None)
+    r = subprocess.run([sys.executable, '-m', 'vtools.cli'] + list(argv), cwd=cwd, env=env, capture_output=True, text=True)
+    return dict(stdout=r.stdout, stderr=r.stderr, code=r.returncode)
 
 
 def _rss_gb():
@@ -114,8 +134,8 @@ def _maybe_exit():
     threading.Thread(target=wait_and_exit, daemon=True).start()
 
 
-def submit(argv, cwd, vt_out, wait):
-    key = json.dumps([argv, os.path.realpath(cwd), vt_out])
+def submit(argv, cwd, vt_out, wait, sealed=False):
+    key = json.dumps([argv, os.path.realpath(cwd), vt_out, sealed])
     with _jobs_lock:
         now = time.time()
         for k in [k for k, j in _jobs.items() if j['done'] and now - j['started'] > RESULT_TTL]:
@@ -127,7 +147,10 @@ def submit(argv, cwd, vt_out, wait):
             job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event())
 
             def work():
-                job['result'] = _execute(argv, cwd, vt_out)
+                if sealed and not needs_gpu(argv):
+                    job['result'] = _execute_cpu(argv, cwd, vt_out)
+                else:
+                    job['result'] = _execute(argv, cwd, vt_out, convert=sealed)
                 job['done'] = True
                 job['event'].set()
             threading.Thread(target=work, daemon=True).start()
@@ -166,8 +189,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             req = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
             argv, cwd = list(req['argv']), req['cwd']
-            _check(argv, cwd)
-            self._reply(200, submit(argv, cwd, req.get('vt_out'), float(req.get('wait', 45))))
+            sealed = bool(req.get('sealed'))       # from the sealed agent client: serve every command, return overlays
+            _check(argv, cwd, sealed)
+            self._reply(200, submit(argv, cwd, req.get('vt_out'), float(req.get('wait', 45)), sealed))
         except ConnectionRefusedError:
             self._reply(503, dict(error='restarting'))
         except Exception as e:
@@ -183,6 +207,7 @@ def main():
     a = p.parse_args()
     ROOT = os.path.realpath(a.root)
     os.environ['VT_IN_SERVER'] = '1'
+    os.environ['VT_SERVER_PROCESS'] = '1'         # results stay JSON here; overlays are drawn by the agent's vt process
     os.environ.setdefault('TRANSFORMERS_VERBOSITY', 'error')
     if a.preload:
         from . import measure, metric, objects, search

@@ -1,0 +1,825 @@
+#!/usr/bin/env python3
+"""Video-Index with the leaderboard's own agent CLIs (Claude Code 2.1.300, Codex 0.154.0, Gemini CLI 0.57 / 0.64),
+bare or with v5 added. Models are served through Kaggle's model proxy.
+
+Bare = the leaderboard protocol: the CLI, its flags (reasoning effort max for Claude and OpenAI models), its tools and
+the leaderboard's prompt for that question, one attempt, 3600 s. Only the paths differ (our workspace, our local
+Whisper models), and every agent runs in run_eval's bubblewrap sandbox (answers, datasets, runs, secrets hidden).
+
+--v5 adds exactly what v5 adds to dsh in run_eval.py (--vtools --overview --origins --reconcile --speech-overview):
+`vt` on PATH with the v5 tools paragraph, the prepared ./overview/ (same cached passes as the DeepSeek v5 run), and
+the check turn (the CLI's own session resumed with every vt measurement it got and the prepared close-ups it did not
+open). The overview, vt servers, sandbox, digest and check-turn text are run_eval's own functions, unchanged.
+
+  python native.py --agent claude --model claude-haiku-5-5 --name vi144_native_haiku55_v5 --v5 --index 1 --index 2
+  python native.py --agent codex --model gpt-6.1-sol --name vi144_native_gpt61sol_bare --all
+Rerunning the same --name resumes (finished questions are skipped; errored ones are retried).
+"""
+import argparse
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import run_eval as rv
+
+DATASET = Path('/mnt/video/visual_reasoning/datasets/video_index_v1_1')
+VSTAT = Path('/mnt/video/visual_reasoning/datasets/vstat')
+HSS = Path('/mnt/video/visual_reasoning/datasets/hss')
+SAMPLES = Path('/mnt/video/visual_reasoning/scripts/evaluation/frozen_samples')
+# 2026-11-16 (user decision): Gemini CLI questions whose request grew past the Kaggle proxy's 100 MiB limit (the CLI
+# resends the whole history, images included, every turn) fail with "fetch failed" inside streamWithRetries, or the CLI
+# runs out of memory first (Node heap OOM, exit 134; "Invalid string length"). They count as no answer, a cost of the
+# harness, and a resume does not retry them (NATIVE_RETRY_OVERSIZE=1 retries them anyway).
+OVERSIZE = re.compile(r'streamWithRetries|reamWithRetries|exit 134|Invalid string length')
+
+
+def key_rejected(out_dir, index):
+    """True when the question failed because the proxy rejected the key (HTTP 401, e.g. an expired Kaggle key): those
+    are retried on resume even though the CLI reports them through the same retry path as oversized requests."""
+    for f in (out_dir / 'traces' / f'q{int(index):04d}').glob('stderr*.txt'):
+        t = f.read_text(errors='replace')
+        if any(k in t for k in ('status: 401', 'status: 403', '"code":401', '"code":403', 'Authorization', 'PERMISSION_DENIED')):
+            return True
+    return False
+LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', '/mnt/video/vtdev/lbprompts'))   # extracted leaderboard prompts
+CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', '/mnt/video/native_cli'))
+PROXY = os.environ.get('MODEL_PROXY_URL', 'https://mp-staging.kaggle.net/models').rstrip('/')
+HF_HOME = Path(os.environ.get('HF_HOME', rv.HOME / '.cache' / 'huggingface'))
+WHISPER = {n: next((HF_HOME / 'hub' / f'models--Systran--faster-whisper-{n}' / 'snapshots').glob('*'))
+           for n in ('large-v3', 'small')}
+LB_WHISPER = ('<lab>/models/faster-whisper/large-v3', '<lab>/models/faster-whisper/small')
+# The leaderboard trace each CLI's prompts are taken from (prompts are the same for every model of a CLI).
+LB_REF = {'claude': 'claude-opus-5-5', 'gemini': 'gemini-4-argon', 'codex': 'gpt-6-astra'}
+VIDEO_PATH = {'claude': 'video.mp4', 'gemini': 'video.mp4', 'codex': 'input/video.mp4'}
+V5_NOTE = ('Also available for this question (in addition to the tools above): the `vt` command, which writes its '
+           'images to ./vt_out/, and evidence prepared before you started in ./overview/.')
+V5_NOTE_NO_OVERVIEW = ('Also available for this question (in addition to the tools above): the `vt` command, '
+                       'which writes its images to ./vt_out/.')
+def answer_again(agent, key='answer_letter'):
+    """The leaderboard's closing instruction of each CLI, for the answer key of the question (answer_letter on
+    Video-Index; answer_number for VSTAT numeric questions)."""
+    slot = {'answer_letter': '<letter>', 'answer_number': '<number>'}.get(key, '<answer>')
+    return {
+        'claude': f'Then return the required JSON {key} and a brief reason.',
+        'codex': f'Then return the required JSON {key} and a brief reason.',
+        'gemini': ('Then write your final answer with write_file to scratch/answer.json as exactly one JSON object '
+                   f'{{"{key}": "{slot}", "reason": "<brief reason>"}}, and repeat that JSON object as the last '
+                   'line of your final message.'),
+    }[agent]
+
+
+ANSWER_AGAIN = {a: answer_again(a) for a in ('claude', 'codex', 'gemini')}
+CODEX_FEATURES_ON = ['shell_tool', 'unified_exec', 'view_image', 'skip_host_skill_discovery']
+CODEX_FEATURES_OFF = ['apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'browser_use_external', 'computer_use',
+                      'image_generation', 'skill_search', 'memories', 'goals', 'sleep_tool', 'remote_plugin',
+                      'tool_suggest', 'in_app_browser', 'multi_agent_v2', 'shell_snapshot', 'code_mode',
+                      'code_mode_host']
+GEMINI_POLICY = """# No web access (the leaderboard rule: no web search, web fetch or downloads).
+[[rule]]
+toolName = "google_web_search"
+decision = "deny"
+priority = 900
+
+[[rule]]
+toolName = "web_fetch"
+decision = "deny"
+priority = 900
+"""
+
+
+def gemini_screen_overview(workspace, key, trace, workers=8):
+    """Gemini only: Google's input filter rejects some overview images as PROHIBITED_CONTENT (a false positive on
+    full sweep pages of ordinary frames, 2026-11-13). Once such an image is in a Gemini CLI session, every later request
+    is rejected and the agent can never answer. Before the agent starts, send each overview image alone through the
+    proxy; split any rejected image into halves (along its longer side, recursively, at most 3 levels) until each part
+    passes. The parts replace the image (same frames, smaller pages). Logged to <trace>/overview_screen.json."""
+    import base64
+    import io
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image
+
+    def blocked(img):
+        b = io.BytesIO()
+        img.convert('RGB').save(b, 'JPEG', quality=90)
+        body = {'contents': [{'role': 'user', 'parts': [{'text': 'Describe this image in one short sentence.'},
+                {'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(b.getvalue()).decode()}}]}],
+                'generationConfig': {'maxOutputTokens': 16}}
+        req = urllib.request.Request(PROXY + '/genai/v1beta/models/gemini-3.8-flash:generateContent',
+                                     data=json.dumps(body).encode(),
+                                     headers={'x-goog-api-key': key, 'content-type': 'application/json'})
+        for attempt in range(3):
+            try:
+                r = json.load(urllib.request.urlopen(req, timeout=120))
+                return bool((r.get('promptFeedback') or {}).get('blockReason'))
+            except Exception:
+                time.sleep(3)
+        return False                                   # cannot tell: leave the image as it is
+
+    def parts(img, depth):
+        if depth >= 3 or not blocked(img):
+            return [img]
+        w, h = img.size
+        halves = ([img.crop((0, 0, w // 2, h)), img.crop((w // 2, 0, w, h))] if w >= h else
+                  [img.crop((0, 0, w, h // 2)), img.crop((0, h // 2, w, h))])
+        return [p for half in halves for p in parts(half, depth + 1)]
+
+    files = [f for f in (workspace / 'overview').rglob('*') if f.suffix.lower() in ('.jpg', '.jpeg', '.png')]
+    log = {}
+
+    def one(f):
+        img = Image.open(f)
+        img.load()
+        ps = parts(img, 0)
+        if len(ps) > 1:
+            names = []
+            for k, p in enumerate(ps):
+                out = f.with_name(f'{f.stem}_part{k + 1}{f.suffix}')
+                p.save(out)
+                names.append(out.name)
+            f.unlink()
+            log[str(f.relative_to(workspace))] = names
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(one, files))
+    (trace / 'overview_screen.json').write_text(json.dumps(dict(checked=len(files), split=log), indent=1))
+    return log
+
+
+def lb_dir(item_id):
+    return item_id.replace('^', '_')
+
+
+def lb_prompts(agent, item_id):
+    """(system prompt or None, user prompt, schema) exactly as the leaderboard gave them, with our Whisper paths."""
+    d = LB_PROMPTS / LB_REF[agent] / lb_dir(item_id)
+    cmd = json.load(open(d / 'command.json'))
+    user = (d / 'prompt.txt').read_text()
+    claude_dir = LB_PROMPTS / LB_REF['claude'] / lb_dir(item_id)
+    schema = (claude_dir / 'schema.json').read_text()
+    system = None
+    if agent == 'claude':
+        system = cmd[cmd.index('--system-prompt') + 1]
+    elif agent == 'codex':
+        # The leaderboard's Codex instructions file is not in its traces: the Claude system prompt, with Codex's
+        # video path and tool names.
+        c = json.load(open(claude_dir / 'command.json'))
+        system = (c[c.index('--system-prompt') + 1]
+                  .replace('using the video file video.mp4 in the working directory',
+                           'using the video file input/video.mp4 in the working directory')
+                  .replace('Use only video.mp4 and', 'Use only input/video.mp4 and')
+                  .replace('Tools: Bash, and Read for viewing images.', 'Tools: the shell, and view_image for viewing images.'))
+    fix = lambda s: s.replace(LB_WHISPER[0], str(WHISPER['large-v3'])).replace(LB_WHISPER[1], str(WHISPER['small']))
+    return (fix(system) if system else None), fix(user), schema
+
+
+def video_line(path, shown_as):
+    """The leaderboard's description line of the video (same wording; values from ffprobe)."""
+    p = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(path)],
+                                  capture_output=True, text=True).stdout or '{}')
+    v = next((s for s in p.get('streams', []) if s.get('codec_type') == 'video'), {})
+    a = next((s for s in p.get('streams', []) if s.get('codec_type') == 'audio'), None)
+    num, den = (v.get('avg_frame_rate') or '0/1').split('/')
+    fps = float(num) / float(den or 1) if float(den or 1) else 0
+    fps_s = f'{fps:.0f}' if abs(fps - round(fps)) < 0.01 else f'{fps:.2f}'
+    audio = f"audio track {a.get('codec_name')} {a.get('sample_rate')} Hz" if a else 'no audio track'
+    dur = float(p.get('format', {}).get('duration', 0))
+    return (f"The video is the local file {shown_as} (original source video: duration {dur:.1f} s, "
+            f"{v.get('width')}x{v.get('height')}, {fps_s} fps, {audio}). Only this video is available.")
+
+
+def vstat_prompts(agent, q, video):
+    """(system, user, schema, answer key) for a VSTAT question in the leaderboard's format: the leaderboard's own system
+    prompt (Claude; Codex as on Video-Index) or preamble (Gemini), taken from a Video-Index item and changed only where
+    the question type differs (multiple choice: one letter; numeric: one number, JSON key answer_number)."""
+    ref = sorted(p.name for p in (LB_PROMPTS / LB_REF['claude']).iterdir())[0]
+    kind = 'mcq' if q['answer_type'] == 'mcq' else 'open' if q['answer_type'] == 'open' else 'numeric'
+    numeric = kind != 'mcq'
+    key = {'mcq': 'answer_letter', 'numeric': 'answer_number', 'open': 'answer_text'}[kind]
+    question = q['question']
+    if not numeric and '(A)' not in question:
+        question += '\n\n' + '\n'.join(f'({chr(65 + i)}) {c}' for i, c in enumerate(q['choices']))
+    letters = sorted(set(re.findall(r'^\(([A-Z])\)', question, re.M))) if not numeric else []
+    shown = './' + VIDEO_PATH[agent] if agent != 'codex' else VIDEO_PATH[agent]
+    ending = {'numeric': ' Inspect it however you choose, then answer with a single number.',
+              'open': (' Inspect it however you choose, then answer in a few sentences, stating your conclusion and '
+                       'the visual evidence for it.'),
+              'mcq': f" Inspect it however you choose, then answer with one letter from {', '.join(letters)}."}[kind]
+    task = question + '\n\n' + video_line(video, shown) + ending
+
+    def adapt(s):
+        s = s.replace('Answer the supplied multiple-choice question', 'Answer the supplied question')
+        if numeric:
+            slot = '<number>' if kind == 'numeric' else '<answer>'
+            s = (s.replace('Return the required JSON answer_letter and a brief reason.',
+                           f'Return the required JSON {key} and a brief reason.')
+                 .replace('{"answer_letter": "<letter>", "reason": "<brief reason>"}',
+                          f'{{"{key}": "{slot}", "reason": "<brief reason>"}}'))
+        return s
+    system, user_ref, _ = lb_prompts(agent, ref)
+    if agent == 'gemini':
+        preamble = user_ref.split('\n\n')[0]               # the leaderboard's Gemini instructions paragraph
+        system, user = None, adapt(preamble) + '\n\n' + task
+    else:
+        system, user = adapt(system), task
+    props = ({'answer_number': {'type': 'number'}} if kind == 'numeric' else
+             {'answer_text': {'type': 'string', 'minLength': 1, 'maxLength': 4000}} if kind == 'open' else
+             {'answer_letter': {'type': 'string', 'enum': letters}})
+    props['reason'] = {'type': 'string', 'minLength': 1, 'maxLength': 1600}
+    schema = json.dumps({'type': 'object', 'additionalProperties': False, 'properties': props,
+                         'required': [key, 'reason']}, indent=1)
+    return system, user, schema, key
+
+
+def item_ids():
+    """Our question index (1-based, run_eval order) -> Video-Index item_id."""
+    return {v: k for k, v in json.load(open(DATASET / 'index_map.json')).items()}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# One call of a CLI
+
+
+def cli_env(args, workspace, gpu):
+    """The environment of the CLI process (and of its shell tool): run_eval's agent env, with a per-call home."""
+    env = rv.agent_env(args, Path(os.environ.get('VT_DSH_HOME', rv.HOME / '.dsh_home')), args.bin_dirs, gpu)
+    home = workspace / '_home'
+    home.mkdir(exist_ok=True)
+    key = env['MODEL_PROXY_API_KEY']
+    env.update(HOME=str(home), HF_HOME=str(HF_HOME), HF_HUB_OFFLINE='1', NO_COLOR='1',
+               VT_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'index'),
+               VT_EMBED_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'embed'))
+    for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
+              'GOOGLE_API_KEY', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR'):
+        env.pop(k, None)
+    # No secrets in the agent's environment (2026-11-14: a Gemini agent ran `env` and its trace recorded the DeepSeek
+    # and proxy keys). Only the one credential the CLI itself needs is added back below.
+    for k in [k for k in env if re.search(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL', k, re.I)]:
+        env.pop(k)
+    if args.agent == 'claude':
+        (workspace / '_cfg').mkdir(exist_ok=True)
+        # No arbitrary inner limits (the user, 2026-11-13; time is graded later under the 3600 s rule): a shell command
+        # may run up to an hour (default 2 min, max 10 min) and a model response may take up to an hour (default 10 min).
+        env.update(BASH_DEFAULT_TIMEOUT_MS='3600000', BASH_MAX_TIMEOUT_MS='3600000', API_TIMEOUT_MS='3600000')
+        if args.first_party:
+            # Route test: Anthropic directly, signed in with a copy of this machine's Claude Code login (the user's
+            # subscription), instead of the Kaggle proxy. The copy lives in this call's _cfg and is deleted with the
+            # workspace; traces never copy _cfg.
+            cred = workspace / '_cfg' / '.credentials.json'
+            shutil.copy2(rv.HOME / '.claude' / '.credentials.json', cred)
+            cred.chmod(0o600)
+            env.update(CLAUDE_CONFIG_DIR=str(workspace / '_cfg'), DISABLE_AUTOUPDATER='1',
+                       **({} if os.environ.get('NATIVE_CC_ANALYTICS') == '1' else {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}))
+        else:
+            env.update(CLAUDE_CONFIG_DIR=str(workspace / '_cfg'), ANTHROPIC_BASE_URL=PROXY + '/anthropic',
+                       ANTHROPIC_AUTH_TOKEN=key, DISABLE_AUTOUPDATER='1', **({} if os.environ.get('NATIVE_CC_ANALYTICS') == '1' else {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}))
+    elif args.agent == 'codex':
+        env.update(CODEX_HOME=str(home / '.codex'), KAGGLE_PROXY_KEY=key)
+        (home / '.codex').mkdir(exist_ok=True)
+    else:
+        g = home / '.gemini'
+        (g / 'policies').mkdir(parents=True, exist_ok=True)
+        # Gemini CLI compresses long histories with a helper model (for models it does not know, the
+        # "chat-compression-default" alias -> gemini-3-pro-preview -> gemini-3.1-pro-preview-customtools), which the
+        # proxy does not serve: compression then fails (404) and the turn ends with no answer. Compress with the run's
+        # own model instead.
+        helper = {'modelConfig': {'model': args.model}}
+        aliases = {a: helper for a in ('chat-compression-default', 'chat-compression-3-pro', 'chat-compression-3-flash',
+                                       'agent-history-provider-summarizer')}
+        (g / 'settings.json').write_text(json.dumps({'security': {'auth': {'selectedType': 'gemini-api-key'}},
+                                                     'privacy': {'usageStatisticsEnabled': False},
+                                                     'modelConfigs': {'customAliases': aliases},
+                                                     # no arbitrary inner limit: a shell command may stay silent for
+                                                     # an hour (default 300 s kills long Whisper/OCR runs)
+                                                     'tools': {'shell': {'inactivityTimeout': 3600}},
+                                                     # debugging only (NATIVE_GEMINI_TELEMETRY=1): log every API
+                                                     # request/response, with finish and block reasons, to a local file
+                                                     **({'telemetry': {'enabled': True, 'target': 'local',
+                                                                       'outfile': str(home / 'telemetry.jsonl'),
+                                                                       'logPrompts': False}}
+                                                        if os.environ.get('NATIVE_GEMINI_TELEMETRY') == '1' else {})}))
+        # Compression threshold: Gemini CLI's default (0.5), as on the leaderboard (the user, 2026-11-13). Image-heavy
+        # v5 histories can pass the real 1,048,576-token limit first (HTTP 400, no answer): counted as v5's cost.
+        (g / 'policies' / 'benchcheck.toml').write_text(GEMINI_POLICY)
+        env.update(GEMINI_API_KEY=key, GOOGLE_GEMINI_BASE_URL=PROXY + '/genai', GEMINI_CLI_TRUST_WORKSPACE='true',
+                   GEMINI_CLI_NO_RELAUNCH='true', TMPDIR='/tmp',
+                   # Node heap 12 GB (default ~4 GB; the leaderboard's GEMINI_CLI_NO_RELAUNCH also stops the CLI from
+                   # relaunching itself with a larger heap). Image-heavy v5 histories crashed the CLI with "JavaScript
+                   # heap out of memory" (exit 134). A resource setting, chosen by the user on 2026-11-13: the extra
+                   # tool use needs more memory.
+                   NODE_OPTIONS='--max-old-space-size=12288')
+    return env
+
+
+def gemini_cli_ver(model):
+    """Leaderboard versions: 0.64 for 3.6/3.8 Flash, else 0.57. NATIVE_GEMINI_CLI=064|057 overrides (models not on the
+    leaderboard, e.g. Gemini 4 Hydrogen, which stops mid-task under 0.57)."""
+    v = os.environ.get('NATIVE_GEMINI_CLI')
+    if v in ('064', '057'):
+        return v
+    return '064' if model in ('gemini-3.8-flash', 'gemini-3.6-flash') else '057'
+
+
+def cli_cmd(args, workspace, system, schema, resume=None):
+    """The leaderboard command line for this CLI (prompt passed separately: argv for Claude/Gemini, stdin for Codex)."""
+    if args.agent == 'claude':
+        c = [str(CLI_ROOT / 'claude' / 'node_modules' / '.bin' / 'claude'), '-p', '--model', args.model,
+             '--effort', 'max', '--output-format', 'stream-json', '--verbose', '--setting-sources', '',
+             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', 'Bash,Read',
+             '--allowedTools', 'Bash,Read', '--permission-mode', 'dontAsk', '--disable-slash-commands',
+             '--json-schema', schema, '--system-prompt', system]
+        # The leaderboard ran with --no-session-persistence; the check turn needs the session, so bare keeps that
+        # flag and v5 keeps the session (the session file is not visible to the model).
+        if not args.v5:
+            c.append('--no-session-persistence')
+        if resume:
+            c += ['--resume', resume]
+        return c
+    if args.agent == 'codex':
+        cfg = workspace / '_home' / 'config'
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / 'schema.json').write_text(schema)
+        (cfg / 'instructions.txt').write_text(system)
+        state = workspace / '_home' / 'state'
+        (state / 'logs').mkdir(parents=True, exist_ok=True)
+        path = ':'.join([str(p) for p in args.bin_dirs] + [str(CLI_ROOT / 'codex' / 'node_modules' / '.bin'),
+                                                           '/usr/bin', '/bin'])
+        envset = dict(PATH=path, PYTHONDONTWRITEBYTECODE='1', TMPDIR=str(workspace / 'scratch'),
+                      XDG_CACHE_HOME=str(state / 'cache'), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
+                      MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1', HF_HOME=str(HF_HOME), HF_HUB_OFFLINE='1',
+                      VT_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'index'),
+                      VT_EMBED_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'embed'))
+        for k in ('VT_SERVER', 'CUDA_VISIBLE_DEVICES'):
+            if args.call_env.get(k):
+                envset[k] = args.call_env[k]
+        toml = lambda d: '{' + ','.join(f'{k}={json.dumps(v)}' for k, v in d.items()) + '}'
+        common = ['-m', args.model, '-c', 'model_reasoning_effort="max"',
+                  '-c', ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY + '/openapi",'
+                         'env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}'),
+                  '-c', 'model_provider="kaggle"', '-c', 'web_search="disabled"',
+                  '-c', f'model_catalog_json="{CLI_ROOT / "codex_catalog.json"}"',
+                  '-c', 'suppress_unstable_features_warning=true', '-c', 'project_doc_max_bytes=0',
+                  '-c', f'model_instructions_file="{cfg / "instructions.txt"}"',
+                  '-c', f'log_dir="{state / "logs"}"', '-c', f'sqlite_home="{state}"',
+                  '-c', 'shell_environment_policy.inherit="none"',
+                  '-c', 'shell_environment_policy.set=' + toml(envset)]
+        for f in CODEX_FEATURES_ON:
+            common += ['--enable', f]
+        for f in CODEX_FEATURES_OFF:
+            common += ['--disable', f]
+        out = ['--output-schema', str(cfg / 'schema.json'), '--output-last-message', str(state / 'final.json')]
+        x = str(CLI_ROOT / 'codex' / 'node_modules' / '.bin' / 'codex')
+        flags = ['--ignore-user-config', '--ignore-rules', '--strict-config', '--skip-git-repo-check', '--json']
+        if not args.v5:
+            flags.append('--ephemeral')            # as the leaderboard; v5 keeps the session for the check turn
+        if resume:
+            return [x, '-a', 'never', 'exec', 'resume', *flags, *common, '-c', 'sandbox_mode="danger-full-access"',
+                    *out, resume, '-']
+        return [x, '-a', 'never', 'exec', *flags, '-C', str(workspace), *common, '-s', 'danger-full-access', *out, '-']
+    ver = gemini_cli_ver(args.model)
+    c = [str(CLI_ROOT / f'gemini{ver}' / 'node_modules' / '.bin' / 'gemini'), '-m', args.model,
+         '--approval-mode', 'yolo', '--policy', str(workspace / '_home' / '.gemini' / 'policies' / 'benchcheck.toml'),
+         '-o', 'stream-json']
+    if resume:
+        c += ['--resume', 'latest']
+    return c
+
+
+def call(args, workspace, trace, tag, cmd, prompt, env, seconds):
+    """Run one CLI call in the sandbox; returns (stdout, returncode)."""
+    if args.agent == 'gemini':
+        cmd = cmd + ['-p', prompt]
+        stdin = subprocess.DEVNULL
+    elif args.agent == 'claude':
+        cmd = cmd + [prompt]
+        stdin = subprocess.DEVNULL
+    else:
+        stdin = subprocess.PIPE
+    full = rv.sandbox_cmd(cmd, workspace, args, args.dsh_home)
+    with open(trace / f'stderr{tag}.txt', 'w') as err:
+        proc = subprocess.Popen(full, cwd=workspace, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=err,
+                                text=True, start_new_session=True)
+        killer = threading.Timer(seconds, lambda: os.killpg(proc.pid, signal.SIGKILL)) if seconds else None
+        if killer:                                  # seconds None/0: no limit (time is recorded, graded later)
+            killer.start()
+        try:
+            out, _ = proc.communicate(prompt if stdin == subprocess.PIPE else None)
+        finally:
+            if killer:
+                killer.cancel()
+    out = out or ''
+    (trace / f'stdout{tag}.jsonl').write_text(out)
+    return out, proc.returncode
+
+
+def events(text):
+    for line in text.splitlines():
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def letter_in(text, key='answer_letter'):
+    """The answer (key: answer_letter, or answer_number for VSTAT numeric) of the last JSON object in text (a message
+    may put words before the JSON)."""
+    dec = json.JSONDecoder()
+    found = None
+    for m in re.finditer(r'\{', text or ''):
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get(key) not in (None, ''):
+            found = obj[key]
+    return found
+
+
+def answer_of(args, out, workspace):
+    """The answer of one call (None if it gave none), and the session id to resume. The JSON key is args.answer_key
+    (answer_letter on Video-Index; answer_number for VSTAT numeric questions)."""
+    key = getattr(args, 'answer_key', 'answer_letter')
+    has = lambda v: v not in (None, '')
+    letter, sid = None, None
+    if args.agent == 'claude':
+        for e in events(out):
+            if e.get('type') == 'system' and e.get('session_id'):
+                sid = e['session_id']
+            if e.get('type') == 'assistant':
+                for b in e.get('message', {}).get('content', []) or []:
+                    if isinstance(b, dict) and b.get('type') == 'tool_use' and b.get('name') == 'StructuredOutput':
+                        v = (b.get('input') or {}).get(key)
+                        letter = v if has(v) else letter
+            if e.get('type') == 'result' and isinstance(e.get('structured_output'), dict):
+                v = e['structured_output'].get(key)
+                letter = v if has(v) else letter
+    elif args.agent == 'codex':
+        for e in events(out):
+            if e.get('type') == 'thread.started':
+                sid = e.get('thread_id')
+        final = workspace / '_home' / 'state' / 'final.json'
+        for text in ([final.read_text()] if final.exists() else []) + [
+                e['item'].get('text', '') for e in events(out)
+                if e.get('type') == 'item.completed' and e.get('item', {}).get('type') == 'agent_message'][::-1]:
+            letter = letter_in(text, key)
+            if has(letter):
+                break
+    else:
+        sid = 'latest'
+        f = workspace / 'scratch' / 'answer.json'
+        cands = [f.read_text()] if f.exists() else []
+        msg = ''.join(e.get('content', '') for e in events(out) if e.get('type') == 'message'
+                      and e.get('role') == 'assistant')
+        cands += [msg]
+        for text in cands:
+            letter = letter_in(text, key)
+            if has(letter):
+                break
+    if not has(letter):
+        return None, sid
+    if key == 'answer_letter':
+        return (letter.strip().upper() if isinstance(letter, str) and letter.strip() else None), sid
+    if isinstance(letter, float) and letter.is_integer():
+        letter = int(letter)
+    return str(letter).strip(), sid
+
+
+def to_session(args, outs, workspace):
+    """The CLI transcripts as dsh-style session lines, so run_eval's measurement_digest and unopened_evidence read
+    them unchanged: every tool output as a tool/result, every image the model viewed as a read_image call."""
+    lines = []
+    view = lambda p: lines.append(json.dumps({'type': 'assistant/message', 'data': {'message': {'content': [
+        {'type': 'tool-call', 'name': 'read_image', 'arguments': json.dumps({'file_path': p})}]}}}))
+    result = lambda t: lines.append(json.dumps({'type': 'tool/result', 'data': {'message': {'content': [
+        {'type': 'text', 'text': t}]}}}))
+    for out in outs:
+        for e in events(out):
+            t = e.get('type')
+            if args.agent == 'claude' and t in ('assistant', 'user'):
+                for b in e.get('message', {}).get('content', []) or []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get('type') == 'tool_use' and b.get('name') == 'Read':
+                        view(str((b.get('input') or {}).get('file_path', '')))
+                    elif b.get('type') == 'tool_result':
+                        c = b.get('content')
+                        result(c if isinstance(c, str) else ''.join(x.get('text', '') for x in c or []
+                                                                    if isinstance(x, dict)))
+            elif args.agent == 'codex' and t == 'item.completed':
+                it = e.get('item', {})
+                if it.get('type') == 'command_execution':
+                    result(it.get('aggregated_output', ''))
+            elif args.agent == 'gemini':
+                if t == 'tool_use' and e.get('tool_name') == 'read_file':
+                    view(str((e.get('parameters') or {}).get('file_path', '')))
+                elif t == 'tool_result':
+                    result(str(e.get('output', '')))
+    if args.agent == 'codex':
+        # codex exec --json does not report view_image calls; its session rollout does
+        for f in (workspace / '_home' / '.codex' / 'sessions').rglob('*.jsonl'):
+            for ln in f.read_text(errors='replace').splitlines():
+                if 'view_image' in ln:
+                    for p in re.findall(r'\\?"path\\?"\s*:\s*\\?"([^"\\]+)', ln):
+                        view(p)
+    return '\n'.join(lines) + '\n'
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def run_one(q, idx, args, out_dir, lock, preds_path, gpu_slots):
+    gpu = gpu_slots.get() if gpu_slots else None
+    try:
+        return _run_one(q, idx, args, out_dir, lock, preds_path, gpu)
+    finally:
+        if gpu_slots:
+            gpu_slots.put(gpu)
+
+
+def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
+    item = args.items[idx]
+    src = args.dataset / q['video_path']
+    tag = f'q{idx:04d}'
+    workspace, trace = out_dir / 'work' / tag, out_dir / 'traces' / tag
+    if workspace.exists():
+        shutil.rmtree(workspace)
+    workspace.mkdir(parents=True)
+    trace.mkdir(parents=True, exist_ok=True)
+    (workspace / 'scratch').mkdir()
+    vpath = workspace / VIDEO_PATH[args.agent]
+    vpath.parent.mkdir(exist_ok=True)
+    if args.bench in ('vstat', 'hss'):           # HSS: open answers, same leaderboard-style prompt
+        system, user, schema, answer_key = vstat_prompts(args.agent, q, src)
+    else:
+        (system, user, schema), answer_key = lb_prompts(args.agent, item), 'answer_letter'
+    again = answer_again(args.agent, answer_key)
+    if args.v5 and args.no_overview:
+        # Ablation: v5 without the prepared overview (vt + the check turn, whose digest is then only the agent's own
+        # vt measurements; no unopened close-ups to list).
+        os.link(src, vpath)
+        user = user + '\n\n' + V5_NOTE_NO_OVERVIEW + '\n\n' + args.vt_paragraph
+    elif args.v5:
+        # The overview is built under the dataset's file name (same cached passes and evidence as the DeepSeek v5
+        # run), then the video takes the leaderboard's name and the overview text follows it.
+        orig = workspace / src.name
+        os.link(src, orig)
+        plan = rv.question_plan(q['question'], 'deepseek')
+        server = args.vt_servers.get(gpu) if args.vt_servers else None
+        ov = rv.prepare_overview(orig, workspace, trace, plan, server)
+        if args.agent == 'gemini':
+            split = gemini_screen_overview(workspace, os.environ['MODEL_PROXY_API_KEY'], trace)
+            for name, ps in split.items():           # point the overview text at the parts
+                base = Path(name).name
+                ov = ov.replace(base, ' + '.join(ps))
+            if split:
+                ov += ('\n(Some overview images were split into parts, *_partN, because the model provider rejected '
+                       'the full page; together the parts show the same frames.)')
+        os.rename(orig, vpath)
+        ov = ov.replace(src.name, VIDEO_PATH[args.agent])
+        for f in (workspace / 'overview').rglob('*'):
+            if f.suffix in ('.txt', '.json', '.md') and f.is_file():
+                t = f.read_text(errors='replace')
+                if src.name in t:
+                    f.write_text(t.replace(src.name, VIDEO_PATH[args.agent]))
+        user = user + '\n\n' + V5_NOTE + '\n\n' + args.vt_paragraph + '\n\n' + ov
+    else:
+        os.link(src, vpath)
+    prompt = user                                   # (Gemini's prompt already starts with the leaderboard preamble)
+    (trace / 'prompt.txt').write_text(prompt)
+    if system:
+        (trace / 'system_prompt.txt').write_text(system)
+    env = cli_env(args, workspace, gpu)
+    if args.vt_servers and gpu in args.vt_servers:
+        env['VT_SERVER'] = args.vt_servers[gpu]
+    args_local = argparse.Namespace(**vars(args))
+    args_local.call_env = env
+    args_local.answer_key = answer_key
+    started, error, timed_out = time.monotonic(), None, False
+    left = lambda: max(300, args.timeout - (time.monotonic() - started)) if args.timeout else None
+    out, rc = call(args_local, workspace, trace, '', cli_cmd(args_local, workspace, system, schema), prompt, env,
+                   args.timeout or None)
+    outs = [out]
+    letter, sid = answer_of(args_local, out, workspace)
+    if rc is not None and rc < 0:
+        timed_out = True
+        if not letter:
+            error = f'killed after {args.timeout}s without an answer'
+    elif rc != 0 and not letter:
+        error = f'exit {rc}: ' + (trace / 'stderr.txt').read_text(errors='replace')[-400:].strip()
+    # v5 (as run_eval.py): a session that ended without an answer (e.g. Gemini's empty reply after viewing images)
+    # is resumed once to ask for it.
+    resumed_for_answer = False
+    if (args.v5 or args.nudge) and not letter and not error and sid:
+        if args.agent == 'gemini':
+            (workspace / 'scratch' / 'answer.json').unlink(missing_ok=True)
+        task = ('You stopped without giving a final answer. Using what you have already found, answer the question '
+                'now. ' + again[len('Then '):][:1].upper() + again[len('Then ') + 1:])
+        out3, rc3 = call(args_local, workspace, trace, '_resume',
+                         cli_cmd(args_local, workspace, system, schema, resume=sid), task, env, left())
+        outs.append(out3)
+        letter, sid3 = answer_of(args_local, out3, workspace)
+        sid = sid3 or sid
+        resumed_for_answer = bool(letter)
+    first_answer, reconciled = letter, None
+    if args.v5 and letter and sid and not timed_out:
+        (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
+        digest = rv.measurement_digest(trace / 'session.jsonl')
+        unopened = rv.unopened_evidence(trace / 'session.jsonl', workspace)
+        task = rv.RECONCILE.replace('{marker}\nANSWER: <your answer>', '{marker}').format(
+            digest=digest or '(no vt measurements were run)', marker=again,
+            unopened=rv.UNOPENED.format(files='\n'.join(unopened)) if unopened else '')
+        (trace / 'reconcile_prompt.txt').write_text(task)
+        if args.agent == 'gemini':
+            (workspace / 'scratch' / 'answer.json').unlink(missing_ok=True)
+        if args.agent == 'codex':
+            (workspace / '_home' / 'state' / 'final.json').unlink(missing_ok=True)
+        out2, rc2 = call(args_local, workspace, trace, '_reconcile',
+                         cli_cmd(args_local, workspace, system, schema, resume=sid), task, env, left())
+        outs.append(out2)
+        l2, _ = answer_of(args_local, out2, workspace)
+        if l2:
+            letter, reconciled = l2, True
+        else:
+            reconciled = False
+    (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
+    if (workspace / 'vt_out').is_dir():
+        shutil.copytree(workspace / 'vt_out', trace / 'vt_out', dirs_exist_ok=True)
+    if args.agent == 'codex':
+        for f in (workspace / '_home' / '.codex' / 'sessions').rglob('*.jsonl'):
+            shutil.copy2(f, trace / ('rollout_' + f.name))
+    if args.agent == 'gemini' and (workspace / '_home' / 'telemetry.jsonl').exists():
+        shutil.copy2(workspace / '_home' / 'telemetry.jsonl', trace / 'telemetry.jsonl')
+    if args.agent == 'gemini' and (workspace / 'scratch' / 'answer.json').exists():
+        shutil.copy2(workspace / 'scratch' / 'answer.json', trace / 'answer.json')
+    rec = dict(index=idx, item_id=item, video_path=q['video_path'], source_task=q.get('source_task'),
+               answer_type=q['answer_type'], question=q['question'], answer=q['answer'], prediction=letter,
+               answer_line_found=bool(letter), correct=None if error else rv.score(q, letter or ''),
+               error=error, timed_out=timed_out, wall_seconds=round(time.monotonic() - started, 1), trace=str(trace),
+               agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, gpu=gpu, first_answer=first_answer,
+               reconciled=reconciled, resumed_for_answer=resumed_for_answer)
+    with lock:
+        with open(preds_path, 'a') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    shutil.rmtree(workspace, ignore_errors=True)
+    return rec
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--agent', choices=['claude', 'codex', 'gemini'], required=True)
+    p.add_argument('--model', required=True, help='model id as the CLI names it, e.g. claude-opus-5-5, gpt-6.1-sol')
+    p.add_argument('--name', required=True)
+    p.add_argument('--v5', action='store_true', help='add vt, the prepared overview and the check turn')
+    p.add_argument('--first-party', action='store_true',
+                   help='claude only: Anthropic directly with this machine\'s Claude Code login, not the Kaggle proxy')
+    p.add_argument('--no-overview', action='store_true', help='with --v5: ablation without the prepared overview')
+    p.add_argument('--nudge', action='store_true',
+                   help='bare runs too: a session that ends without an answer is resumed once to ask for it (as v5 '
+                        'always does), and no-answer rows are redone on resume. For models not on the leaderboard '
+                        '(Gemini 4 Hydrogen ends turns mid-task); the user, 2026-11-14')
+    p.add_argument('--bench', choices=['videoindex', 'vstat', 'hss'], default='videoindex',
+                   help='vstat: VSTAT questions in the leaderboard protocol (prompts built from the leaderboard\'s own '
+                        'text; numeric answers as answer_number, scored by VSTAT MRA in score.py)')
+    p.add_argument('--sample', help='with --bench vstat: frozen sample name (scripts/evaluation/frozen_samples/NAME.json)')
+    p.add_argument('--index', type=int, action='append', default=[])
+    p.add_argument('--all', action='store_true')
+    p.add_argument('--workers', type=int, default=4)
+    p.add_argument('--timeout', type=int, default=3600,
+                   help='seconds per question, 0 = no limit (the user, 2026-11-13: record overtime answers and count '
+                        'them wrong at grading, so results past the leaderboard\'s 3600 s can still be compared)')
+    p.add_argument('--runs', type=Path, default=rv.DEFAULT_RUNS)
+    p.add_argument('--servers', help='JSON {gpu: url} written by vt_shared_servers.py (else this run starts its own)')
+    p.add_argument('--observation', choices=['json', 'overlay'], default='json',
+                   help='with --v5: how vt results reach the agent: json (v5) or overlay (ablation: measurements drawn '
+                        'on frames, sealed vt client; as run_eval.py --observation overlay)')
+    args = p.parse_args()
+    if args.observation == 'overlay':
+        if not args.v5:
+            sys.exit('--observation overlay needs --v5')
+        if args.servers:
+            sys.exit('--observation overlay starts its own vt servers (shared servers serve JSON)')
+        os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
+    else:
+        os.environ.pop('VT_OBSERVATION', None)
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
+        sys.exit('--name must be a safe folder name')
+    if not os.environ.get('MODEL_PROXY_API_KEY'):
+        sys.exit('source ~/.secrets/kaggle.env first')
+    args.dataset = {'vstat': VSTAT, 'hss': HSS}.get(args.bench, DATASET)
+    args.route = 'deepseek'                         # only for run_eval's question plans (cached)
+    questions = rv.load_questions(args.dataset)
+    if args.bench in ('vstat', 'hss'):
+        args.items = {i: q.get('video_id', f'{args.bench}_{i}') for i, q in enumerate(questions, 1)}
+        if args.sample:
+            picked = sorted(json.load(open(SAMPLES / f'{args.sample}.json'))['indices'])
+        else:
+            picked = sorted(set(args.index))
+        if args.index and args.sample:
+            picked = [i for i in picked if i in set(args.index)]
+    else:
+        args.items = item_ids()
+        picked = list(range(1, len(questions) + 1)) if args.all else sorted(set(args.index))
+    if not picked:
+        sys.exit('Give --index N (repeatable), --all, or (vstat) --sample NAME')
+    for i in picked:                                # the leaderboard prompt must exist and match our question
+        if args.bench in ('vstat', 'hss'):
+            continue
+        _, user, _ = lb_prompts(args.agent, args.items[i])
+        if questions[i - 1]['question'].split('\n')[0][:60] not in user:
+            sys.exit(f'q{i}: leaderboard prompt does not match our question')
+    out_dir = (args.runs / args.name).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    preds_path = out_dir / 'predictions.jsonl'
+    done = set()
+    if preds_path.exists():
+        for line in preds_path.read_text().splitlines():
+            r = json.loads(line)
+            if not r.get('error') and (r.get('prediction') or not (args.v5 or args.nudge)):
+                done.add(r['index'])            # v5: a question that ended without an answer is redone (resume step)
+            elif (r.get('error') and OVERSIZE.search(str(r['error'])) and os.environ.get('NATIVE_RETRY_OVERSIZE') != '1'
+                  and not key_rejected(out_dir, r['index'])):
+                done.add(r['index'])            # oversized Gemini request: final, counted as no answer (see OVERSIZE)
+            else:
+                done.discard(r['index'])
+    todo = [i for i in picked if i not in done]
+    args.dsh_home = Path(os.environ.get('VT_DSH_HOME', rv.HOME / '.dsh_home'))
+    args.bin_dirs = []
+    agent_py = rv.HERE / 'agent-env' / 'bin' / 'python'
+    shim = rv.HERE / '.agent_bin'
+    shim.mkdir(exist_ok=True)
+    for n in ('python3', 'python'):
+        (shim / n).unlink(missing_ok=True)
+        (shim / n).write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+        (shim / n).chmod(0o755)
+    args.bin_dirs.append(shim)
+    args.vt_paragraph = ''
+    if not args.v5:
+        # Bare = the leaderboard protocol: the agent's python is only the evaluation environment (agent-env). Hide the
+        # vt tools' environment (torch, OCR and vision models), which a bare agent could otherwise find and use.
+        vt_env = str((rv.HERE / '.venv').resolve())
+        os.environ['VT_SANDBOX_HIDE'] = ':'.join(p for p in [os.environ.get('VT_SANDBOX_HIDE', ''), vt_env] if p)
+    if args.v5:
+        args.bin_dirs.insert(0, rv.HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
+        args.vt_paragraph = (rv.HERE / 'prompt_vtools.txt').read_text().strip()
+        rv.SPEECH_OVERVIEW = True
+        for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in todo}.values()), 1):
+            v = args.dataset / questions[i - 1]['video_path']
+            print(f'[index {n}] vt index build {v.name}', flush=True)
+            subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+                   effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
+                   cli={'claude': '2.1.300', 'codex': '0.154.0',
+                        'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]
+                        }[args.agent], proxy=PROXY, code=rv.code_version()),
+              open(out_dir / 'run.json', 'w'), indent=1)
+    print(f'{args.name}: {len(todo)} to run, {args.workers} at a time; {args.agent} {args.model} v5={args.v5}',
+          flush=True)
+    lock = threading.Lock()
+    gpus = rv.visible_gpus()
+    gpu_slots = None
+    if gpus:
+        gpu_slots = queue.Queue()
+        for n in range(args.workers):
+            gpu_slots.put(gpus[n % len(gpus)])
+    if args.v5 and args.servers:                    # shared servers (vt_shared_servers.py), used by several runs
+        servers = {}
+        args.vt_servers = json.loads(Path(args.servers).read_text())
+    else:
+        servers = rv.start_vt_servers(gpus, out_dir / 'work', out_dir) if args.v5 and gpus else {}
+        args.vt_servers = {g: url for g, (url, _) in servers.items()}
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    try:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futs = {pool.submit(run_one, questions[i - 1], i, args, out_dir, lock, preds_path, gpu_slots): i
+                    for i in todo}
+            for f in as_completed(futs):
+                i = futs[f]
+                try:
+                    r = f.result()
+                    mark = 'ERROR' if r['error'] else ('RIGHT' if r['correct'] else 'wrong')
+                    print(f"[q{i}] {mark} {r['wall_seconds']}s: {r['prediction']!r} (gold {r['answer']!r})"
+                          + (f" first {r['first_answer']!r}" if r['reconciled'] else '')
+                          + (f" ERROR {r['error'][:200]}" if r['error'] else ''), flush=True)
+                except Exception as e:
+                    print(f'[q{i}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
+    finally:
+        for _, proc in servers.values():
+            proc.terminate()
+    rows = {}
+    for line in preds_path.read_text().splitlines() if preds_path.exists() else []:
+        r = json.loads(line)
+        if r['index'] in picked:
+            rows[r['index']] = r
+    print(f'{args.name}: {sum(bool(r["correct"]) for r in rows.values())}/{len(rows)} correct; '
+          f'{sum(1 for r in rows.values() if r["error"])} errors', flush=True)
+
+
+if __name__ == '__main__':
+    main()
