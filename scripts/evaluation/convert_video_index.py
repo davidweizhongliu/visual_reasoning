@@ -2,6 +2,8 @@
 evaluators read, so every runner and grader works on it unchanged.
 
   python scripts/evaluation/convert_video_index.py datasets/video_index_v1_1
+  python scripts/evaluation/convert_video_index.py datasets/video_index_v1_1 --no-videos   (metadata only: for
+      reproducing the paper's tables from the released runs, which needs index_map.json but no video)
 
 Each item becomes an MCQ with its options inlined as "(A) ...", grouped by source benchmark
 (source_task). Dataset indices (the --index numbering) follow items/test.jsonl order, which
@@ -13,11 +15,12 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
+need_videos = "--no-videos" not in sys.argv[2:]
 items = [json.loads(line) for line in (root / "items" / "test.jsonl").read_text().splitlines() if line.strip()]
 
 data = {}
 for item in items:
-    if not (root / item["video"]).is_file():
+    if need_videos and not (root / item["video"]).is_file():
         sys.exit(f"missing video for {item['item_id']}: {item['video']}")
     letters = [chr(65 + i) for i in range(len(item["options"]))]
     if item["answer"] not in letters or letters.index(item["answer"]) != item["answer_idx"]:

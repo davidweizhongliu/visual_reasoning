@@ -1,7 +1,7 @@
 """Shared inputs and helpers for the paper's analysis scripts (scripts/analysis/*.py).
 
 Reads local files only (override the locations with environment variables):
-  VT_RUNS      run folders, one per run, as on the Hugging Face runs repo (default /mnt/video/visual_reasoning/runs)
+  VT_RUNS      run folders, one per run (default runs/ in this repository; harness/download.sh tables fills it)
   the Video-Index leaderboard's official trace archives in datasets/video_index_v1_1/traces/ (baselines marked with a
                dagger in Table 1), read in place
   VT_DS_BARE   the DeepSeek bare Video-Index per-question file (default
@@ -19,7 +19,7 @@ import sys
 import tarfile
 from math import comb
 
-ROOT = '/mnt/video/visual_reasoning'
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repository
 RUNS = os.environ.get('VT_RUNS', f'{ROOT}/runs')
 DS_BARE = os.environ.get('VT_DS_BARE', '/mnt/video/vtdev/secrets/reviews/vidx_bare_deepseek_per_question.csv')
 if 'VT_DS_BARE' not in os.environ and not os.path.exists(DS_BARE):   # runs downloaded with download_runs.py

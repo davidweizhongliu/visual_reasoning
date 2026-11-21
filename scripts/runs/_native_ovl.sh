@@ -16,6 +16,7 @@ export OPENCV_FOR_THREADS_NUM=${OPENCV_FOR_THREADS_NUM:-4} OPENCV_FFMPEG_CAPTURE
 source ~/.secrets/kaggle.env
 source ~/.secrets/deepseek.env                       # only for question plans not yet cached (text-only, cheap)
 export VT_RUNS=/mnt/video/visual_reasoning/runs VT_DSH_HOME=/mnt/video/dsh_home
+export VT_NATIVE_CLI=${VT_NATIVE_CLI:-/mnt/video/native_cli} VT_LB_PROMPTS=${VT_LB_PROMPTS:-/mnt/video/vtdev/lbprompts}   # this VM's layout (defaults: native_cli/, datasets/lbprompts/)
 export VT_SANDBOX_HIDE=/mnt/video/dsh_home:/mnt/video/vtdev:/mnt/video/visual_reasoning/datasets:/mnt/video/vr_ablation:/home/ubuntu/.cache/huggingface/hub/datasets--Video-Index--Video-Index-v1-1:/home/ubuntu/.cache/huggingface/hub/datasets--dl3533--vt-harness-runs
 cd /mnt/video/vr_native_ovl/harness
 flags=(--observation overlay --agent "$AGENT" --model "$MODEL" --name "$NAME" --workers "${WORKERS:-4}" --runs "$VT_RUNS" --timeout "${TIMEOUT:-0}")

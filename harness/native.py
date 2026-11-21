@@ -30,10 +30,11 @@ from pathlib import Path
 
 import run_eval as rv
 
-DATASET = Path('/mnt/video/visual_reasoning/datasets/video_index_v1_1')
-VSTAT = Path('/mnt/video/visual_reasoning/datasets/vstat')
-HSS = Path('/mnt/video/visual_reasoning/datasets/hss')
-SAMPLES = Path('/mnt/video/visual_reasoning/scripts/evaluation/frozen_samples')
+REPO = rv.HERE.parent                                   # paths relative to the repository (harness/download.sh fills datasets/)
+DATASET = REPO / 'datasets' / 'video_index_v1_1'
+VSTAT = REPO / 'datasets' / 'vstat'
+HSS = REPO / 'datasets' / 'hss'
+SAMPLES = REPO / 'scripts' / 'evaluation' / 'frozen_samples'
 # 2026-11-16 (user decision): Gemini CLI questions whose request grew past the Kaggle proxy's 100 MiB limit (the CLI
 # resends the whole history, images included, every turn) fail with "fetch failed" inside streamWithRetries, or the CLI
 # runs out of memory first (Node heap OOM, exit 134; "Invalid string length"). They count as no answer, a cost of the
@@ -49,8 +50,10 @@ def key_rejected(out_dir, index):
         if any(k in t for k in ('status: 401', 'status: 403', '"code":401', '"code":403', 'Authorization', 'PERMISSION_DENIED')):
             return True
     return False
-LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', '/mnt/video/vtdev/lbprompts'))   # extracted leaderboard prompts
-CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', '/mnt/video/native_cli'))
+# Leaderboard prompts extracted from Video-Index's trace archives, and the pinned agent CLIs; harness/install_native.sh
+# puts them here. datasets/ is hidden from agents by the sandbox.
+LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', REPO / 'datasets' / 'lbprompts'))
+CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', REPO / 'native_cli'))
 PROXY = os.environ.get('MODEL_PROXY_URL', 'https://mp-staging.kaggle.net/models').rstrip('/')
 HF_HOME = Path(os.environ.get('HF_HOME', rv.HOME / '.cache' / 'huggingface'))
 WHISPER = {n: next((HF_HOME / 'hub' / f'models--Systran--faster-whisper-{n}' / 'snapshots').glob('*'))

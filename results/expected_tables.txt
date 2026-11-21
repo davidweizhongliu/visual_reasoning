@@ -1,0 +1,176 @@
+##### scripts/analysis/main_results.py (Tables 1 and 3, Sec. 5.1-5.2, per-model tests)
+Downloading numpy (16.0MiB)
+ Downloaded numpy
+Installed 1 package in 25ms
+=== Video-Index 1.1 (144 questions per model) ===
+DeepSeek-V4.1-Flash-1017   base  33 ours  38  discordant 16/11  McNemar p=0.442   perception 7/33 -> 12/33
+Gemini 3.6 Flash           base  43 ours  44  discordant 19/18  McNemar p=1.000   perception 8/33 -> 11/33
+Gemini 3.8 Flash           base  54 ours  54  discordant 13/13  McNemar p=1.000   perception 10/33 -> 13/33
+Gemini 4 Argon             base  59 ours  70  discordant 26/15  McNemar p=0.117   perception 13/33 -> 13/33
+Gemini 4 Carbon            base  82 ours  78  discordant 13/17  McNemar p=0.585   perception 18/33 -> 19/33
+Gemini 4 Hydrogen          base  68 ours  65  discordant 15/18  McNemar p=0.728   perception 15/33 -> 13/33
+GPT-6.1 Sol                base  59 ours  60  discordant 16/15  McNemar p=1.000   perception 12/33 -> 17/33
+GPT-6.1 Terra              base  62 ours  57  discordant 14/19  McNemar p=0.487   perception 14/33 -> 14/33
+Table 3 (pooled over the eight models; McNemar pools model x question pairs, descriptive):
+  all                      n=144  base 39.9  ours 40.5  diff +0.5 pts [-2.2, +3.3]  discordant 132/126  McNemar p=0.756
+  Perception               n= 33  base 36.7  ours 42.4  diff +5.7 pts [-0.3, +11.6]  discordant 40/25  McNemar p=0.082
+  Temporal                 n= 35  base 37.9  ours 38.9  diff +1.1 pts [-4.6, +6.7]  discordant 34/31  McNemar p=0.804
+  Spatial and physical     n= 39  base 35.9  ours 34.9  diff -1.0 pts [-6.0, +4.1]  discordant 31/34  McNemar p=0.804
+  Reasoning and knowledge  n= 37  base 49.0  ours 45.9  diff -3.0 pts [-8.3, +2.2]  discordant 27/36  McNemar p=0.314
+question-clustered bootstrap, all: +0.52 pts [-2.7, +3.8]
+perception gain vs zero, question-level sign-flip p=0.202
+perception minus other labels: +6.7 pts, label-permutation p=0.096
+leave-one-model-out (perception minus others): deepseek +5.5, gem36flash +6.1, gem38flash +6.0, argon +9.1, carbon +6.6, hydrogen +8.4, gpt61sol +5.0, gpt61terra +7.0
+perception without Sol and DeepSeek: 39.4 -> 41.9
+
+=== VSTAT YouTube numeric (100 questions) ===
+DeepSeek-V4.1-Flash-1017   exact 30 -> 40  discordant 20/10  p=0.099   MRA 43.7 -> 51.7
+Gemini 3.6 Flash           exact 30 -> 37  discordant 16/9  p=0.230   MRA 46.7 -> 50.6
+Gemini 3.8 Flash           exact 49 -> 44  discordant 9/14  p=0.405   MRA 60.3 -> 53.6
+Gemini 4 Argon             exact 49 -> 62  discordant 25/12  p=0.047   MRA 62.3 -> 73.3
+Gemini 4 Carbon            exact 63 -> 62  discordant 10/11  p=1.000   MRA 76.6 -> 70.1
+Gemini 4 Hydrogen          exact 49 -> 57  discordant 22/14  p=0.243   MRA 61.9 -> 68.3
+GPT-6.1 Sol                exact 73 -> 72  discordant 9/10  p=1.000   MRA 84.7 -> 81.8
+GPT-6.1 Terra              exact 79 -> 75  discordant 4/8  p=0.388   MRA 88.6 -> 84.5
+pooled discordant 115/88  McNemar p=0.068
+
+=== VSTAT YouTube multiple choice (100 questions) ===
+DeepSeek-V4.1-Flash-1017   69 -> 73  discordant 9/5  p=0.424
+Gemini 3.6 Flash           59 -> 57  discordant 7/9  p=0.804
+Gemini 3.8 Flash           76 -> 69  discordant 5/12  p=0.143
+Gemini 4 Argon             73 -> 79  discordant 11/5  p=0.210
+Gemini 4 Carbon            88 -> 87  discordant 3/4  p=1.000
+Gemini 4 Hydrogen          82 -> 83  discordant 9/8  p=1.000
+GPT-6.1 Sol                84 -> 85  discordant 3/2  p=1.000
+GPT-6.1 Terra              91 -> 92  discordant 2/1  p=1.000
+
+=== VSTAT self-recorded (100 questions; official score = (MCQ correct + sum of numeric MRA) / 100) ===
+DeepSeek-V4.1-Flash-1017   66.5 -> 69.1   correct/exact discordant 14/12  McNemar p=0.845
+Gemini 3.6 Flash           56.5 -> 54.6   correct/exact discordant 14/18  McNemar p=0.597
+Gemini 3.8 Flash           72.7 -> 69.0   correct/exact discordant 8/11  McNemar p=0.648
+Gemini 4 Argon             80.2 -> 87.2   correct/exact discordant 16/8  McNemar p=0.152
+Gemini 4 Carbon            94.8 -> 92.1   correct/exact discordant 2/5  McNemar p=0.453
+Gemini 4 Hydrogen          86.2 -> 88.8   correct/exact discordant 6/3  McNemar p=0.508
+GPT-6.1 Sol                91.0 -> 97.8   correct/exact discordant 9/1  McNemar p=0.021
+GPT-6.1 Terra              94.8 -> 98.4   correct/exact discordant 3/0  McNemar p=0.250
+
+=== Table 1 (Base / Ours) ===
+Model                               vi      vi_perc        exact          mra           mc         self
+DeepSeek-V4.1-Flash-1017    22.9  26.4   21.2  36.4   30.0  40.0   43.7  51.7   69.0  73.0   66.5  69.1
+Gemini 3.6 Flash            29.9  30.6   24.2  33.3   30.0  37.0   46.7  50.6   59.0  57.0   56.5  54.6
+Gemini 3.8 Flash            37.5  37.5   30.3  39.4   49.0  44.0   60.3  53.6   76.0  69.0   72.7  69.0
+Gemini 4 Argon              41.0  48.6   39.4  39.4   49.0  62.0   62.3  73.3   73.0  79.0   80.2  87.2
+Gemini 4 Carbon             56.9  54.2   54.5  57.6   63.0  62.0   76.6  70.1   88.0  87.0   94.8  92.1
+Gemini 4 Hydrogen           47.2  45.1   45.5  39.4   49.0  57.0   61.9  68.3   82.0  83.0   86.2  88.8
+GPT-6.1 Sol                 41.0  41.7   36.4  51.5   73.0  72.0   84.7  81.8   84.0  85.0   91.0  97.8
+GPT-6.1 Terra               43.1  39.6   42.4  42.4   79.0  75.0   88.6  84.5   91.0  92.0   94.8  98.4
+Average                     39.9  40.5   36.7  42.4   52.8  56.1   65.6  66.7   77.8  78.1   80.3  82.1
+
+=== Question-clustered tests for the Table 1 averages ===
+Each question's paired differences are summed over the eight models; the sign-flip test flips each question's
+sum as a unit, and the 95% CI is a bootstrap over questions. Units: points (accuracy, MRA or official score).
+  Video-Index, all           n=144  diff +0.5 pts  95% CI [-2.7, +3.9]  sign-flip p=0.797
+  Video-Index, perception    n= 33  diff +5.7 pts  95% CI [-1.9, +13.6]  sign-flip p=0.204
+  YT numeric, exact          n=100  diff +3.4 pts  95% CI [-0.2, +7.1]  sign-flip p=0.088
+  YT numeric, MRA            n=100  diff +1.1 pts  95% CI [-2.0, +4.3]  sign-flip p=0.485
+  YT multiple choice         n=100  diff +0.4 pts  95% CI [-2.4, +3.1]  sign-flip p=0.859
+  Self-recorded, official    n=100  diff +1.8 pts  95% CI [-0.7, +4.4]  sign-flip p=0.180
+
+##### scripts/analysis/tasks.py (Table 2)
+table_tennis         +8   (15 questions x 8 models)
+boxing               +7   (7 questions x 8 models)
+soccer               +7   (15 questions x 8 models)
+carousel             +5   (3 questions x 8 models)
+eating_contest       +3   (4 questions x 8 models)
+neuro_tracker        +2   (2 questions x 8 models)
+basketball           +1   (11 questions x 8 models)
+coffee               +1   (3 questions x 8 models)
+lego                 +1   (5 questions x 8 models)
+matryoshka           +1   (1 questions x 8 models)
+tennis               +1   (9 questions x 8 models)
+horse_racing         +0   (1 questions x 8 models)
+cooking              -1   (2 questions x 8 models)
+memory_card          -1   (3 questions x 8 models)
+bouldering           -2   (4 questions x 8 models)
+order_packing        -3   (6 questions x 8 models)
+volleyball           -3   (9 questions x 8 models)
+
+##### scripts/analysis/tool_use.py (Table 4, tool-use rates)
+=== Table 4 (all eight models x four sets; baselines as in Table 1) ===
+Used vt  questions 1267  base 50.2  ours 53.9  (+3.7)  fixed 180  broken 133  McNemar p=0.0092  question-clustered sign-flip p=0.0157 (411 questions)
+No vt    questions 2285  base 65.5  ours 65.6  (+0.1)  fixed 188  broken 185  McNemar p=0.9175  question-clustered sign-flip p=0.9224 (438 questions)
+gain difference, used vt minus no vt: +3.6 pts, question-cluster bootstrap 95% CI [+0.3, +6.9]
+
+=== % of questions where the agent ran at least one vt command ===
+Model                      Video-Index  YT numeric   YT MC  Self-rec.
+DeepSeek-V4.1-Flash-1017            92          95      81         77
+Gemini 3.6 Flash                    19           9       3          5
+Gemini 3.8 Flash                    15          17       4         21
+Gemini 4 Argon                      61          51      44         19
+Gemini 4 Carbon                     47          11       6          7
+Gemini 4 Hydrogen                   73          57      66         33
+GPT-6.1 Sol                         15          10       2          0
+GPT-6.1 Terra                       58          55      27         21
+
+% of questions with at least one OpenCV (cv2) command, all four sets: DeepSeek-V4.1-Flash-1017 73, Gemini 3.6 Flash 96, Gemini 3.8 Flash 98, Gemini 4 Argon 44, Gemini 4 Carbon 90, Gemini 4 Hydrogen 73, GPT-6.1 Sol 99, GPT-6.1 Terra 93
+
+##### scripts/analysis/heldout.py (Sec. 5.3, held-out test)
+H1: exact 168/393 (42.75%) -> 203/393 (51.65%), +8.91 pts; discordant 73/38; exact McNemar p = 0.00115
+unanswered: Perception-as-Text 25, baseline 5
+MRA 63.9 -> 69.0 (+5.1)
+H1b video-clustered sign-flip (144 videos), exact: p = 0.00479
+H1b video-clustered sign-flip (144 videos), MRA: p = 0.03152
+
+##### scripts/analysis/overlays.py (Table 5)
+Arm                      VI  exact    MRA  YT MC   Self   self-rec. numeric subset (29 q): MRA, exact
+Base (no tools)        22.9     30   43.7     69   66.5   46.6, 10/29
+Overlays               22.9     32   44.6     72   65.1   55.5, 14/29
+Perception-as-Text     26.4     40   51.7     73   69.1   48.6, 10/29
+
+Paired exact McNemar (one model; questions independent within a set):
+  Perception-as-Text vs Base (no tools)  Video-Index        discordant 16/11  p=0.442
+  Perception-as-Text vs Base (no tools)  YT numeric exact   discordant 20/10  p=0.099
+  Perception-as-Text vs Base (no tools)  YT MC              discordant 9/5  p=0.424
+  Overlays vs Base (no tools)  Video-Index        discordant 13/13  p=1.000
+  Overlays vs Base (no tools)  YT numeric exact   discordant 14/12  p=0.845
+  Overlays vs Base (no tools)  YT MC              discordant 12/9  p=0.664
+  Perception-as-Text vs Overlays         Video-Index        discordant 18/13  p=0.473
+  Perception-as-Text vs Overlays         YT numeric exact   discordant 19/11  p=0.200
+  Perception-as-Text vs Overlays         YT MC              discordant 9/8  p=1.000
+
+##### scripts/analysis/table6_cis.py (Supplement Table 6, intervals)
+=== Table 6: CIs for rows without one ===
+  Perception minus other labels                 +6.7 pts   95% CI [-1.7, +15.5]
+  Questions with vt (411 question clusters)     +3.7 pts   95% CI [+0.8, +6.6]
+  Held-out, Argon YT numeric exact (144 videos)  +8.9 pts   95% CI [+3.2, +14.4]
+  Text vs. base, YT numeric                    +10.0 pts   95% CI [-1.0, +20.0]
+  Text vs. base, VI                             +3.5 pts   95% CI [-3.5, +10.4]
+  Overlays vs. base, YT numeric                 +2.0 pts   95% CI [-8.0, +12.0]
+  Overlays vs. base, VI                         +0.0 pts   95% CI [-6.9, +6.9]
+  Text vs. overlays, YT numeric                 +8.0 pts   95% CI [-3.0, +19.0]
+  Text vs. overlays, VI                         +3.5 pts   95% CI [-4.2, +11.1]
+
+##### scripts/analysis/check_and_split.py (Supplement: without the consistency check; question-level tool-use split)
+sanity: unchanged answers scored differently: 0 []
+
+=== 1. Without the consistency check (8-model averages; first = answer before the check turn) ===
+Set        metric   base  first  final   first-base [95% CI] p        final-first [95% CI] p
+VI         acc      39.9   40.6   40.5    +0.7 [-2.4, +4.0] p=0.709    -0.2 [-1.0, +0.6] p=0.832
+YT num.    exact    52.8   55.9   56.1    +3.1 [-0.6, +6.9] p=0.121    +0.2 [-0.4, +1.0] p=0.728
+YT num.    MRA      65.6   66.4   66.7    +0.8 [-2.3, +3.9] p=0.619    +0.3 [-0.2, +0.9] p=0.274
+YT MC      acc      77.8   78.0   78.1    +0.2 [-2.6, +3.0] p=0.932    +0.1 [-0.4, +0.6] p=1.000
+Self-rec.  offic    80.3   82.6   82.1    +2.2 [-0.3, +4.8] p=0.096    -0.4 [-1.0, +0.1] p=0.142
+
+How the check changed answers (all eight models, four sets; correctness = exact for numeric):
+  all      sessions  3552  answer changed   54 (1.5%)  wrong->right  17  right->wrong  20  wrong->wrong  17  McNemar p=0.743  (no first answer: 37)
+  used vt  sessions  1267  answer changed   40 (3.2%)  wrong->right  13  right->wrong  14  wrong->wrong  13  McNemar p=1.000  (no first answer: 10)
+  no vt    sessions  2285  answer changed   14 (0.6%)  wrong->right   4  right->wrong   6  wrong->wrong   4  McNemar p=0.754  (no first answer: 27)
+
+=== 3. Question-level tool-use split: high-use = at least 4 of 8 models called vt on the question ===
+  high-use  questions 149 (model-question pairs 1192)  base 46.5  ours 48.8  (+2.3, 95% CI [-0.7, +5.5])  fixed 160 broken 132  question-clustered p=0.1517
+  low-use   questions 295 (model-question pairs 2360)  base 66.9  ours 67.8  (+0.9, 95% CI [-0.9, +2.8])  fixed 208 broken 186  question-clustered p=0.3419
+
+DeepSeek-V4.1-Flash-1017 alone, session-level split (as Table 4):
+  used vt  sessions 386  base 39.9  ours 45.9  (+6.0)  fixed 57 broken 34  McNemar p=0.021
+  no vt    sessions  58  base 70.7  ours 67.2  (-3.4)  fixed 2 broken 4  McNemar p=0.688
+

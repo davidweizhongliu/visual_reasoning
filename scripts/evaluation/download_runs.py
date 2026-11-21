@@ -20,6 +20,8 @@ GROUPS = ['video_index', 'video_index_native', 'vstat', 'hss44', 'bare']
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument('--dest', type=Path, required=True)
 p.add_argument('--no-traces', action='store_true', help='scores only: predictions.jsonl, run.json and logs')
+p.add_argument('--tables', action='store_true',
+               help='what scripts/analysis needs: scores, logs and the agents\' session logs (no images or videos)')
 p.add_argument('--only', nargs='*', default=[], help='download only these runs (names without the group folder)')
 a = p.parse_args()
 dest = a.dest.resolve()
@@ -41,10 +43,12 @@ for g in GROUPS:
             continue
         if not is_dir(e):
             patterns.append(e.path)                   # a run's .log, a sample list, the baseline file
-        elif not a.no_traces:
+        elif not (a.no_traces or a.tables):
             patterns.append(f'{e.path}/*')            # the whole run folder
         else:
             patterns += [f.path for f in ls(e.path) if not is_dir(f)]   # its top-level files only
+            if a.tables:                              # + each session's log (dsh, Gemini CLI, Codex)
+                patterns += [f'{e.path}/traces/*/{n}' for n in ('session*.jsonl', 'stdout*.jsonl', 'rollout*.jsonl')]
 snapshot_download(REPO, repo_type='dataset', local_dir=stage, allow_patterns=patterns)
 
 moved = kept = 0

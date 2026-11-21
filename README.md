@@ -1,100 +1,143 @@
-# vt harness: measurement tools for a video-QA agent
+# Perception-as-Text: the `vt` harness
 
-The agent is DeepSeek's own CLI (`dsh` 0.2.1-rc.2, headless, web tools off) running DeepSeek V4.1 Flash (the 1017
-snapshot, served by DeepSeek's API as `deepseek-flash`) in a bubblewrap sandbox with a shell. The model and the agent
-are unchanged. The harness adds three things:
+Code, data pointers and run records for *Perception-as-Text: An Agent-Computer Interface for Video Reasoning*. An agent
+answers questions about a video in its own command-line interface (dsh, Gemini CLI or Codex); the harness adds a `vt`
+command whose specialist models report measurements as text, an overview of the video prepared before the agent
+starts, and a consistency check after its answer. How the pieces fit together: [docs/DESIGN.md](docs/DESIGN.md).
 
-1. **`vt`**, a command in the agent's shell that measures instead of describing: SAM3 outlines and tracking, SigLIP 2
-   search, MoGe-3 metric 3D and Depth Anything, ViTPose body pose, OCR (PP-OCRv5 detector, GLM-OCR reader), a
-   Whisper transcript, motion maps with camera motion removed, follow crops, hand close-ups, replay and origin
-   detection. Model-backed commands run on GPU tool servers outside the sandbox (`harness/vtools/server.py`).
-2. **An overview prepared before the agent starts** (`./overview/` in its workspace): a question plan (one text-only
-   DeepSeek call on the question, never the answer), sweep pages, camera motion, a change timeline, a people and
-   posture pass, replays, origins, dense event windows around the moment the question hinges on (5 s before to 2 s
-   after, with follow crops, motion and pose), plus tracking, hands, reading and motion maps where the plan calls for
-   them, and a speech transcript.
-3. **A check turn** after the first answer, in the same session: the agent reconciles its answer with every
-   measurement it made and is shown the evidence it produced but never opened.
+There are two ways to reproduce the paper:
 
-This is v5: HSS-44 16/44, Video-Index 38/144. The earlier v2 (HSS-44 14/44, Video-Index 35/144) is `harness_v03/` in
-the git history at 98bb6a7.
+| | What you get | Needs | Time |
+|---|---|---|---|
+| **A. Recompute the numbers** | every table and test in the paper and supplement, from the released runs | `uv`, a Hugging Face login | ~30 min |
+| **B. Rerun the agents** | new runs of any model, set and arm | Linux, NVIDIA GPU, API keys (below) | hours per run |
 
-## Reproduce the Video-Index result (three commands)
+Everything below runs from the repository root.
 
-From the repository root:
+## A. Recompute every number in the paper
 
 ```bash
-bash harness/install.sh                                         # 1. environments, locked versions, pinned agent CLI
-bash harness/download.sh                                        # 2. models and datasets from Hugging Face, pinned
-DEEPSEEK_API_KEY=sk-... bash harness/reproduce_videoindex.sh    # 3. run v5 on all 144 questions, then score
+bash harness/download.sh tables      # dataset metadata + the reported runs' scores and session logs (no videos)
+bash scripts/reproduce_tables.sh     # writes results/tables.txt and checks it against results/expected_tables.txt
 ```
 
-- **Before step 1:** `ffmpeg`, `bubblewrap`, `uv`, `node`/`npx` and `git` on PATH, and an NVIDIA driver with
-  CUDA 12.8 (Ubuntu: `sudo apt install ffmpeg bubblewrap nodejs npm git`, and uv from astral.sh).
-- **Before step 2:** a Hugging Face login (`harness/.venv/bin/hf auth login`) with access to the gated
-  `facebook/sam3` model and the `Video-Index/Video-Index-v1-1` and `ScaleAI/HSS` datasets. About 18 GB of models and
-  34 GB of Video-Index (HSS adds 11 GB; `SKIP_HSS=1` leaves it out).
-- **Before step 3:** the DeepSeek API key in `DEEPSEEK_API_KEY`, either inline as above or exported. To keep it out of
-  shell history and away from the agents, put it in a file the sandbox hides and source that file in each shell:
-  ```bash
-  mkdir -p ~/.secrets && chmod 700 ~/.secrets
-  printf 'export DEEPSEEK_API_KEY=%s\n' 'sk-...' > ~/.secrets/deepseek.env && chmod 600 ~/.secrets/deepseek.env
-  source ~/.secrets/deepseek.env && bash harness/reproduce_videoindex.sh
-  ```
-  The agent CLI itself needs the key to call DeepSeek, so it is in the agent's environment; use a key for these runs only.
-- **Step 3** needs at least one GPU (one tool server per visible GPU, 20 to 36 GB of host memory each). With 12
-  agents at a time on 2 GPUs the reported run took several hours. It resumes if restarted under the same `NAME`, and
-  `--index N` runs a subset.
+- Needs only [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and a Hugging Face
+  login (`HF_TOKEN=...`, or `uvx hf auth login`) with access to `Video-Index/Video-Index-v1-1` and to the runs repo
+  (`VT_RUNS_REPO`, default `dl3533/vt-harness-runs`). No install step, no GPU, no model API keys.
+- `results/tables.txt` lists, per script: Tables 1 and 3 and the per-model tests (`main_results.py`), Table 2
+  (`tasks.py`), Table 4 and tool-use rates (`tool_use.py`), the held-out test (`heldout.py`), Table 5
+  (`overlays.py`), the supplement's Table 6 intervals (`table6_cis.py`), and the analyses without the consistency
+  check and with a question-level tool-use split (`check_and_split.py`). All tests are seeded, so the output is
+  identical on every machine.
+- The numbers include the corrections in the supplement's errata (two leaked answers count as wrong:
+  `LEAKED` in `scripts/analysis/common.py`). `scripts/analysis/leak_audit.py` reruns the leakage audit over the same
+  session logs.
 
-What is pinned: Python packages (`harness/requirements-vt.txt`, `harness/requirements-agent.txt`, torch 2.11 cu128,
-MoGe from git at a fixed commit), the agent CLI version, every model revision (`harness/models.json`), both dataset
-revisions, and the question plans the reported runs used (`harness/question_plans.json`, see below). What is not: the
-model behind DeepSeek's `deepseek-flash` alias, and the sampling. Two bare runs of the same setup disagreed on 23 of 144
-questions, so a rerun lands near 38, not exactly on it.
+## B. Rerun the agents
 
-**Question plans are included as a cache.** Before each agent starts, the runner makes one text-only DeepSeek call on
-the question (never the video or the answer) to decide which overview passes to prepare: which objects to track, where
-the event windows go, whether to read text or map motion. `harness/question_plans.json` holds those plans for every
-question in the reported runs, and `reproduce_videoindex.sh` copies them into the runner's cache
-(`runs/_cache/question_plan.json`) before it starts, so a reproduction uses them instead of calling DeepSeek again. A
-plan depends only on the question, so one saved plan per question serves every run: the cache saves an API call and its
-wait per question, and gives the same overview passes as the reported run (a fresh call could word the plan slightly
-differently). Variation between reruns then comes from the agent alone. A question with no cached plan (or a changed
-planning prompt) gets a fresh plan.
+### 1. Install (once)
 
-**Scoring** (`harness/score.py RUN_DIR`): multiple choice against the answer key, with the one-hour rule (a right
-answer that finishes after 3600 s counts as wrong). The runner's own count, which includes those, is printed too.
+```bash
+bash harness/install.sh          # tool environment (torch, SAM 3, MoGe, ...), the agent's Python, the dsh agent CLI
+bash harness/install_native.sh   # Gemini CLI 0.57.0 / 0.64.0 and Codex 0.154.0, pinned and patched (Gemini/GPT runs)
+```
 
-## The reported runs
+Needs on PATH: `ffmpeg`, `bwrap` (bubblewrap), `uv`, `node`/`npm`, `git`, and an NVIDIA driver with CUDA 12.8
+(Ubuntu: `sudo apt install ffmpeg bubblewrap git`, Node from nvm, uv from astral.sh). Agents run in a bubblewrap
+sandbox, which needs unprivileged user namespaces (Ubuntu 24.04:
+`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
 
-All traces and logs are on Hugging Face at `dl3533/vt-harness-runs` (gated). Each run's `run.json` records its
-configuration and code commit.
+### 2. Download (once)
 
-| Run | Code | Flags |
+```bash
+bash harness/download.sh         # tool models, Video-Index (with videos), VSTAT, HSS; ~65 GB
+bash harness/install_native.sh   # again, now that Video-Index is there: extracts the leaderboard prompts
+```
+
+Hugging Face access to the gated `facebook/sam3`, `Video-Index/Video-Index-v1-1` and `ScaleAI/HSS` is needed.
+VSTAT's YouTube clips are fetched from YouTube with VSTAT's own downloader and redaction script, for the questions in
+the frozen samples only; sources that have become private or removed since 2026-11-11 cannot be fetched (the script
+lists them).
+
+### 3. API keys
+
+- **DeepSeek** (DeepSeek-V4.1-Flash-1017 in dsh): `DEEPSEEK_API_KEY`.
+- **Gemini and GPT** (in Gemini CLI and Codex): the runs went through Kaggle's model proxy, `MODEL_PROXY_URL` and
+  `MODEL_PROXY_API_KEY` (`harness/native.py` does not call the providers' APIs directly).
+
+Keep keys in files outside the repository (e.g. `~/.secrets/*.env`, hidden from agents by the sandbox) and `source`
+them; the agent CLI needs its key in its environment, so use keys made for these runs.
+
+### 4. Run
+
+Seed the runner's cache with the question plans the reported runs used (the overview passes are then the same):
+
+```bash
+mkdir -p runs/_cache && cp harness/question_plans.json runs/_cache/question_plan.json
+```
+
+**DeepSeek-V4.1-Flash-1017** (`harness/run_eval.py`; one-hour limit per question, as in the paper):
+
+```bash
+cd harness
+V5="--vtools --overview --origins --reconcile --speech-overview"         # Perception-as-Text
+# Video-Index, Perception-as-Text | baseline | overlays (Table 5)
+.venv/bin/python run_eval.py --dataset ../datasets/video_index_v1_1 --all --name vi_text $V5 --workers 8
+.venv/bin/python run_eval.py --dataset ../datasets/video_index_v1_1 --all --name vi_base --workers 8
+.venv/bin/python run_eval.py --dataset ../datasets/video_index_v1_1 --all --name vi_ovl  $V5 --observation overlay --workers 8
+# VSTAT: the same with --dataset ../datasets/vstat and a frozen sample
+.venv/bin/python run_eval.py --dataset ../datasets/vstat --name ytnum_text $V5 --workers 8 \
+    $(python3 ../scripts/evaluation/sample_args.py vstat_youtube_numeric100)
+```
+
+**Gemini and GPT** (`harness/native.py`, the Video-Index leaderboard protocol; no time limit):
+
+```bash
+cd harness
+# --v5 adds Perception-as-Text; without it, the baseline. --observation overlay: the overlay arm (with --v5).
+.venv/bin/python native.py --agent gemini --model gemini-4-argon --name vi_argon_text --v5 --all --workers 8
+.venv/bin/python native.py --agent codex  --model gpt-6.1-sol --name ytnum_sol_base \
+    --bench vstat --sample vstat_youtube_numeric100 --workers 8
+NATIVE_GEMINI_CLI=064 .venv/bin/python native.py --agent gemini --model gemini-4-hydrogen --nudge \
+    --name selfrec_hydrogen_text --v5 --bench vstat --sample vstat_selfrecorded100 --workers 8
+```
+
+| Model | Agent / CLI | Extra flags (both arms) |
 |---|---|---|
-| Video-Index v5, 38/144 | `harness/` at 992bba5 | `reproduce_videoindex.sh`: `--vtools --overview --origins --reconcile --speech-overview --workers 12 --all` |
-| Video-Index v2, 35/144 | `harness_v03/` at 98bb6a7 (git history) | the same flags, with `harness_v03/run_eval.py` |
-| HSS-44 v5, 16/44 | `harness/` at 4faaef6 | `--vtools --overview --origins --reconcile` on the 44 indices in `scripts/evaluation/frozen_samples/hss_video44.json` (no speech overview: HSS videos are silent) |
+| DeepSeek-V4.1-Flash-1017 | `run_eval.py` (dsh 0.2.1-rc.2) | |
+| Gemini 4 Argon | `native.py --agent gemini --model gemini-4-argon` | (Gemini CLI 0.57.0, chosen automatically) |
+| Gemini 3.8 / 3.6 Flash | `--model gemini-3.8-flash` / `gemini-3.6-flash` | (0.64.0, chosen automatically) |
+| Gemini 4 Hydrogen / Carbon | `--model gemini-4-hydrogen` / `gemini-4-carbon` | `--nudge`, `NATIVE_GEMINI_CLI=064` |
+| GPT-6.1 Sol / Terra | `native.py --agent codex --model gpt-6.1-sol` / `gpt-6.1-terra` | |
 
-HSS-44 answers are free text and were graded by hand.
+Sets: Video-Index `--all`; VSTAT `--bench vstat --sample` `vstat_youtube_numeric100`, `vstat_youtube100`,
+`vstat_selfrecorded100`, or the held-out `vstat_youtube_numeric_heldout393`. Runs go to `runs/<name>/` and resume
+when restarted with the same `--name`. Gemini 3.8/3.6 Flash and Argon's Video-Index baselines in the paper are the
+leaderboard's official runs, read from Video-Index's own trace archives.
+
+**Score a run:** `harness/.venv/bin/python harness/score.py runs/<name>` (accuracy; VSTAT exact match and MRA).
+To put your runs into the paper's tables, give them the reported runs' names (see `scripts/analysis/common.py`).
+
+What is pinned: Python packages, agent CLI versions, every model revision (`harness/models.json`), dataset revisions,
+and the question plans. What is not: the served models behind the API names, and sampling. Agent runs are noisy (two
+baseline DeepSeek runs on Video-Index disagreed on 23 of 144 questions), so a rerun lands near, not on, a reported
+number.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `harness/run_eval.py` | the runner: sandbox, tool servers, overview, agent turn, check turn |
+| `harness/run_eval.py` | runner for dsh: sandbox, `vt` servers, overview, agent turn, consistency check |
+| `harness/native.py` | runner for Gemini CLI and Codex, reusing `run_eval.py`'s sandbox, overview and check |
 | `harness/vtools/`, `harness/bin/vt` | the `vt` commands (`vt --help` is what the agent reads) and the GPU server |
-| `harness/prompt_vtools.txt`, `harness/agent/` | the tools paragraph added to the agent's prompt; sandbox and agent configuration |
-| `harness/install.sh`, `download.sh`, `reproduce_videoindex.sh`, `score.py` | the reproduction steps |
-| `harness/requirements-*.txt`, `models.json`, `question_plans.json` | what those steps pin |
-| `harness/aggregate_samples.py` | majority vote over a `--samples N` run (not used by the reported runs) |
-| `harness/tests/` | unit tests and an end-to-end smoke test of every `vt` command on a synthetic video |
-| `scripts/evaluation/convert_video_index.py`, `prepare_hss.py` | convert the downloaded datasets to the runner's layout (called by `download.sh`) |
-| `scripts/evaluation/frozen_samples/hss_video44.json` | the 44 HSS questions of the development set |
+| `harness/vtools/observe.py`, `harness/bin_sealed/` | the overlay arm (`--observation overlay`): measurements drawn on frames, sealed client |
+| `harness/prompt_vtools.txt`, `harness/agent/` | the paragraph added to the agent's prompt; sandbox and agent configuration |
+| `harness/install*.sh`, `download.sh`, `score.py` | install, download, score |
+| `scripts/analysis/` | every table and test in the paper (`scripts/reproduce_tables.sh` runs them all) |
+| `scripts/evaluation/` | dataset conversion, downloads, frozen samples (`frozen_samples/*.json`) |
+| `scripts/patches/apply_patches.py` | fixes to third-party code (faster-whisper/PyAV; Gemini CLI), applied by the installers |
+| `scripts/vm/`, `scripts/runs/` | the setup and queue scripts of the machines the reported runs used (not needed above) |
+| `results/expected_tables.txt` | the output `scripts/reproduce_tables.sh` must reproduce |
 
-## Integrity
-
-The agent never sees gold answers. Its sandbox hides the datasets, all run folders except its own workspace,
-`~/.secrets`, Hugging Face tokens and dataset caches. Prompts contain the question and options only, and the question
-plan is made from the question text alone. A leakage audit of both Video-Index runs (every agent session) found no
-network commands and no access to any file holding answers.
+The flat-tools ablation (the same specialist models as separate model-level commands) is on branch
+`ablation-actions`; it is not part of the paper.

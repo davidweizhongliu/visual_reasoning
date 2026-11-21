@@ -30,6 +30,9 @@ uv pip install -p .venv/bin/python --no-deps -e .
 # 2. The agent's own python3 (what its shell sees): NumPy, OpenCV, Pillow, faster-whisper, nothing else.
 [[ -x agent-env/bin/python ]] || uv venv -p 3.12 agent-env
 uv pip install -p agent-env/bin/python -r requirements-agent.txt
+# faster-whisper 1.2.1 + PyAV 19: transcribe(<file>) raises TypeError without this fix (applied to every reported run
+# after 2026-11-14; see the supplement). Idempotent.
+python3 "$(dirname "$PWD")/scripts/patches/apply_patches.py" --agent-env agent-env
 
 # 3. The agent CLI, pinned (run_eval.py reads DSH_PACKAGE): installed into its home once, with web tools off.
 export DSH_HOME="${VT_DSH_HOME:-$HOME/.dsh_home}"

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Extract the Video-Index leaderboard's own prompts (prompt.txt, command.json, schema.json) for the CLI reference
-models from the official trace archives into a folder agents never see (default /mnt/video/vtdev/lbprompts).
+models from the official trace archives into a folder agents never see (default datasets/lbprompts).
 native.py builds every native-CLI prompt from these.   python3 scripts/vm/extract_lbprompts.py [--out DIR]"""
 import argparse
 import tarfile
 from pathlib import Path
 
 MODELS = ['claude-opus-5-5', 'gemini-4-argon', 'gpt-6-astra', 'gemini-3.8-flash']
+REPO = Path(__file__).resolve().parents[2]
 p = argparse.ArgumentParser()
-p.add_argument('--traces', default='/mnt/video/visual_reasoning/datasets/video_index_v1_1/traces')
-p.add_argument('--out', default='/mnt/video/vtdev/lbprompts')
+p.add_argument('--traces', default=str(REPO / 'datasets' / 'video_index_v1_1' / 'traces'))
+p.add_argument('--out', default=str(REPO / 'datasets' / 'lbprompts'))   # datasets/ is hidden from agents
 a = p.parse_args()
 for m in MODELS:
     n = 0

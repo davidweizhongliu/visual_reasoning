@@ -38,3 +38,5 @@ __pycache__/
 *.onnx
 *.csv
 *.parquet
+/native_cli/
+/results/tables.txt
