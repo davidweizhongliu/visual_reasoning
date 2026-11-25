@@ -58,3 +58,10 @@ the text arm's pre-check answer (first_answer, recorded in every run) and the ov
 then has a check turn. Argon's held-out overlay run was stopped at 03:24 UTC before finishing any question and
 restarts with --no-check. Argon's four main-set overlay runs (2026-11-19/20, with check) are compared on first
 answers too, for the same reason.
+
+## Amendment 3 (2026-11-25 03:34 UTC): overview screening model for Gemini runs
+Before a Gemini CLI agent starts, each overview image is sent alone through the proxy and split if the provider
+blocks it. The screening model gemini-3.8-flash stopped answering through the proxy (no response in 150 s, while
+gemini-4-argon answered in 4 s), stalling the Argon run before its first question. Argon's held-out overlay run screens
+with gemini-4-argon instead (VT_SCREEN_MODEL). Splits are rare (4 of 19,592 images in Argon's held-out text run, 10 of
+11,186 in its overlay runs), and only image layout changes, not content. Sol (Codex) runs do not screen.

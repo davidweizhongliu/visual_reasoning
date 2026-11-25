@@ -23,5 +23,6 @@ cd /mnt/video/vr_native_ovl/harness
 flags=(--observation overlay --agent "$AGENT" --model "$MODEL" --name "$NAME" --workers "${WORKERS:-4}" --runs "$VT_RUNS" --timeout "${TIMEOUT:-0}")
 [[ "${NO_OVERVIEW:-0}" == 1 ]] && flags+=(--no-overview)
 [[ "${NUDGE:-0}" == 1 ]] && flags+=(--nudge)
+[[ "${NO_CHECK:-0}" == 1 ]] && flags+=(--no-check)   # 2026-11-25: skip the consistency check turn (cost)
 V5=1; flags+=(--v5)   # overlay arm: always v5, own vt servers (never --servers)
 .venv/bin/python native.py "${flags[@]}" "$@" 2>&1 | tee -a "$VT_RUNS/$NAME.log"
