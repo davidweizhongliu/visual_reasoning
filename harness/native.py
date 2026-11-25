@@ -77,6 +77,7 @@ def answer_again(agent, key='answer_letter'):
 
 
 ANSWER_AGAIN = {a: answer_again(a) for a in ('claude', 'codex', 'gemini')}
+CODEX_ROUTE = os.environ.get('NATIVE_CODEX_ROUTE', 'kaggle')   # 'openrouter': Codex models through OpenRouter
 CODEX_FEATURES_ON = ['shell_tool', 'unified_exec', 'view_image', 'skip_host_skill_discovery']
 CODEX_FEATURES_OFF = ['apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'browser_use_external', 'computer_use',
                       'image_generation', 'skill_search', 'memories', 'goals', 'sleep_tool', 'remote_plugin',
@@ -284,6 +285,8 @@ def cli_env(args, workspace, gpu):
                        ANTHROPIC_AUTH_TOKEN=key, DISABLE_AUTOUPDATER='1', **({} if os.environ.get('NATIVE_CC_ANALYTICS') == '1' else {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}))
     elif args.agent == 'codex':
         env.update(CODEX_HOME=str(home / '.codex'), KAGGLE_PROXY_KEY=key)
+        if CODEX_ROUTE == 'openrouter':      # the key reaches the Codex process only (its shell inherits nothing)
+            env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
         (home / '.codex').mkdir(exist_ok=True)
     else:
         g = home / '.gemini'
@@ -362,11 +365,21 @@ def cli_cmd(args, workspace, system, schema, resume=None):
             if args.call_env.get(k):
                 envset[k] = args.call_env[k]
         toml = lambda d: '{' + ','.join(f'{k}={json.dumps(v)}' for k, v in d.items()) + '}'
-        common = ['-m', args.model, '-c', 'model_reasoning_effort="max"',
-                  '-c', ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY + '/openapi",'
-                         'env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}'),
+        if CODEX_ROUTE == 'openrouter':
+            # same model and settings through OpenRouter (2026-11-25, Kaggle key expired): OpenRouter's model id, and a
+            # catalog whose entry for that id is the gpt-6.1-sol entry unchanged except for its slug
+            model_id, provider = 'openai/' + args.model, ('model_providers.kaggle={name="OpenRouter",base_url='
+                                 '"https://openrouter.ai/api/v1",env_key="OPENROUTER_API_KEY",wire_api="responses",'
+                                 'stream_idle_timeout_ms=3600000}')
+            catalog = CLI_ROOT / 'codex_catalog_openrouter.json'
+        else:
+            model_id, provider = args.model, ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY +
+                                 '/openapi",env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}')
+            catalog = CLI_ROOT / 'codex_catalog.json'
+        common = ['-m', model_id, '-c', 'model_reasoning_effort="max"',
+                  '-c', provider,
                   '-c', 'model_provider="kaggle"', '-c', 'web_search="disabled"',
-                  '-c', f'model_catalog_json="{CLI_ROOT / "codex_catalog.json"}"',
+                  '-c', f'model_catalog_json="{catalog}"',
                   '-c', 'suppress_unstable_features_warning=true', '-c', 'project_doc_max_bytes=0',
                   '-c', f'model_instructions_file="{cfg / "instructions.txt"}"',
                   '-c', f'log_dir="{state / "logs"}"', '-c', f'sqlite_home="{state}"',
@@ -778,7 +791,7 @@ def main():
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, codex_route=CODEX_ROUTE if args.agent == 'codex' else None, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',
                         'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]
