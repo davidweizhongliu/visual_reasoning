@@ -49,3 +49,12 @@ $920; the user's budget is about $200. The user chose to keep only Argon's held-
   not tested; the partial runs are kept and will be reported as incomplete, with no accuracy comparison drawn from them.
 - Item 3 (Sol overlays) is reduced to the four main sets (no held-out 393 run); it runs only after a separate budget
   decision. H3 is then tested on the four main sets pooled, as for Argon.
+
+## Amendment 2 (2026-11-25 03:21 UTC): no consistency check turn in the remaining overlay runs (cost)
+Over all 3,552 Perception-as-Text sessions in the paper the check turn changed 54 answers (1.5%; 17 wrong to right,
+20 right to wrong, net -3) while costing about half of the arm's extra tokens. The remaining overlay runs therefore
+skip it (native.py --no-check; everything else unchanged), and every overlay-vs-text comparison in H2 and H3 now uses
+the text arm's pre-check answer (first_answer, recorded in every run) and the overlay arm's only answer. Neither arm
+then has a check turn. Argon's held-out overlay run was stopped at 03:24 UTC before finishing any question and
+restarts with --no-check. Argon's four main-set overlay runs (2026-11-19/20, with check) are compared on first
+answers too, for the same reason.
