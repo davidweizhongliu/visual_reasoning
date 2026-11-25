@@ -788,6 +788,12 @@ def main():
           flush=True)
     lock = threading.Lock()
     gpus = rv.visible_gpus()
+    # VT_SERVERS_PER_GPU (2026-11-25): a vt server runs one job at a time, and one overview pass leaves its GPU partly
+    # idle (decoding, drawing), so several servers per GPU raise throughput; slot "0.1" = second server on GPU 0.
+    # Results do not change: every pass computes the same thing on any server.
+    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
+    if k > 1:
+        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
     gpu_slots = None
     if gpus:
         gpu_slots = queue.Queue()
