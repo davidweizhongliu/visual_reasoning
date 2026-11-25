@@ -73,3 +73,7 @@ the same Codex version, settings and reasoning effort (max; OpenRouter returns t
 tools and sandbox. Codex's model entry for OpenRouter's id is the gpt-6.1-sol entry with only its name changed. The
 route is recorded in each run's run.json (codex_route). The machine has 2 GPUs (RTX A6000) and 60 CPUs: 3 vt servers per
 GPU and 36 agents; server count changes speed, not results. Budget: OpenRouter credit, runs stopped at $135 of spend.
+
+## Amendment 5 (2026-11-25 17:00 UTC): no spending stop
+The $135 stop in amendment 4 is removed (the user): Sol's four overlay sets run to completion. If the OpenRouter credit
+runs out, the affected requests fail and are retried after a top-up, as for any API failure.
