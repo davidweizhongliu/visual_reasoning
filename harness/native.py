@@ -113,7 +113,9 @@ def gemini_screen_overview(workspace, key, trace, workers=8):
         body = {'contents': [{'role': 'user', 'parts': [{'text': 'Describe this image in one short sentence.'},
                 {'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(b.getvalue()).decode()}}]}],
                 'generationConfig': {'maxOutputTokens': 16}}
-        req = urllib.request.Request(PROXY + '/genai/v1beta/models/gemini-3.8-flash:generateContent',
+        # VT_SCREEN_MODEL (2026-11-25): gemini-3.8-flash stopped answering through the proxy; the agent's own model screens
+        # instead (splits are rare: 4 of 19,592 images in Argon's held-out text run)
+        req = urllib.request.Request(PROXY + f'/genai/v1beta/models/{os.environ.get("VT_SCREEN_MODEL", "gemini-3.8-flash")}:generateContent',
                                      data=json.dumps(body).encode(),
                                      headers={'x-goog-api-key': key, 'content-type': 'application/json'})
         for attempt in range(3):
@@ -628,7 +630,7 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         sid = sid3 or sid
         resumed_for_answer = bool(letter)
     first_answer, reconciled = letter, None
-    if args.v5 and letter and sid and not timed_out:
+    if args.v5 and not args.no_check and letter and sid and not timed_out:
         (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
         digest = rv.measurement_digest(trace / 'session.jsonl')
         unopened = rv.unopened_evidence(trace / 'session.jsonl', workspace)
@@ -680,6 +682,9 @@ def main():
     p.add_argument('--first-party', action='store_true',
                    help='claude only: Anthropic directly with this machine\'s Claude Code login, not the Kaggle proxy')
     p.add_argument('--no-overview', action='store_true', help='with --v5: ablation without the prepared overview')
+    p.add_argument('--no-check', action='store_true',
+                   help='with --v5: skip the consistency check turn (2026-11-25, cost: over all 3,552 paper sessions it '
+                        'changed 1.5%% of answers, net -3); compare with the text arm\'s first_answer')
     p.add_argument('--nudge', action='store_true',
                    help='bare runs too: a session that ends without an answer is resumed once to ask for it (as v5 '
                         'always does), and no-answer rows are redone on resume. For models not on the leaderboard '
@@ -773,7 +778,7 @@ def main():
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',
                         'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]
