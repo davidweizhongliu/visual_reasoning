@@ -15,6 +15,8 @@ export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM
 export OPENCV_FOR_THREADS_NUM=${OPENCV_FOR_THREADS_NUM:-4} OPENCV_FFMPEG_CAPTURE_OPTIONS=${OPENCV_FFMPEG_CAPTURE_OPTIONS:-threads;4}
 source ~/.secrets/kaggle.env
 source ~/.secrets/deepseek.env                       # only for question plans not yet cached (text-only, cheap)
+# 2026-11-25: NATIVE_CODEX_ROUTE=openrouter runs Codex models through OpenRouter (native.py), with its own key
+[[ "${NATIVE_CODEX_ROUTE:-}" == openrouter ]] && source ~/.secrets/openrouter.env
 export VT_RUNS=/mnt/video/visual_reasoning/runs VT_DSH_HOME=/mnt/video/dsh_home
 export VT_NATIVE_CLI=${VT_NATIVE_CLI:-/mnt/video/native_cli} VT_LB_PROMPTS=${VT_LB_PROMPTS:-/mnt/video/vtdev/lbprompts}   # this VM's layout (defaults: native_cli/, datasets/lbprompts/)
 export VT_SECRETS_DIR=${VT_SECRETS_DIR:-/mnt/video/vtdev/secrets:/mnt/video/cache/huggingface/token:/mnt/video/cache/huggingface/stored_tokens}   # this VM: credentials on the volume

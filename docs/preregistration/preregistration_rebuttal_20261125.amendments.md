@@ -65,3 +65,11 @@ blocks it. The screening model gemini-3.8-flash stopped answering through the pr
 gemini-4-argon answered in 4 s), stalling the Argon run before its first question. Argon's held-out overlay run screens
 with gemini-4-argon instead (VT_SCREEN_MODEL). Splits are rare (4 of 19,592 images in Argon's held-out text run, 10 of
 11,186 in its overlay runs), and only image layout changes, not content. Sol (Codex) runs do not screen.
+
+## Amendment 4 (2026-11-25 15:55 UTC): Sol's overlay runs through OpenRouter, on a 2-GPU machine
+The Kaggle key expired at 06:28 UTC. GPT-6.1 Sol's overlay runs on the four main sets (item 3 as reduced by amendment
+1, no check turn per amendment 2) run through OpenRouter instead of the Kaggle proxy: the same model (openai/gpt-6.1-sol),
+the same Codex version, settings and reasoning effort (max; OpenRouter returns the effort it applied), the same prompt,
+tools and sandbox. Codex's model entry for OpenRouter's id is the gpt-6.1-sol entry with only its name changed. The
+route is recorded in each run's run.json (codex_route). The machine has 2 GPUs (RTX A6000) and 60 CPUs: 3 vt servers per
+GPU and 36 agents; server count changes speed, not results. Budget: OpenRouter credit, runs stopped at $135 of spend.
