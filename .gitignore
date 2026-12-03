@@ -3,6 +3,7 @@
 /runs/
 harness/.venv/
 harness/agent-env/
+harness/.tools/
 harness/.agent_bin/
 vt_out/
 dsh_home/

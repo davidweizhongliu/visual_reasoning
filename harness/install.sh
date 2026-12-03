@@ -1,18 +1,63 @@
 #!/usr/bin/env bash
-# Step 1 of 3: install everything the harness runs with, at the exact versions used for the Video-Index runs.
-#   bash harness/install.sh
-# Needs on PATH: ffmpeg/ffprobe, bwrap (bubblewrap), uv, node/npx, git; an NVIDIA driver supporting CUDA 12.8.
-#   Ubuntu: sudo apt install ffmpeg bubblewrap nodejs npm git && curl -LsSf https://astral.sh/uv/install.sh | sh
+# Install everything the harness runs with, at the exact versions of the reported runs (run by ../install.sh).
+# Needs only git, bubblewrap with unprivileged user namespaces, and an NVIDIA driver supporting CUDA 12.8; uv, Node and
+# ffmpeg are installed into harness/.tools when missing.
 # Idempotent: rerunning reinstalls the pinned versions into the existing environments.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
 
-for t in ffmpeg ffprobe bwrap uv npx git; do
-  command -v "$t" >/dev/null || { echo "missing: $t (see the comment at the top of harness/install.sh)"; exit 2; }
+# 0. Prerequisites. uv, Node (pinned, as in the reported runs) and ffmpeg are installed into harness/.tools when the
+#    machine lacks them, no administrator rights needed; ./vt-eval and install.sh put harness/.tools/bin on PATH.
+#    bubblewrap and an NVIDIA driver are system software: checked here, installed by an administrator if missing.
+tools="$here/.tools"
+mkdir -p "$tools/bin"
+export PATH="$tools/bin:$PATH"
+NODE_VERSION=26.13.0
+case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "unsupported CPU: $(uname -m)"; exit 2 ;; esac
+if ! command -v uv >/dev/null; then
+  echo "installing uv into $tools/bin"
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$tools/bin" UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1 sh
+fi
+if [[ "$(node --version 2>/dev/null)" != "v$NODE_VERSION" && ! -x "$tools/node/bin/node" ]]; then
+  echo "installing Node $NODE_VERSION into $tools/node"
+  dl="$(mktemp -d)"
+  f="node-v$NODE_VERSION-linux-$arch.tar.xz"
+  curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/$f" -o "$dl/$f"
+  curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | grep " $f\$" | (cd "$dl" && sha256sum -c --quiet -)
+  mkdir -p "$tools/node" && tar -xJf "$dl/$f" -C "$tools/node" --strip-components=1 && rm -rf "$dl"
+fi
+if [[ -x "$tools/node/bin/node" ]]; then
+  for b in node npm npx; do ln -sfn "$tools/node/bin/$b" "$tools/bin/$b"; done
+fi
+# ffmpeg must decode H.264 natively (some system builds only have libopenh264, which can fail to start, as on Della)
+# and have drawtext (vt index's thumbnails). Otherwise: BtbN's static build of the FFmpeg 8.1 release branch.
+ffmpeg_ok() { ffmpeg -hide_banner -decoders 2>/dev/null | grep -E '^ V[^ ]* h264 ' >/dev/null \
+              && ffmpeg -hide_banner -filters 2>/dev/null | grep -E ' drawtext ' >/dev/null && command -v ffprobe >/dev/null; }
+if ! command -v ffmpeg >/dev/null || ! ffmpeg_ok; then
+  echo "installing a static ffmpeg build into $tools/bin (none on PATH decodes H.264 natively and has drawtext)"
+  dl="$(mktemp -d)"
+  curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-$( [[ $arch == x64 ]] && echo linux64 || echo linuxarm64 )-gpl-8.1.tar.xz" \
+    | tar -xJ -C "$dl" --strip-components=1
+  mv "$dl/bin/ffmpeg" "$dl/bin/ffprobe" "$tools/bin/" && rm -rf "$dl"
+  ffmpeg_ok || { echo "the static ffmpeg build lacks H.264 decoding or drawtext"; exit 2; }
+fi
+for t in ffmpeg ffprobe uv node npx git bwrap; do
+  command -v "$t" >/dev/null || {
+    case "$t" in
+      bwrap) echo "missing: bwrap (bubblewrap), the agents' sandbox. Ask an administrator: sudo apt install bubblewrap" ;;
+      git) echo "missing: git" ;;
+      *) echo "missing: $t (its automatic install above failed)" ;;
+    esac
+    exit 2
+  }
 done
-bwrap --dev-bind / / --unshare-pid --proc /proc true \
-  || { echo "bwrap cannot create user namespaces (Ubuntu 24.04: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0)"; exit 2; }
+bwrap --dev-bind / / --unshare-pid --proc /proc true || {
+  echo "bwrap cannot create user namespaces, which the agents' sandbox needs. An administrator can enable them"
+  echo "(Ubuntu 24.04: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0)"
+  exit 2
+}
+nvidia-smi >/dev/null 2>&1 || echo "warning: no NVIDIA GPU found (nvidia-smi); the vt model servers need one with CUDA 12.8"
 
 # 1. The tools' environment (vt, the GPU tool servers, the runner): Python 3.12, locked versions.
 #    torch/torchvision are the CUDA 12.8 builds; MoGe and its helpers come from git at fixed commits.
@@ -43,4 +88,4 @@ npx -y "$DSH_PACKAGE" --profile headless --patch agent/dsh_noweb.yml --dump-conf
 
 .venv/bin/python -c "import torch, transformers, moge, rapidocr, faster_whisper; \
 print('tools env ok: torch', torch.__version__, '| CUDA available:', torch.cuda.is_available(), '| transformers', transformers.__version__)"
-echo "INSTALL DONE. Next: bash harness/download.sh"
+echo "tools env and agent CLI installed"

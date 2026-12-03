@@ -35,6 +35,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402  config.yaml -> environment variables (a variable already set wins), before any is read
 config.apply()
+if (HERE / '.tools' / 'bin').is_dir():          # uv, Node, ffmpeg that install.sh provided (missing on this machine)
+    os.environ['PATH'] = f"{HERE / '.tools' / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"
 AGENT_DIR = HERE / 'agent'
 HOME = Path.home()
 DEFAULT_RUNS = Path(os.environ.get('VT_RUNS', HERE.parent / 'runs'))
@@ -106,6 +108,27 @@ def other_worktrees(repo):
     return [p for p in paths if p.resolve() != repo.resolve()]
 
 
+_BIND_OK = {}
+
+
+def _can_bind_over(path, empty):
+    """Whether bwrap can bind a file over `path`. Some network file systems refuse it inside a private folder (Della's
+    GPFS home: files in ~/.cache/huggingface, mode 700); the caller then hides the folder instead. Checked once."""
+    if path not in _BIND_OK:
+        r = subprocess.run(['bwrap', '--dev-bind', '/', '/', '--ro-bind', str(empty), str(path), 'true'],
+                           capture_output=True)
+        _BIND_OK[path] = r.returncode == 0
+    return _BIND_OK[path]
+
+
+def _inside(path, folder):
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def sandbox_cmd(cmd, workspace, args, dsh_home):
     """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions.
     Never hides this repository itself: dsh reads its configuration from it."""
@@ -134,11 +157,19 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
     if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
         empty.write_text('')
+    # bwrap cannot mount on a symlink or through a symlinked folder (e.g. ~/.cache/huggingface -> a data volume):
+    # hide every path at its real location.
+    hide = list(dict.fromkeys(Path(os.path.realpath(h)) for h in hide))
     for h in hide:
         if h.is_dir():
             b += ['--tmpfs', str(h)]
         elif h.exists():
-            b += ['--ro-bind', str(empty), str(h)]    # a hidden file reads as empty
+            if _can_bind_over(h, empty):
+                b += ['--ro-bind', str(empty), str(h)]    # a hidden file reads as empty
+            elif h.parent.resolve() not in (repo.resolve(), workspace.resolve()) and not _inside(workspace, h.parent):
+                b += ['--tmpfs', str(h.parent)]           # cannot bind over it: hide its whole folder instead
+            else:
+                sys.exit(f'cannot hide {h} from the agent sandbox; move it out of {h.parent}')
     b += ['--bind', str(workspace), str(workspace)]          # re-expose this question's workspace inside runs/
     mine = session_dir(dsh_home, workspace)
     mine.mkdir(parents=True, exist_ok=True)

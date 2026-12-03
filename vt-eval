@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One command for every evaluation and ablation: ./vt-eval list | config | run | score | reproduce (see README.md).
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$here/harness/.tools/bin:$PATH"   # uv, Node, ffmpeg if install.sh provided them
 py="$here/harness/.venv/bin/python"
 [[ -x "$py" ]] || py="$(command -v python3)"
 exec "$py" "$here/harness/vt_eval.py" "$@"
