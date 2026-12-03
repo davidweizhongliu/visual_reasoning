@@ -16,6 +16,20 @@ cd visual_reasoning
 
 ## 2. Install (one command)
 
+### Prerequisites
+
+Two things the install cannot provide, because they are system software:
+
+| Needs | Why | Check | If missing (administrator) |
+|---|---|---|---|
+| **NVIDIA GPU with a driver supporting CUDA 12.8** (driver 570 or newer) | the `vt` model servers; about 12-16 GB of GPU memory per server | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` prints 570 or higher (the `nvidia-smi` header shows the CUDA version it supports, 12.8 or higher) | install or update the NVIDIA driver |
+| **bubblewrap with unprivileged user namespaces** | every agent runs in a sandbox that hides answers, keys and other runs | `bwrap --dev-bind / / --unshare-pid --proc /proc true && echo ok` | `sudo apt install bubblewrap`; on Ubuntu 24.04 also `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` |
+
+Plus Linux (x86-64 or ARM64), `git` and internet access. Everything else (uv, Node 26.13.0, an ffmpeg that decodes
+H.264) is installed by `install.sh` into `harness/.tools` when the machine lacks it, without administrator rights.
+
+### Install
+
 ```bash
 bash install.sh                 # everything; add --no-native if you only run DeepSeek
 ```
@@ -23,12 +37,8 @@ bash install.sh                 # everything; add --no-native if you only run De
 This creates the tools' environment `harness/.venv` (torch for CUDA 12.8, SAM 3, MoGe, ...; package in
 `harness/pyproject.toml`, exact pins in `harness/requirements-vt.txt`), the agent's own Python `harness/agent-env`
 (`harness/requirements-agent.txt`), the pinned dsh agent CLI, and, unless `--no-native`, the pinned and patched
-Gemini CLI 0.57.0 / 0.64.0 and Codex 0.154.0. It also creates `config.yaml` from `config.example.yaml`.
-
-Needs on PATH: `ffmpeg`, `bwrap` (bubblewrap), `uv`, `node`/`npm`, `git`, and an NVIDIA driver with CUDA 12.8
-(Ubuntu: `sudo apt install ffmpeg bubblewrap git`; uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`; Node from
-nvm). Agents run in a bubblewrap sandbox, which needs unprivileged user namespaces (Ubuntu 24.04:
-`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
+Gemini CLI 0.57.0 / 0.64.0 and Codex 0.154.0. It also creates `config.yaml` from `config.example.yaml`. It checks
+both prerequisites and says what to ask for if one is missing; rerunning it is safe and quick.
 
 ## 3. Configure
 
