@@ -40,6 +40,11 @@ ROOT = None
 
 
 def needs_gpu(argv):
+    if len(argv) > 1 and argv[0] == 'vm':
+        # tool-menu ablation: every flat command is served here (the agent's sandbox has no vtools at all), the
+        # model commands in-process, the others in a subprocess (_execute_cpu)
+        from .vm import NAMES as VM_NAMES
+        return argv[1] in VM_NAMES
     return bool(argv) and (argv[0] in GPU_COMMANDS or (argv[0] == 'frames' and '--guided' in argv)
                             or (argv[0] == 'zoom' and '--follow' in argv))
 
@@ -90,13 +95,15 @@ def _execute(argv, cwd, vt_out, convert=False):
 
 
 def _execute_cpu(argv, cwd, vt_out):
-    """Sealed overlay arm: a non-GPU vt command in its own subprocess (runs alongside GPU jobs), which draws its own
-    overlays (media.emit converts when VT_SERVER_PROCESS is unset)."""
+    """A non-GPU command in its own subprocess, so it runs alongside GPU jobs instead of queueing behind them. Used by
+    the sealed overlay arm (a non-GPU vt command, which draws its own overlays: media.emit converts when
+    VT_SERVER_PROCESS is unset) and by the flat-tools ablation (a non-model command: frames, sweep, zoom, video-info,
+    flow, framediff, camera-shift; in Perception-as-Text these run in the agent's own shell)."""
     import subprocess
     import sys
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, VT_OUT=vt_out or 'vt_out', VT_IN_SERVER='1', PYTHONPATH=here)
-    for k in ('VT_SERVER', 'VT_SERVER_PROCESS', 'VT_RAW_JSON'):
+    for k in ('VT_SERVER', 'VT_SERVER_PROCESS', 'VT_RAW_JSON'):   # the last two only matter with overlays on
         env.pop(k, None)
     r = subprocess.run([sys.executable, '-m', 'vtools.cli'] + list(argv), cwd=cwd, env=env, capture_output=True, text=True)
     return dict(stdout=r.stdout, stderr=r.stderr, code=r.returncode)
@@ -147,7 +154,9 @@ def submit(argv, cwd, vt_out, wait, sealed=False):
             job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event())
 
             def work():
-                if sealed and not needs_gpu(argv):
+                from .vm import GPU as VM_GPU
+                flat_cpu = len(argv) > 1 and argv[0] == 'vm' and argv[1] not in VM_GPU   # flat-tools ablation
+                if flat_cpu or (sealed and not needs_gpu(argv)):                         # ... or sealed overlay arm
                     job['result'] = _execute_cpu(argv, cwd, vt_out)
                 else:
                     job['result'] = _execute(argv, cwd, vt_out, convert=sealed)

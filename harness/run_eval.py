@@ -120,10 +120,12 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
-    if os.environ.get('VT_OBSERVATION') == 'overlay':
-        # Sealed overlay arm: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
-        # server, which draws the overlays. Hide the vt code and the model environment (this worktree's and the main
-        # repo's) and the other worktrees, so the agent cannot import vtools and read the measured values directly.
+    if os.environ.get('VT_OBSERVATION') == 'overlay' or TOOLS == 'models':
+        # Sealed arms. Overlays: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
+        # server, which draws the overlays. Flat tools: the agent reaches the models only through the flat commands
+        # (bin_tools), also served by the vt server. Either way, hide the vt code and the model environment (this
+        # worktree's and the main repo's) and the other worktrees, so the agent cannot import vtools, run the models
+        # itself or read the measured values directly (its own python is the evaluation environment, as for bare runs).
         venv = (HERE / '.venv').resolve()
         hide += [HERE / 'vtools', venv, venv.parent / 'vtools'] + other_worktrees(repo)
     empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
@@ -318,6 +320,7 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
 
 SPEECH_OVERVIEW = False              # set by --speech-overview
 _OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
+TOOLS = 'vt'                         # set by --tools: 'models' = the flat-tools ablation
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
 
 
@@ -728,6 +731,8 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
     except Exception as e:                        # the overview is a help; never block the question on it
         log.append(f'overview failed: {type(e).__name__}: {e}')
     (trace / 'overview_log.txt').write_text('\n'.join(log + lines))
+    if TOOLS == 'models':
+        lines = [l.replace('`vt index search` / `vt find`', '`whisper` / `siglip`') for l in lines]
     head = ('Overview, prepared before you started, in ./overview/ (open these images first, then decide where to '
             'look closely; they are spaced samples and change measurements, so brief or small things can still be '
             'missed):')
@@ -814,12 +819,13 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
             copy_session(dsh_home, workspace, trace)
     first_answer, reconciled = None, None
     if args.reconcile and not error and ANSWER_LINE.search(stdout):
-        digest = measurement_digest(trace / 'session.jsonl')
+        digest = (models_digest if TOOLS == 'models' else measurement_digest)(trace / 'session.jsonl')
         unopened = unopened_evidence(trace / 'session.jsonl', workspace)
         sid = newest_session_id(dsh_home, workspace)
         if sid:
             first_answer = ANSWER_LINE.findall(stdout)[-1].strip()
-            task = RECONCILE.format(digest=digest or '(no vt measurements were run)', marker=MARKER,
+            task = (RECONCILE.replace('your vt commands', 'your model commands') if TOOLS == 'models' else RECONCILE).format(
+                digest=digest or f'(no {TOOLS} measurements were run)', marker=MARKER,
                                     unopened=UNOPENED.format(files='\n'.join(unopened)) if unopened else '')
             (trace / 'reconcile_prompt.txt').write_text(task)
             rcmd = cmd[:-1] + ['--session-id', sid, task]
@@ -987,6 +993,38 @@ def measurement_digest(session_path, limit=12000):
     return text[-limit:] if len(text) > limit else text
 
 
+def models_digest(session_path, limit=12000, per=900):
+    """Tool-menu ablation: every model command output in the session (compact JSON, newest last) - the counterpart of
+    measurement_digest, which reads the intent-level keys of vt results."""
+    if not session_path.exists():
+        return ''
+    blocks, seen = [], set()
+    for line in session_path.read_text(errors='replace').splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get('type') != 'tool/result':
+            continue
+        text = ''.join(c.get('text', '') for c in ev.get('data', {}).get('message', {}).get('content', [])
+                       if isinstance(c, dict))
+        m = re.search(r'"command": "(sam3|sam3-video|siglip|siglip-embed|depth-anything|moge|vitpose|text-detect|ocr|whisper|flow|'
+                      r'framediff|camera-shift)"', text)
+        if not m:
+            continue
+        i = text.find('{')
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(text, i)
+        except ValueError:
+            continue
+        block = f'{m.group(1)}: ' + json.dumps(obj, ensure_ascii=False)[:per]
+        if block not in seen:
+            seen.add(block)
+            blocks.append(block)
+    text = '\n\n'.join(blocks)
+    return text[-limit:] if len(text) > limit else text
+
+
 def newest_session_id(dsh_home, workspace):
     dirs = sorted((p for p in session_dir(dsh_home, workspace).glob('session-*') if p.is_dir()),
                   key=lambda p: p.stat().st_mtime)
@@ -1028,6 +1066,10 @@ def main():
     p.add_argument('--speech-overview', action='store_true',
                    help='also put the Whisper transcript of videos up to 10 min that have speech in ./overview/ '
                         '(off by default; HSS videos have no audio)')
+    p.add_argument('--tools', choices=['vt', 'models'], default='vt',
+                   help='with --vtools: the agent\'s action interface. vt = the intent-level commands (v5); vm = the '
+                        'tool-menu ablation: each model behind vt as a flat command of its own (SAM3, SigLIP 2, Depth Anything, MoGe-3, ViTPose, '
+                        'OCR, Whisper) and signal tools run directly, raw outputs. The overview is the same in both.')
     p.add_argument('--samples', type=int, default=1,
                    help='answer each question this many times, independently (aggregate with aggregate_samples.py)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
@@ -1035,6 +1077,8 @@ def main():
                    help='how vt results reach the agent: json (v5: measurements as JSON, plus images) or overlay '
                         '(ablation: images only, every measurement drawn on frames; see vtools/observe.py)')
     args = p.parse_args()
+    if args.tools == 'models' and args.observation == 'overlay':
+        p.error('--tools models and --observation overlay are separate ablations; use one of them')
     if args.observation == 'overlay':
         os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
     else:
@@ -1086,8 +1130,10 @@ def main():
         print(f'warning: no agent python at {agent_py}; agents get the system python3', file=sys.stderr)
     extras = [] if args.no_whisper else [(AGENT_DIR / 'prompt_environment.txt').read_text().strip()]
     if args.vtools:
-        bin_dirs.insert(0, HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
-        extras.append((HERE / 'prompt_vtools.txt').read_text().strip())
+        globals()['TOOLS'] = args.tools
+        arm_bin = 'bin_tools' if args.tools == 'models' else 'bin_sealed' if args.observation == 'overlay' else 'bin'
+        bin_dirs.insert(0, HERE / arm_bin)
+        extras.append((HERE / ('prompt_tools.txt' if args.tools == 'models' else 'prompt_vtools.txt')).read_text().strip())
         if args.speech_overview:
             globals()['SPEECH_OVERVIEW'] = True
         long = [i for i in sorted({i for i, _ in todo}) if args.speech_overview or float(subprocess.run(
@@ -1114,7 +1160,8 @@ def main():
                    reconcile=args.reconcile, origins=args.origins, route=args.route,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
                    whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
-                   observation=args.observation, code=code_version()),
+                   observation=args.observation, tools=args.tools if args.vtools else None,
+                   code=code_version()),
               open(out_dir / 'run.json', 'w'), indent=1)
     print(f'{args.name}: {len(todo)} to run ({len([d for d in done if d[0] in set(picked)])} already done), '
           f'{args.samples} sample(s) per question, {args.workers} at a time; '
