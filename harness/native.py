@@ -80,6 +80,7 @@ def answer_again(agent, key='answer_letter'):
 
 
 ANSWER_AGAIN = {a: answer_again(a) for a in ('claude', 'codex', 'gemini')}
+CODEX_ROUTE = os.environ.get('NATIVE_CODEX_ROUTE', 'kaggle')   # 'openrouter': Codex models through OpenRouter
 CODEX_FEATURES_ON = ['shell_tool', 'unified_exec', 'view_image', 'skip_host_skill_discovery']
 CODEX_FEATURES_OFF = ['apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'browser_use_external', 'computer_use',
                       'image_generation', 'skill_search', 'memories', 'goals', 'sleep_tool', 'remote_plugin',
@@ -116,7 +117,9 @@ def gemini_screen_overview(workspace, key, trace, workers=8):
         body = {'contents': [{'role': 'user', 'parts': [{'text': 'Describe this image in one short sentence.'},
                 {'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(b.getvalue()).decode()}}]}],
                 'generationConfig': {'maxOutputTokens': 16}}
-        req = urllib.request.Request(PROXY + '/genai/v1beta/models/gemini-3.8-flash:generateContent',
+        # VT_SCREEN_MODEL (2026-11-25): gemini-3.8-flash stopped answering through the proxy; the agent's own model screens
+        # instead (splits are rare: 4 of 19,592 images in Argon's held-out text run)
+        req = urllib.request.Request(PROXY + f'/genai/v1beta/models/{os.environ.get("VT_SCREEN_MODEL", "gemini-3.8-flash")}:generateContent',
                                      data=json.dumps(body).encode(),
                                      headers={'x-goog-api-key': key, 'content-type': 'application/json'})
         for attempt in range(3):
@@ -285,6 +288,8 @@ def cli_env(args, workspace, gpu):
                        ANTHROPIC_AUTH_TOKEN=key, DISABLE_AUTOUPDATER='1', **({} if os.environ.get('NATIVE_CC_ANALYTICS') == '1' else {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}))
     elif args.agent == 'codex':
         env.update(CODEX_HOME=str(home / '.codex'), KAGGLE_PROXY_KEY=key)
+        if CODEX_ROUTE == 'openrouter':      # the key reaches the Codex process only (its shell inherits nothing)
+            env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
         (home / '.codex').mkdir(exist_ok=True)
     else:
         g = home / '.gemini'
@@ -363,11 +368,21 @@ def cli_cmd(args, workspace, system, schema, resume=None):
             if args.call_env.get(k):
                 envset[k] = args.call_env[k]
         toml = lambda d: '{' + ','.join(f'{k}={json.dumps(v)}' for k, v in d.items()) + '}'
-        common = ['-m', args.model, '-c', 'model_reasoning_effort="max"',
-                  '-c', ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY + '/openapi",'
-                         'env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}'),
+        if CODEX_ROUTE == 'openrouter':
+            # same model and settings through OpenRouter (2026-11-25, Kaggle key expired): OpenRouter's model id, and a
+            # catalog whose entry for that id is the gpt-6.1-sol entry unchanged except for its slug
+            model_id, provider = 'openai/' + args.model, ('model_providers.kaggle={name="OpenRouter",base_url='
+                                 '"https://openrouter.ai/api/v1",env_key="OPENROUTER_API_KEY",wire_api="responses",'
+                                 'stream_idle_timeout_ms=3600000}')
+            catalog = CLI_ROOT / 'codex_catalog_openrouter.json'
+        else:
+            model_id, provider = args.model, ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY +
+                                 '/openapi",env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}')
+            catalog = CLI_ROOT / 'codex_catalog.json'
+        common = ['-m', model_id, '-c', 'model_reasoning_effort="max"',
+                  '-c', provider,
                   '-c', 'model_provider="kaggle"', '-c', 'web_search="disabled"',
-                  '-c', f'model_catalog_json="{CLI_ROOT / "codex_catalog.json"}"',
+                  '-c', f'model_catalog_json="{catalog}"',
                   '-c', 'suppress_unstable_features_warning=true', '-c', 'project_doc_max_bytes=0',
                   '-c', f'model_instructions_file="{cfg / "instructions.txt"}"',
                   '-c', f'log_dir="{state / "logs"}"', '-c', f'sqlite_home="{state}"',
@@ -631,7 +646,7 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         sid = sid3 or sid
         resumed_for_answer = bool(letter)
     first_answer, reconciled = letter, None
-    if args.v5 and letter and sid and not timed_out:
+    if args.v5 and not args.no_check and letter and sid and not timed_out:
         (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
         digest = rv.measurement_digest(trace / 'session.jsonl')
         unopened = rv.unopened_evidence(trace / 'session.jsonl', workspace)
@@ -683,6 +698,9 @@ def main():
     p.add_argument('--first-party', action='store_true',
                    help='claude only: Anthropic directly with this machine\'s Claude Code login, not the Kaggle proxy')
     p.add_argument('--no-overview', action='store_true', help='with --v5: ablation without the prepared overview')
+    p.add_argument('--no-check', action='store_true',
+                   help='with --v5: skip the consistency check turn (2026-11-25, cost: over all 3,552 paper sessions it '
+                        'changed 1.5%% of answers, net -3); compare with the text arm\'s first_answer')
     p.add_argument('--nudge', action='store_true',
                    help='bare runs too: a session that ends without an answer is resumed once to ask for it (as v5 '
                         'always does), and no-answer rows are redone on resume. For models not on the leaderboard '
@@ -776,7 +794,7 @@ def main():
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, codex_route=CODEX_ROUTE if args.agent == 'codex' else None, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',
                         'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]
@@ -786,6 +804,12 @@ def main():
           flush=True)
     lock = threading.Lock()
     gpus = rv.visible_gpus()
+    # VT_SERVERS_PER_GPU (2026-11-25): a vt server runs one job at a time, and one overview pass leaves its GPU partly
+    # idle (decoding, drawing), so several servers per GPU raise throughput; slot "0.1" = second server on GPU 0.
+    # Results do not change: every pass computes the same thing on any server.
+    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
+    if k > 1:
+        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
     gpu_slots = None
     if gpus:
         gpu_slots = queue.Queue()
