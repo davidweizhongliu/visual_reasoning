@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""vt-eval: one command for every evaluation and ablation in the paper.
+
+  ./vt-eval list                                        models, arms and sets
+  ./vt-eval config                                      what config.yaml sets (key values are never shown)
+  ./vt-eval run --model deepseek --arm text --set video-index
+  ./vt-eval run --model argon --arm overlay --set vstat-numeric --dry-run     print the command, do not run
+  ./vt-eval score <run name>                            accuracy (VSTAT: exact match and MRA)
+  ./vt-eval download [tables]                           datasets and model weights (tables: only what reproduce needs)
+  ./vt-eval reproduce                                   every table and test from the released runs
+
+`run` builds the exact command the reported runs used (harness/run_eval.py for DeepSeek in dsh, harness/native.py
+for Gemini CLI and Codex) and runs it; arguments after `--` are passed through (e.g. `-- --index 3 --index 7`).
+Runs go to <paths.runs>/<name>/ and resume when restarted with the same name.
+"""
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(HERE))
+import config  # noqa: E402
+
+# name: (runner, agent CLI, model id as the CLI names it, extra flags, extra environment, paper name)
+MODELS = {
+    'deepseek':   ('dsh', None, 'deepseek-flash', [], {}, 'DeepSeek-V4.1-Flash-1017'),
+    'argon':      ('native', 'gemini', 'gemini-4-argon', [], {}, 'Gemini 4 Argon'),
+    'gem38flash': ('native', 'gemini', 'gemini-3.8-flash', [], {}, 'Gemini 3.8 Flash'),
+    'gem36flash': ('native', 'gemini', 'gemini-3.6-flash', [], {}, 'Gemini 3.6 Flash'),
+    'hydrogen':   ('native', 'gemini', 'gemini-4-hydrogen', ['--nudge'], {'NATIVE_GEMINI_CLI': '064'}, 'Gemini 4 Hydrogen'),
+    'carbon':     ('native', 'gemini', 'gemini-4-carbon', ['--nudge'], {'NATIVE_GEMINI_CLI': '064'}, 'Gemini 4 Carbon'),
+    'sol':        ('native', 'codex', 'gpt-6.1-sol', [], {}, 'GPT-6.1 Sol'),
+    'terra':      ('native', 'codex', 'gpt-6.1-terra', [], {}, 'GPT-6.1 Terra'),
+}
+V5 = ['--vtools', '--overview', '--origins', '--reconcile', '--speech-overview']   # Perception-as-Text in run_eval.py
+# arm: (run_eval.py flags, native.py flags or None if the arm was not run with the native CLIs, description)
+ARMS = {
+    'base':    ([], [], 'baseline: the agent CLI and its own shell only'),
+    'text':    (V5, ['--v5'], 'Perception-as-Text: vt, the prepared overview, the check turn'),
+    'overlay': (V5 + ['--observation', 'overlay'], ['--v5', '--observation', 'overlay'],
+                'ablation: the same measurements drawn on frames instead of returned as text'),
+    'flat':    (V5 + ['--tools', 'models'], None,
+                'ablation: the same models as 13 flat model-level commands (DeepSeek only)'),
+}
+# set: (dataset folder, frozen sample or None for all questions, native --bench, description)
+SETS = {
+    'video-index':   ('video_index_v1_1', None, 'videoindex', 'Video-Index 1.1, 144 questions'),
+    'vstat-numeric': ('vstat', 'vstat_youtube_numeric100', 'vstat', 'VSTAT YouTube numeric, 100'),
+    'vstat-mc':      ('vstat', 'vstat_youtube100', 'vstat', 'VSTAT YouTube multiple choice, 100'),
+    'vstat-selfrec': ('vstat', 'vstat_selfrecorded100', 'vstat', 'VSTAT self-recorded, 100'),
+    'vstat-heldout': ('vstat', 'vstat_youtube_numeric_heldout393', 'vstat', 'VSTAT held-out YouTube numeric, 393'),
+    'hss':           ('hss', 'hss_video44', 'hss', 'HSS video subset, 44 (development set)'),
+}
+SAMPLES = REPO / 'scripts' / 'evaluation' / 'frozen_samples'
+
+
+def python():
+    venv = HERE / '.venv' / 'bin' / 'python'
+    return str(venv) if venv.exists() else sys.executable
+
+
+def build(args, cfg):
+    runner, agent, model_id, mflags, menv, _ = MODELS[args.model]
+    dflags, nflags, _ = ARMS[args.arm]
+    folder, sample, bench, _ = SETS[args.set]
+    run = cfg.get('run') or {}
+    workers = str(args.workers or run.get('workers', 8))
+    name = args.name or f'{args.set}_{args.model}_{args.arm}'
+    runs = Path(os.environ.get('VT_RUNS', REPO / 'runs'))
+    datasets = Path(os.environ.get('VT_DATASETS', REPO / 'datasets'))
+    env = dict(menv)
+    extra, only = [], []                   # `-- --index N`: run only those questions of the set
+    it = iter(args.extra)
+    for a in it:
+        if a == '--index':
+            only.append(int(next(it)))
+        elif a.startswith('--index='):
+            only.append(int(a.split('=', 1)[1]))
+        else:
+            extra.append(a)
+    if runner == 'dsh':
+        cmd = [python(), 'run_eval.py', '--dataset', str(datasets / folder), '--name', name, '--runs', str(runs),
+               '--workers', workers, '--timeout', str(run.get('timeout_s', 3600))] + dflags
+        picked = sorted(json.load(open(SAMPLES / f'{sample}.json'))['indices']) if sample else None
+        if only:
+            picked = [i for i in only if picked is None or i in set(picked)]
+            if not picked:
+                sys.exit(f'none of --index {only} is in the {args.set} set')
+        cmd += [a for i in picked for a in ('--index', str(i))] if picked is not None else ['--all']
+    else:
+        if nflags is None:
+            sys.exit(f'the {args.arm} arm was run with DeepSeek only (try --model deepseek)')
+        cmd = [python(), 'native.py', '--agent', agent, '--model', model_id, '--name', name, '--runs', str(runs),
+               '--workers', workers, '--timeout', str(run.get('native_timeout_s', 0))] + mflags + nflags
+        cmd += ['--bench', bench] + (['--sample', sample] if sample else [] if only else ['--all'])
+        cmd += [a for i in only for a in ('--index', str(i))]   # native.py: --sample with --index = their overlap
+    return cmd + extra, env, runs, name
+
+
+def seed_plans(runs):
+    """The question plans the reported runs used, so the prepared overviews are the same (merged, never replaced)."""
+    cache = runs / '_cache' / 'question_plan.json'
+    plans = json.load(open(HERE / 'question_plans.json'))
+    have = json.load(open(cache)) if cache.exists() else {}
+    if set(plans) - set(have):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({**plans, **have}, indent=1, ensure_ascii=False))
+
+
+def cmd_list(_):
+    print('Models (--model):')
+    for k, (runner, agent, mid, flags, env, label) in MODELS.items():
+        extra = ' '.join(flags + [f'{a}={b}' for a, b in env.items()])
+        print(f'  {k:11s} {label:26s} {"dsh" if runner == "dsh" else agent + " CLI":11s} {extra}')
+    print('Arms (--arm):')
+    for k, (_, _, desc) in ARMS.items():
+        print(f'  {k:11s} {desc}')
+    print('Sets (--set):')
+    for k, (_, _, _, desc) in SETS.items():
+        print(f'  {k:14s} {desc}')
+
+
+def cmd_run(args):
+    config.apply()
+    cfg = config.load()
+    cmd, env, runs, name = build(args, cfg)
+    shown = ' '.join(f'{k}={v}' for k, v in env.items())
+    print(f'cd harness && {shown + " " if shown else ""}{shlex.join(cmd)}')
+    if args.dry_run:
+        return
+    runs.mkdir(parents=True, exist_ok=True)
+    seed_plans(runs)
+    log = open(runs / f'{name}.log', 'a')
+    p = subprocess.Popen(cmd, cwd=HERE, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, bufsize=1)
+    for line in p.stdout:
+        sys.stdout.write(line)
+        log.write(line)
+    sys.exit(p.wait())
+
+
+def cmd_score(args):
+    config.apply()
+    runs = Path(os.environ.get('VT_RUNS', REPO / 'runs'))
+    target = args.run if os.path.isdir(args.run) else str(runs / args.run)
+    sys.exit(subprocess.call([python(), str(HERE / 'score.py'), target]))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='command', required=True)
+    sub.add_parser('list', help='models, arms and sets').set_defaults(func=cmd_list)
+    sub.add_parser('config', help='what config.yaml sets').set_defaults(func=lambda a: print(config.summary()))
+    r = sub.add_parser('run', help='run one model on one set in one arm')
+    r.add_argument('--model', choices=MODELS, required=True)
+    r.add_argument('--arm', choices=ARMS, required=True)
+    r.add_argument('--set', choices=SETS, required=True)
+    r.add_argument('--name', help='run folder name (default: <set>_<model>_<arm>); the same name resumes a run')
+    r.add_argument('--workers', type=int, help='questions in parallel (default: run.workers in config.yaml)')
+    r.add_argument('--dry-run', action='store_true', help='print the command only')
+    r.add_argument('extra', nargs=argparse.REMAINDER, help='after --: passed to the runner (e.g. -- --index 3)')
+    r.set_defaults(func=cmd_run)
+    s = sub.add_parser('score', help='score a run')
+    s.add_argument('run', help='run name (under paths.runs) or folder')
+    s.set_defaults(func=cmd_score)
+    d = sub.add_parser('download', help='datasets and model weights (harness/download.sh), into paths.datasets')
+    d.add_argument('mode', nargs='?', choices=['tables'], help='tables: only what `reproduce` needs (no videos, no GPU)')
+    d.set_defaults(func=lambda a: (config.apply(), sys.exit(subprocess.call(
+        ['bash', str(HERE / 'download.sh')] + ([a.mode] if a.mode else []))))[1])
+    sub.add_parser('reproduce', help='every table and test from the released runs').set_defaults(
+        func=lambda a: sys.exit(subprocess.call(['bash', str(REPO / 'scripts' / 'reproduce_tables.sh')])))
+    args = p.parse_args()
+    if getattr(args, 'extra', None) and args.extra[0] == '--':
+        args.extra = args.extra[1:]
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()

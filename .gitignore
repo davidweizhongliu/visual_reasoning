@@ -12,7 +12,8 @@ __pycache__/
 *.log
 *.lock
 
-# Credentials
+# Credentials and local settings (config.yaml names your key files; copy config.example.yaml)
+config.yaml
 .env
 .env.*
 .secrets/

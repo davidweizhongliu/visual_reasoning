@@ -4,7 +4,7 @@
 Without flags it is the bare baseline: the prompt template, integrity paragraph, ANSWER contract and environment line,
 the pinned agent CLI version and headless profile with web tools off, and a 3600 s limit per question. --vtools adds
 `vt` on PATH and one prompt paragraph; --overview, --origins, --speech-overview and --reconcile add the prepared
-overview and the check turn (v5 uses all of them; see reproduce_videoindex.sh).
+overview and the check turn (Perception-as-Text uses all of them; ./vt-eval run builds the commands).
 
 Isolation: every agent runs in bubblewrap with its own PID namespace (when it ends or is killed, everything it started
 ends too), and with the dataset (gold answers), all run folders except its own workspace, ~/.secrets, Hugging Face
@@ -32,6 +32,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import config  # noqa: E402  config.yaml -> environment variables (a variable already set wins), before any is read
+config.apply()
 AGENT_DIR = HERE / 'agent'
 HOME = Path.home()
 DEFAULT_RUNS = Path(os.environ.get('VT_RUNS', HERE.parent / 'runs'))
@@ -1089,7 +1092,7 @@ def main():
         sys.exit('--name must be a safe folder name')
     key = ROUTE_KEY[args.route]
     if not os.environ.get(key):
-        sys.exit(f'Export {key} first (e.g. source ~/.secrets/deepseek.env)')
+        sys.exit(f'{key} is not set: add its key file under keys: in config.yaml (or source the key file)')
     for tool in ('bwrap', 'npx', 'ffmpeg'):
         if not shutil.which(tool):
             sys.exit(f'{tool} not found on PATH (see README.md)')

@@ -16,6 +16,14 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd -- "$here/.." && pwd)"
 cd "$here"
 VI_REV=e7404c468cd0ad83d7c96834c6eb4767fe831a72
+# config.yaml paths.datasets outside the repository (VT_DATASETS, set by ./vt-eval download): datasets/ links to it.
+if [[ -n "${VT_DATASETS:-}" && "$(realpath -m "$VT_DATASETS")" != "$(realpath -m "$repo/datasets")" ]]; then
+  if [[ -e "$repo/datasets" && ! -L "$repo/datasets" ]]; then
+    echo "datasets/ already exists in the repository: move it to $VT_DATASETS, or remove paths.datasets from config.yaml"
+    exit 2
+  fi
+  mkdir -p "$VT_DATASETS" && ln -sfn "$VT_DATASETS" "$repo/datasets"
+fi
 mkdir -p "$repo/datasets"
 
 if [[ "${1:-}" == tables ]]; then
@@ -81,4 +89,6 @@ PATH="$here/.venv/bin:$PATH" .venv/bin/python "$repo/scripts/evaluation/download
 if [[ -n "${WITH_RUNS:-}" ]]; then
   .venv/bin/python "$repo/scripts/evaluation/download_runs.py" --dest "$repo/runs" ${RUNS_NO_TRACES:+--no-traces}
 fi
-echo "DOWNLOAD DONE. Next: see README (rerun the agents)"
+# 6. The Video-Index leaderboard prompts the Gemini/GPT runner builds its prompts from (hidden from agents).
+python3 "$repo/scripts/evaluation/extract_lbprompts.py"
+echo "DOWNLOAD DONE. Next: ./vt-eval list"

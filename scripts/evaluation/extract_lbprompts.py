@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract the Video-Index leaderboard's own prompts (prompt.txt, command.json, schema.json) for the CLI reference
 models from the official trace archives into a folder agents never see (default datasets/lbprompts).
-native.py builds every native-CLI prompt from these.   python3 scripts/vm/extract_lbprompts.py [--out DIR]"""
+native.py builds every native-CLI prompt from these.   python3 scripts/evaluation/extract_lbprompts.py [--out DIR]"""
 import argparse
 import tarfile
 from pathlib import Path

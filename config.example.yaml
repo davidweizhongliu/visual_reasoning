@@ -1,0 +1,35 @@
+# Copy to config.yaml (gitignored) and edit. Every setting maps to an environment variable the harness reads; a
+# variable already set in the environment wins over this file. Relative paths are relative to the repository.
+
+paths:
+  runs: runs                  # run folders (predictions, traces); VT_RUNS
+  datasets: datasets          # Video-Index, VSTAT, HSS, leaderboard prompts (download.sh); hidden from agents
+  vt_cache: ~/.cache/vtools/index   # transcript index and other vt caches; VT_CACHE
+  agent_home: ~/.dsh_home     # the dsh agent CLI's home (sessions, file cache); VT_DSH_HOME
+  native_cli: native_cli      # Gemini CLI / Codex installs (install.sh --native); VT_NATIVE_CLI
+  # hf_home: ~/.cache/huggingface   # Hugging Face cache, if not the default; HF_HOME
+
+# API keys: files OUTSIDE the repository holding lines like `export DEEPSEEK_API_KEY=...` (chmod 600). The keys
+# themselves never go in this file. Agents run in a sandbox that hides these files and this config.
+keys:
+  deepseek: ~/.secrets/deepseek.env          # DEEPSEEK_API_KEY (DeepSeek-V4.1-Flash in dsh)
+  model_proxy: ~/.secrets/kaggle_proxy.env   # MODEL_PROXY_URL, MODEL_PROXY_API_KEY (Gemini and GPT, Kaggle's model proxy)
+  # openrouter: ~/.secrets/openrouter.env    # OPENROUTER_API_KEY (only with routes.gpt: openrouter)
+
+routes:
+  gpt: kaggle                 # kaggle (as in the paper) or openrouter (Codex models through OpenRouter)
+
+gpu:
+  devices: [0]                # GPUs for the vt servers, e.g. [0, 1]; empty = every GPU nvidia-smi lists; VT_GPUS
+  servers_per_gpu: 1          # vt servers per GPU (more on large GPUs); VT_SERVERS_PER_GPU
+
+cpu:
+  threads_per_process: 4      # caps OpenCV / BLAS / torch threads in agents and vt (uncapped, machines thrash)
+
+run:
+  workers: 8                  # questions run in parallel per run
+  timeout_s: 3600             # per question for DeepSeek (dsh); the Gemini/GPT runs used no limit (0), as below
+  native_timeout_s: 0
+
+sandbox:
+  hide: []                    # more paths agents must not see (other datasets, notes with answers, ...)

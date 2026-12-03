@@ -77,7 +77,7 @@ needs (scores and session logs) and flattens the repo's benchmark folders into `
 ## History and branches
 
 Each experiment was developed on its own branch so that code in use by running jobs stayed fixed: `native-cli`,
-`ablation-observation` (overlays) and their merge `native-overlay` are all merged into `main`. `ablation-actions`
-(the same models as flat model-level commands) is not part of the paper and stays separate. `scripts/vm/` and
-`scripts/runs/` are the setup and queue scripts of the machines the runs used; deviations from the protocol and fixes
+`ablation-observation` (overlays), their merge `native-overlay`, and `ablation-actions` (the flat-tools ablation: the
+same models as flat model-level commands) are all merged into `main`. The setup and queue scripts of the machines the
+runs used are kept in `archive/` for provenance; deviations from the protocol and fixes
 to third-party software are listed in the supplement and in `scripts/patches/apply_patches.py`.

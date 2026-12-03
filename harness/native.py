@@ -31,9 +31,10 @@ from pathlib import Path
 import run_eval as rv
 
 REPO = rv.HERE.parent                                   # paths relative to the repository (harness/download.sh fills datasets/)
-DATASET = REPO / 'datasets' / 'video_index_v1_1'
-VSTAT = REPO / 'datasets' / 'vstat'
-HSS = REPO / 'datasets' / 'hss'
+DATASETS = Path(os.environ.get('VT_DATASETS', REPO / 'datasets'))   # config.yaml paths.datasets
+DATASET = DATASETS / 'video_index_v1_1'
+VSTAT = DATASETS / 'vstat'
+HSS = DATASETS / 'hss'
 SAMPLES = REPO / 'scripts' / 'evaluation' / 'frozen_samples'
 # 2026-11-16 (user decision): Gemini CLI questions whose request grew past the Kaggle proxy's 100 MiB limit (the CLI
 # resends the whole history, images included, every turn) fail with "fetch failed" inside streamWithRetries, or the CLI
@@ -52,7 +53,7 @@ def key_rejected(out_dir, index):
     return False
 # Leaderboard prompts extracted from Video-Index's trace archives, and the pinned agent CLIs; harness/install_native.sh
 # puts them here. datasets/ is hidden from agents by the sandbox.
-LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', REPO / 'datasets' / 'lbprompts'))
+LB_PROMPTS = Path(os.environ.get('VT_LB_PROMPTS', DATASETS / 'lbprompts'))
 CLI_ROOT = Path(os.environ.get('VT_NATIVE_CLI', REPO / 'native_cli'))
 PROXY = os.environ.get('MODEL_PROXY_URL', 'https://mp-staging.kaggle.net/models').rstrip('/')
 HF_HOME = Path(os.environ.get('HF_HOME', rv.HOME / '.cache' / 'huggingface'))
@@ -731,8 +732,9 @@ def main():
         os.environ.pop('VT_OBSERVATION', None)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
         sys.exit('--name must be a safe folder name')
-    if not os.environ.get('MODEL_PROXY_API_KEY'):
-        sys.exit('source ~/.secrets/kaggle.env first')
+    need = 'OPENROUTER_API_KEY' if args.agent == 'codex' and CODEX_ROUTE == 'openrouter' else 'MODEL_PROXY_API_KEY'
+    if not os.environ.get(need):
+        sys.exit(f'{need} is not set: add its key file under keys: in config.yaml (or source the key file)')
     args.dataset = {'vstat': VSTAT, 'hss': HSS}.get(args.bench, DATASET)
     args.route = 'deepseek'                         # only for run_eval's question plans (cached)
     questions = rv.load_questions(args.dataset)
