@@ -86,9 +86,10 @@ Runs go to `<paths.runs>/<set>_<model>_<arm>/` (or `--name`) and resume when res
 | Arm (`--arm`) | What the agent gets |
 |---|---|
 | `base` | baseline: its own CLI and shell only |
-| `text` | **Perception-as-Text**: `vt` (measurements as text), the prepared overview, the consistency check |
+| `text` | **Perception-as-Text**: `vt` (measurements as text) and the overview, prepared from a plan made from the question text alone |
 | `overlay` | ablation: the same measurements drawn on frames instead of returned as text |
 | `flat` | ablation: the same models as 13 flat model-level commands with raw outputs (DeepSeek only) |
+| `videoplan` | planning ablation: the plan is made from the question and 8 evenly spaced frames (DeepSeek only) |
 
 | Model (`--model`) | Paper name | Agent CLI |
 |---|---|---|
@@ -106,21 +107,36 @@ Runs go to `<paths.runs>/<set>_<model>_<arm>/` (or `--name`) and resume when res
 
 ### vt servers on a SLURM GPU node
 
-On a cluster whose GPUs come from a scheduler, run from a login node and let the `vt` model servers run as a SLURM
-job (arms `text`, `overlay` and `flat`; `base` needs no GPU):
+On a cluster whose GPUs come from a scheduler, the `vt` model servers can run as a SLURM job while the runner and
+agents stay on a machine with internet access for the model APIs (arms other than `base`):
 
 ```bash
-./vt-eval run --model deepseek --arm text --set vstat-mc --slurm   # or set slurm.enabled: true in config.yaml
+./vt-eval serve start      # submit the candidates in slurm.candidates; the first to start holds the servers
+./vt-eval serve add        # queue candidates added to config.yaml since, keeping the queued ones' place
+./vt-eval serve status     # which candidate is serving, on which node
+./vt-eval run --model deepseek --arm text --set vstat-mc --slurm   # any number of runs attach to it
+./vt-eval serve stop       # cancel it (it also ends at its time limit)
 ```
 
-The runner and agents stay on the login node, which needs internet for the model APIs. Only the servers go to the GPU
-node, which needs no internet: it loads models from the Hugging Face cache and videos from the shared file system,
-so both must be on a file system the node mounts. The run waits for the job to start, then uses it. The job is
-cancelled when the run ends, or ends at `slurm.time`, so set that longer than the run.
+`slurm.candidates` lists several job shapes (account, partition, QOS, GPUs, CPUs, memory, time, servers per GPU);
+all are submitted, the first to start cancels the others. Without `serve start`, a `--slurm` run submits a job of
+its own (the single-job settings in `slurm:`) and cancels it when it ends.
 
-The servers listen on the node's network address and accept only requests carrying a random token made for the run,
-which is part of the server address the agents get. The login node must be able to reach compute-node ports. Check
-with `sbatch --test-only` which account, partition and QOS starts soonest.
+The job does the run's computing, not only the GPU models: every `vt` command, the overview, the transcript index,
+and the agents' own `ffmpeg`/`ffprobe` and `faster_whisper` run there. The agent cannot tell: inside its sandbox
+the stand-ins (`harness/agent_remote/`) are mounted over the real files at their usual paths, its `VT_SERVER` is
+an ordinary local address (a relay in the runner), and its commands, environment, files and outputs are the same
+as in a run without `--slurm`. A command that names a file outside the agent's working folder, or pipes, runs
+locally instead (ffmpeg with 2 threads). Stopping a command (`timeout`, Ctrl-C, dsh's SIGTERM and SIGKILL) stops
+it in the job too, with the same exit code and output files. The machine running the agents mostly waits on the
+model APIs.
+(`native.py --slurm` sends the vt commands to the job but does not mount the stand-ins.)
+
+The GPU node needs no internet: it loads models from the Hugging Face cache and videos from the shared file system,
+so both must be on a file system it mounts, and the machine running the agents must reach its ports. Its servers
+accept only requests carrying a random token; only the relay holds it, never the agents.
+
+Check your cluster's rules for long-running processes on the machine that runs the agents.
 
 ### The paper's experiments
 
@@ -129,6 +145,7 @@ with `sbatch --test-only` which account, partition and QOS starts soonest.
 | Main results (Tables 1, 3) | `./vt-eval run --model M --arm base` and `--arm text`, for every model `M`, on `video-index`, `vstat-numeric`, `vstat-mc`, `vstat-selfrec` |
 | Overlay ablation | `./vt-eval run --model M --arm overlay` for `deepseek`, `argon`, `sol` on the same four sets |
 | Flat-tools ablation | `./vt-eval run --model deepseek --arm flat` on the same four sets |
+| Planning ablation | `./vt-eval run --model deepseek --arm videoplan` on the same four sets |
 | Held-out replication | `./vt-eval run --model argon --arm base`, `text`, `overlay` with `--set vstat-heldout` |
 
 For example, every DeepSeek arm on Video-Index:
@@ -140,8 +157,9 @@ for arm in base text overlay flat; do ./vt-eval run --model deepseek --arm $arm 
 Notes:
 - Gemini 4 Argon and Gemini 3.8 / 3.6 Flash's Video-Index baselines in the paper are the leaderboard's official runs,
   read from Video-Index's own trace archives; rerunning them is optional.
-- The overlay runs made after 2026-11-25 skipped the consistency check (pre-registration amendment 2): add
-  `-- --no-check` to match them. Overlay and text arms are compared on the answer before the check turn either way.
+- No arm runs the consistency check (check turn) any more: the method's answer is the one before it, which is what
+  the paper reports. The paper's earlier text runs did run it; their first answers are what is compared. To get it
+  back on a DeepSeek run, add `-- --reconcile`.
 - What is pinned: Python packages, agent CLI versions, every model revision (`harness/models.json`), dataset revisions
   and the question plans (`./vt-eval run` seeds them, so the prepared overviews match the paper's). What is not: the
   served models behind the API names, and sampling. Agent runs are noisy (two baseline DeepSeek runs on Video-Index

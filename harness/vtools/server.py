@@ -36,6 +36,11 @@ TOKEN = os.environ.get('VT_SERVER_TOKEN', '')   # shared secret; required when t
 DELIVERY_GRACE_S = 120                # how long a finished job waits for its client before the server exits anyway
 _exit_pending = threading.Event()
 
+# SLURM job (vt_slurm.py): serve every vt command, not only the GPU ones, plus the agents' ffmpeg/ffprobe and
+# faster_whisper (harness/agent_remote), so the machine running the agents does little computing of its own.
+SERVE_ALL = os.environ.get('VT_SERVE_ALL') == '1'
+_HARNESS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 _run_lock = threading.Lock()          # one GPU job at a time (chdir is process-wide, too)
 _jobs = {}                            # key -> {'done': bool, 'result': dict, 'started': t, 'event': Event}
 _jobs_lock = threading.Lock()
@@ -60,7 +65,15 @@ def _inside(path, base):
 def _check(argv, cwd, sealed=False):
     if not ROOT or not _inside(cwd, ROOT):
         raise ValueError(f'working directory {cwd} is outside this server\'s root')
-    if not sealed and not needs_gpu(argv):
+    if argv and argv[0] in ('_exec', '_whisper'):
+        if not SERVE_ALL:
+            raise ValueError(f'{argv[0]} is served only by a SLURM job\'s servers')
+        if argv[0] == '_exec':
+            problem = _remote().exec_args_problem(argv[1] if len(argv) > 1 else '', argv[2:], cwd)
+            if problem:
+                raise ValueError(problem)
+        return                                # _whisper checks its audio path itself (remote_whisper.run)
+    if not sealed and not SERVE_ALL and not needs_gpu(argv):
         raise ValueError('only GPU commands are served')
     for a in argv[1:]:                    # any argument naming an existing file or folder must be inside cwd
         p = os.path.join(cwd, a)
@@ -97,7 +110,21 @@ def _execute(argv, cwd, vt_out, convert=False):
     return dict(stdout=out.getvalue(), stderr=err.getvalue(), code=code)
 
 
-def _execute_cpu(argv, cwd, vt_out):
+def _run_proc(cmd, job, **kw):
+    """cmd in its own process group, kept in job['proc'] so /signal can reach it (and every child, as dsh's signals
+    reach the whole command's group on the agent's machine). Returns (stdout, stderr, returncode); returncode < 0 =
+    killed by that signal."""
+    import subprocess
+    with job['lock']:
+        if job['cancelled']:
+            return b'', b'', -job['cancelled']
+        p = job['proc'] = subprocess.Popen(cmd, cwd=kw.pop('cwd'), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, start_new_session=True, **kw)
+    out, err = p.communicate()
+    return out, err, p.returncode
+
+
+def _execute_cpu(argv, cwd, vt_out, job=None):
     """A non-GPU command in its own subprocess, so it runs alongside GPU jobs instead of queueing behind them. Used by
     the sealed overlay arm (a non-GPU vt command, which draws its own overlays: media.emit converts when
     VT_SERVER_PROCESS is unset) and by the flat-tools ablation (a non-model command: frames, sweep, zoom, video-info,
@@ -108,8 +135,78 @@ def _execute_cpu(argv, cwd, vt_out):
     env = dict(os.environ, VT_OUT=vt_out or 'vt_out', VT_IN_SERVER='1', PYTHONPATH=here)
     for k in ('VT_SERVER', 'VT_SERVER_PROCESS', 'VT_RAW_JSON'):   # the last two only matter with overlays on
         env.pop(k, None)
+    if job is not None:                                           # cancellable (a SLURM job's server)
+        out, err, code = _run_proc([sys.executable, '-m', 'vtools.cli'] + list(argv), job, cwd=cwd, env=env)
+        return dict(stdout=out.decode('utf-8', 'replace'), stderr=err.decode('utf-8', 'replace'), code=code)
     r = subprocess.run([sys.executable, '-m', 'vtools.cli'] + list(argv), cwd=cwd, env=env, capture_output=True, text=True)
     return dict(stdout=r.stdout, stderr=r.stderr, code=r.returncode)
+
+
+def _remote():
+    sys.path.insert(0, os.path.join(_HARNESS, 'agent_remote'))
+    import remote
+    return remote
+
+
+def _execute_exec(argv, cwd, job):
+    """An agent's ffmpeg/ffprobe (checked by _check: every file it names is inside cwd). No stdin."""
+    import shutil
+    prog, args = argv[0], list(argv[1:])
+    exe = shutil.which(prog)
+    if not exe:
+        return dict(stdout='', stderr=f'{prog}: not found on the vt server\n', code=127)
+    if prog == 'ffmpeg':
+        args = ['-nostdin'] + args
+    out, err, code = _run_proc([exe] + args, job, cwd=cwd)
+    return dict(stdout=out.decode('utf-8', 'replace'), stderr=err.decode('utf-8', 'replace'), code=code)
+
+
+def _execute_whisper(spec_json, cwd, job):
+    """In this process (the model stays loaded); a signal sets job['cancelled'] and it stops at the next segment."""
+    from . import remote_whisper
+    try:
+        with _run_lock:
+            return dict(stdout=remote_whisper.run(json.loads(spec_json), cwd,
+                                                  cancelled=lambda: job['cancelled']), stderr='', code=0)
+    except remote_whisper.Cancelled:
+        return dict(stdout='', stderr='', code=-job['cancelled'])
+    except Exception as e:
+        return dict(stdout='', stderr=f'faster_whisper (vt server): {type(e).__name__}: {e}\n', code=1)
+
+
+LEASE_S = 30          # a cancellable job nobody has waited for this long is killed (its client is gone: SIGKILLed,
+                      # or its runner ended); clients re-ask as soon as a wait ends, so a live one is never this late
+
+
+def signal_job(rid, sig):
+    """Send sig to the job's process group (or mark an in-process job cancelled). False if no such job is running."""
+    import signal as _signal
+    with _jobs_lock:
+        job = _by_rid.get(rid)
+    if job is None or job['done']:
+        return False
+    with job['lock']:
+        if sig in (_signal.SIGTERM, _signal.SIGINT, _signal.SIGHUP, _signal.SIGQUIT, _signal.SIGKILL):
+            job['cancelled'] = job['cancelled'] or sig
+        p = job['proc']
+        if p is not None and p.poll() is None:
+            try:
+                os.killpg(p.pid, sig)
+            except ProcessLookupError:
+                pass
+    return True
+
+
+def _lease_watch():
+    import signal as _signal
+    while True:
+        time.sleep(5)
+        now = time.time()
+        with _jobs_lock:
+            stale = [rid for rid, j in _by_rid.items()
+                     if not j['done'] and j['waiting'] == 0 and now - j['seen'] > LEASE_S]
+        for rid in stale:
+            signal_job(rid, _signal.SIGKILL)
 
 
 def _rss_gb():
@@ -144,33 +241,55 @@ def _maybe_exit():
     threading.Thread(target=wait_and_exit, daemon=True).start()
 
 
-def submit(argv, cwd, vt_out, wait, sealed=False):
-    key = json.dumps([argv, os.path.realpath(cwd), vt_out, sealed])
+_by_rid = {}                          # request id (agent_remote clients) -> job, for /signal and the lease
+
+
+def submit(argv, cwd, vt_out, wait, sealed=False, rid=None):
+    # rid: the client's own id for this call (agent_remote.remote.call), so two identical commands are two jobs and
+    # each can be stopped alone; without it, an identical request joins the running job (vt's GPU commands)
+    key = json.dumps(['rid', rid] if rid else [argv, os.path.realpath(cwd), vt_out, sealed])
     with _jobs_lock:
         now = time.time()
         for k in [k for k, j in _jobs.items() if j['done'] and now - j['started'] > RESULT_TTL]:
-            del _jobs[k]
+            _by_rid.pop(_jobs.pop(k).get('rid'), None)
         job = _jobs.get(key)
         if job is None and _exit_pending.is_set():
             raise ConnectionRefusedError('restarting')   # the client retries until the fresh server is up
         if job is None:
-            job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event())
+            job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event(), rid=rid,
+                                    proc=None, cancelled=0, lock=threading.Lock(), waiting=0, seen=now)
+            if rid:
+                _by_rid[rid] = job
 
             def work():
                 from .vm import GPU as VM_GPU
                 flat_cpu = len(argv) > 1 and argv[0] == 'vm' and argv[1] not in VM_GPU   # flat-tools ablation
-                if flat_cpu or (sealed and not needs_gpu(argv)):                         # ... or sealed overlay arm
-                    job['result'] = _execute_cpu(argv, cwd, vt_out)
-                else:
-                    job['result'] = _execute(argv, cwd, vt_out, convert=sealed)
+                try:
+                    if argv[0] == '_exec':                                               # agent's ffmpeg/ffprobe
+                        job['result'] = _execute_exec(argv[1:], cwd, job)
+                    elif argv[0] == '_whisper':                                          # agent's faster_whisper
+                        job['result'] = _execute_whisper(argv[1], cwd, job)
+                    elif flat_cpu or ((sealed or SERVE_ALL) and not needs_gpu(argv)):    # ... or sealed overlay arm
+                        job['result'] = _execute_cpu(argv, cwd, vt_out, job if rid else None)   # (or any CPU vt command)
+                    else:
+                        job['result'] = _execute(argv, cwd, vt_out, convert=sealed)
+                except Exception:
+                    job['result'] = dict(stdout='', stderr=traceback.format_exc(limit=3), code=1)
                 job['done'] = True
                 job['event'].set()
             threading.Thread(target=work, daemon=True).start()
-    job['event'].wait(timeout=wait)
+        job['waiting'] += 1
+    try:
+        job['event'].wait(timeout=wait)
+    finally:
+        with _jobs_lock:
+            job['waiting'] -= 1
+            job['seen'] = time.time()
     if not job['done']:
         return dict(done=False, running_s=round(time.time() - job['started'], 1))
     with _jobs_lock:
         _jobs.pop(key, None)              # delivered: a later identical call recomputes (the video may be new)
+        _by_rid.pop(rid, None)
     if not _exit_pending.is_set():
         _maybe_exit()
     return dict(done=True, **job['result'])
@@ -203,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(403, dict(error='missing or wrong server token'))
         if path == '/health':
             import torch
-            self._reply(200, dict(ok=True, cuda=torch.cuda.is_available(), root=ROOT))
+            self._reply(200, dict(ok=True, cuda=torch.cuda.is_available(), root=ROOT, serve_all=SERVE_ALL))
         else:
             self._reply(404, dict(error='not found'))
 
@@ -211,6 +330,12 @@ class Handler(BaseHTTPRequestHandler):
         path = self._route()
         if path is None:
             return self._reply(403, dict(error='missing or wrong server token'))
+        if path == '/signal':                  # {rid, sig}: a stopping signal the client received, for its job here
+            try:
+                req = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+                return self._reply(200, dict(ok=signal_job(str(req['rid']), int(req['sig']))))
+            except Exception as e:
+                return self._reply(400, dict(error=f'{type(e).__name__}: {e}'))
         if path != '/run':
             return self._reply(404, dict(error='not found'))
         try:
@@ -218,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
             argv, cwd = list(req['argv']), req['cwd']
             sealed = bool(req.get('sealed'))       # from the sealed agent client: serve every command, return overlays
             _check(argv, cwd, sealed)
-            self._reply(200, submit(argv, cwd, req.get('vt_out'), float(req.get('wait', 45)), sealed))
+            self._reply(200, submit(argv, cwd, req.get('vt_out'), float(req.get('wait', 45)), sealed,
+                                    rid=str(req['rid']) if req.get('rid') else None))
         except ConnectionRefusedError:
             self._reply(503, dict(error='restarting'))
         except Exception as e:
@@ -253,6 +379,7 @@ def main():
         from . import spatial
         spatial._pose(Image.new('RGB', (64, 64)), [[0, 0, 32, 64]])
         metric.warmup()
+    threading.Thread(target=_lease_watch, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print(f'vt server on {a.host}:{a.port}, root {ROOT}' + (', token required' if TOKEN else ''), flush=True)
     srv.serve_forever()

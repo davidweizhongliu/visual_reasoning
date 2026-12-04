@@ -781,9 +781,10 @@ def main():
     shim = rv.HERE / '.agent_bin'
     shim.mkdir(exist_ok=True)
     for n in ('python3', 'python'):
-        (shim / n).unlink(missing_ok=True)
-        (shim / n).write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
-        (shim / n).chmod(0o755)
+        tmp = shim / f'.{n}.{os.getpid()}'           # renamed over: runs starting at once share it
+        tmp.write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+        tmp.chmod(0o755)
+        os.replace(tmp, shim / n)
     args.bin_dirs.append(shim)
     args.vt_paragraph = ''
     if not args.v5:

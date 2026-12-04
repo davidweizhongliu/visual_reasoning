@@ -175,7 +175,42 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     mine.mkdir(parents=True, exist_ok=True)
     (dsh_home / 'storages').mkdir(parents=True, exist_ok=True)
     b += ['--tmpfs', str(dsh_home / 'sessions'), '--bind', str(mine), str(mine), '--tmpfs', str(dsh_home / 'storages')]
+    for target, src in getattr(args, 'agent_mounts', None) or []:   # --slurm: agent_remote's files over the real ones
+        b += ['--ro-bind', str(src), str(target)]
     return b + ['--chdir', str(workspace), '--'] + cmd
+
+
+def agent_remote_mounts(args, dsh_home, bin_dirs):
+    """--slurm: [(path in the sandbox, file mounted there)] putting agent_remote's ffmpeg, ffprobe and
+    faster_whisper/__init__.py at the exact paths the agent's own would have (its PATH, its python), and the real
+    programs at a side path for the commands that must run locally. Generated into harness/.agent_remote/."""
+    sys.path.insert(0, str(HERE / 'agent_remote'))
+    import remote
+    gen = HERE / '.agent_remote'
+    (gen / 'real').mkdir(parents=True, exist_ok=True)
+    path = agent_env(args, dsh_home, bin_dirs)['PATH']
+    mounts, real = [], {}
+    for prog in remote.EXEC_PROGRAMS:
+        found = shutil.which(prog, path=path)
+        if not found:
+            sys.exit(f'{prog} not found on the agents\' PATH')
+        found = Path(os.path.realpath(found))
+        side = gen / 'real' / prog
+        if not side.exists():
+            side.write_text('')
+            side.chmod(0o755)
+        mounts.append((side, found))
+        real[prog] = (found, side)
+    files = remote.agent_files(str(gen), {p: str(side) for p, (_, side) in real.items()})
+    mounts += [(found, files[p]) for p, (found, _) in real.items()]
+    py = next((d / 'python3' for d in bin_dirs if (d / 'python3').exists()), None)
+    init = subprocess.run([str(py) if py else 'python3', '-c', 'import faster_whisper; print(faster_whisper.__file__)'],
+                          capture_output=True, text=True).stdout.strip()
+    if init:
+        mounts.append((Path(os.path.realpath(init)), files['faster_whisper']))
+    else:
+        print('warning: the agents\' python has no faster_whisper; nothing to mount over', file=sys.stderr)
+    return mounts
 
 
 def visible_gpus():
@@ -195,13 +230,13 @@ def agent_env(args, dsh_home, bin_dirs, gpu=None):
     if gpu is not None:
         env['CUDA_VISIBLE_DEVICES'] = gpu.split('.')[0]   # vt and the agent's own Whisper see one GPU, as device 0
                                                           # (slot "0.1" from VT_SERVERS_PER_GPU is GPU 0)
-    if getattr(args, 'slurm', False):
-        env['CUDA_VISIBLE_DEVICES'] = ''      # the GPUs are on the SLURM node; this machine's (if any) stay free
     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
     for k in ('VIDEO', 'TASKS', 'QGREP', 'LIMIT'):
         env.pop(k, None)
+    for k in [k for k in env if k.startswith('VT_SLURM')]:   # the runner's job settings (config.yaml slurm:), not the agent's
+        env.pop(k)
     return env
 
 
@@ -360,6 +395,8 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
 SPEECH_OVERVIEW = False              # set by --speech-overview
 _OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
 TOOLS = 'vt'                         # set by --tools: 'models' = the flat-tools ablation
+PLAN_FROM = 'the question alone'     # what the plan was made from, as event.txt tells the agent (--plan)
+SLURM = False                        # set by --slurm: the overview's passes run in the SLURM job too
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
 
 
@@ -387,6 +424,17 @@ CACHE_DIR = DEFAULT_RUNS / '_cache'
 _plan_lock = threading.Lock()
 
 
+def _parse_plan(text):
+    j = json.loads(re.search(r'\{.*\}', text, re.S).group(0))
+    things = []
+    for t in (j.get('things') or [])[:3]:
+        name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
+        if name:
+            things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
+    return dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
+                **{k: bool(j.get(k)) for k in ('read', 'motion')})
+
+
 def question_plan(question, route):
     """What evidence to prepare for this question: things to track or watch hands on, the moment it hinges on, and
     which optional passes to run. Text only (never the video or the answer). Cached across runs by question and
@@ -408,16 +456,88 @@ def question_plan(question, route):
         req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[envkey],
                                                               'Content-Type': 'application/json'})
         text = json.load(urllib.request.urlopen(req, timeout=120))['choices'][0]['message']['content']
-        j = json.loads(re.search(r'\{.*\}', text, re.S).group(0))
-        things = []
-        for t in (j.get('things') or [])[:3]:
-            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
-            if name:
-                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
-        plan = dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
-                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
+        plan = _parse_plan(text)
     except Exception:
         return {}                                      # not cached: the next run asks again
+    with _plan_lock:
+        cache = json.loads(path.read_text()) if path.exists() else {}
+        cache[key] = plan
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    return plan
+
+
+PLAN_FRAMES = 8
+PLAN_PROMPT_VIDEO = PLAN_PROMPT.replace(
+    'From the question text alone, reply with JSON only:',
+    f'From the question and these {PLAN_FRAMES} frames of the video (evenly spaced, each labelled with its time), '
+    'reply with JSON only:')
+assert PLAN_PROMPT_VIDEO != PLAN_PROMPT
+
+
+def _plan_frames(video, workspace, server=None):
+    """PLAN_FRAMES evenly spaced frames of the video (JPEG, at most 512 px wide) as [(time_s, bytes)]. With --slurm
+    (the server's /health says serve_all) they are decoded in the job."""
+    sys.path.insert(0, str(HERE / 'agent_remote'))
+    import remote
+    use_server = bool(server) and remote.serve_all(server)
+
+    def run(prog, args):
+        if use_server:
+            try:
+                return remote.call(['_exec', prog] + args, cwd=str(workspace), server=server,
+                                   on_signal='raise').get('stdout', '')
+            except remote.Refused:
+                pass
+        return subprocess.run([prog] + args, cwd=workspace, capture_output=True, text=True, timeout=300).stdout
+    folder = workspace / '.plan_frames'
+    folder.mkdir(exist_ok=True)
+    try:
+        dur = float(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+                                    video.name]).strip() or 0)
+        frames = []
+        for k in range(PLAN_FRAMES):
+            t = dur * (k + 0.5) / PLAN_FRAMES
+            name = f'.plan_frames/f{k}.jpg'
+            run('ffmpeg', ['-v', 'error', '-y', '-ss', f'{t:.3f}', '-i', video.name, '-frames:v', '1',
+                           '-vf', 'scale=min(512\\,iw):-2', '-q:v', '4', name])
+            if (workspace / name).exists():
+                frames.append((t, (workspace / name).read_bytes()))
+        return frames
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def question_plan_video(question, route, video, workspace, server=None):
+    """Planning ablation (--plan video): the same plan as question_plan, made from the question and PLAN_FRAMES
+    evenly spaced frames instead of the question alone. Cached by prompt, question and video file."""
+    import base64
+    import hashlib
+    path = CACHE_DIR / 'question_plan_video.json'
+    st = video.stat()
+    key = hashlib.sha1(f'{PLAN_PROMPT_VIDEO}{question}\0{video.name}\0{st.st_size}'.encode()).hexdigest()
+    with _plan_lock:
+        cache = json.loads(path.read_text()) if path.exists() else {}
+    if key in cache:
+        return cache[key]
+    if route not in THINGS_API:
+        return {}
+    frames = _plan_frames(video, workspace, server)
+    if not frames:
+        return {}                                      # not cached: the next run tries again
+    content = [{'type': 'text', 'text': PLAN_PROMPT_VIDEO + question}]
+    for t, data in frames:
+        content += [{'type': 'text', 'text': f't = {t:.1f} s'},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(data).decode()}}]
+    url, envkey, model = THINGS_API[route]
+    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': content}], max_tokens=3000)).encode()
+    try:
+        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[envkey],
+                                                              'Content-Type': 'application/json'})
+        text = json.load(urllib.request.urlopen(req, timeout=180))['choices'][0]['message']['content']
+        plan = _parse_plan(text)
+    except Exception:
+        return {}
     with _plan_lock:
         cache = json.loads(path.read_text()) if path.exists() else {}
         cache[key] = plan
@@ -473,6 +593,8 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
     out = workspace / 'overview'
     out.mkdir(exist_ok=True)
     env = dict(os.environ, VT_OUT=str(out), VT_RAW_JSON='1')     # the runner reads the JSON itself
+    if vt_server and SLURM:               # --slurm: every pass runs in the job (vt decides); see `run` below
+        env['VT_SERVER'] = vt_server
     vt = [str(HERE / 'bin' / 'vt')]
     # Overlay observation format (--observation overlay): the overview's files carry no measured values; each pass's
     # measurements are drawn on frames (vtools/observe.py) and the files point to those images.
@@ -491,7 +613,10 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                 return list(o.get('images', []) or [])
             finally:
                 media.OUT_DIR = prev
-    run = lambda *a: subprocess.run(vt + list(a), cwd=workspace, env=env, capture_output=True, text=True, timeout=900)
+    if SLURM:   # in the job; vt index there is a GPU command and may answer STILL RUNNING: wait for it, as here
+        run = lambda *a: _vt_until_done(vt, list(a), workspace, env, tries=40)
+    else:
+        run = lambda *a: subprocess.run(vt + list(a), cwd=workspace, env=env, capture_output=True, text=True, timeout=900)
     lines, log = [], [f'plan: {json.dumps(plan, ensure_ascii=False)}']
     slug = lambda t: re.sub(r'\W+', '_', t).strip('_')[:24] or 'x'
 
@@ -713,7 +838,7 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                 eb.append('\n'.join(b))
             if eb:
                 (out / 'event.txt').write_text(
-                    f'The moment the question hinges on, described from the question alone: "{plan["event"]}" '
+                    f'The moment the question hinges on, described from {PLAN_FROM}: "{plan["event"]}" '
                     f'(subject "{plan.get("subject", "")}", touching "{plan.get("contact", "")}"). A text search placed '
                     + ('it in the windows below' if ovl else 'it at the times below')
                     + ' - it can be wrong: if these frames do not show that moment, find it '
@@ -801,9 +926,15 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
         os.link(src, video)
     except OSError:
         shutil.copy2(src, video)
+    server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
+    if args.slurm and server and q['video_path'] in getattr(args, 'index_videos', ()):
+        # --slurm: the transcript/scene index is built in the job (vt index is a GPU command), from this workspace
+        # (waited for until done, as the build before the run is without --slurm)
+        _vt_until_done([str(HERE / 'bin' / 'vt')], ['index', 'build', video.name], workspace,
+                       dict(os.environ, VT_SERVER=server), tries=200)
     if args.overview:
-        plan = question_plan(q['question'], args.route) if args.origins else {}
-        server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
+        plan = ((question_plan_video(q['question'], args.route, video, workspace, server) if args.plan == 'video'
+                 else question_plan(q['question'], args.route)) if args.origins else {})
         extras = extras + [prepare_overview(video, workspace, trace, plan, server)]
     prompt = build_prompt(q, src.name, extras)
     (trace / 'prompt.txt').write_text(prompt)
@@ -1094,6 +1225,9 @@ def main():
     p.add_argument('--origins', action='store_true',
                    help='with --overview: put a first-appearance table for up to 3 things named in the question '
                         '(picked by a text-only call on the question) in ./overview/origins.txt')
+    p.add_argument('--plan', choices=['text', 'video'], default='text',
+                   help='with --origins: what the plan is made from: text = the question alone (Perception-as-Text); '
+                        'video = the question and evenly spaced frames (planning ablation).')
     p.add_argument('--reconcile', action='store_true',
                    help='with --vtools: after the answer, resume the session with every measurement its vt calls '
                         'returned and ask it to reconcile its answer with them (final answer = the reconciled one)')
@@ -1156,12 +1290,11 @@ def main():
         shim.mkdir(exist_ok=True)
         # A wrapper script, not a symlink: Python finds its venv (pyvenv.cfg) from the path it is started by, so a
         # symlink in .agent_bin/ started the bare system interpreter without NumPy/OpenCV/Pillow/faster-whisper.
-        for n in ('python3', 'python'):
-            link = shim / n
-            if link.is_symlink() or link.exists():
-                link.unlink()
-            link.write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
-            link.chmod(0o755)
+        for n in ('python3', 'python'):         # written beside and renamed over: runs starting at once share it
+            tmp = shim / f'.{n}.{os.getpid()}'
+            tmp.write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+            tmp.chmod(0o755)
+            os.replace(tmp, shim / n)
         bin_dirs.append(shim)
         # Fail before any paid call if the agent's python3 lacks what the environment paragraph promises.
         probe = subprocess.run([str(shim / 'python3'), '-c', 'import numpy, cv2, PIL, faster_whisper'],
@@ -1178,10 +1311,17 @@ def main():
         extras.append((HERE / ('prompt_tools.txt' if args.tools == 'models' else 'prompt_vtools.txt')).read_text().strip())
         if args.speech_overview:
             globals()['SPEECH_OVERVIEW'] = True
+        if args.plan == 'video':
+            globals()['PLAN_FROM'] = f'the question and {PLAN_FRAMES} frames of the video'
+        if args.slurm:
+            globals()['SLURM'] = True
+        if args.slurm:
+            args.agent_mounts = agent_remote_mounts(args, dsh_home, bin_dirs)
         long = [i for i in sorted({i for i, _ in todo}) if args.speech_overview or float(subprocess.run(
             ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
              str(args.dataset / questions[i - 1]['video_path'])], capture_output=True, text=True).stdout.strip() or 0) > 600]
-        for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
+        args.index_videos = {questions[i - 1]['video_path'] for i in long}
+        for n, i in enumerate([] if args.slurm else sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[index {n}/{len(long)}] building transcript/scene index for {v.name}', flush=True)
             subprocess.run([str(HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
@@ -1199,7 +1339,8 @@ def main():
     if args.overview and not args.vtools:
         sys.exit('--overview needs --vtools')
     json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
-                   reconcile=args.reconcile, origins=args.origins, route=args.route,
+                   reconcile=args.reconcile, origins=args.origins, plan=args.plan if args.origins else None,
+                   route=args.route, slurm=args.slurm,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
                    whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
                    observation=args.observation, tools=args.tools if args.vtools else None,

@@ -5,6 +5,7 @@ harness/.venv/
 harness/agent-env/
 harness/.tools/
 harness/.agent_bin/
+harness/.agent_remote/
 vt_out/
 dsh_home/
 *.egg-info/

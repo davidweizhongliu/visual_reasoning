@@ -37,15 +37,20 @@ MODELS = {
     'sol':        ('native', 'codex', 'gpt-6.1-sol', [], {}, 'GPT-6.1 Sol'),
     'terra':      ('native', 'codex', 'gpt-6.1-terra', [], {}, 'GPT-6.1 Terra'),
 }
-V5 = ['--vtools', '--overview', '--origins', '--reconcile', '--speech-overview']   # Perception-as-Text in run_eval.py
+# Perception-as-Text in run_eval.py. No check turn (--reconcile / native --no-check): the method's answer is the one
+# before it, as reported in the paper; add `-- --reconcile` to a DeepSeek run to get it back.
+V5 = ['--vtools', '--overview', '--origins', '--speech-overview']
 # arm: (run_eval.py flags, native.py flags or None if the arm was not run with the native CLIs, description)
 ARMS = {
     'base':    ([], [], 'baseline: the agent CLI and its own shell only'),
-    'text':    (V5, ['--v5'], 'Perception-as-Text: vt, the prepared overview, the check turn'),
-    'overlay': (V5 + ['--observation', 'overlay'], ['--v5', '--observation', 'overlay'],
+    'text':    (V5, ['--v5', '--no-check'], 'Perception-as-Text: vt and the overview prepared from a text-only plan'),
+    'overlay': (V5 + ['--observation', 'overlay'], ['--v5', '--no-check', '--observation', 'overlay'],
                 'ablation: the same measurements drawn on frames instead of returned as text'),
     'flat':    (V5 + ['--tools', 'models'], None,
                 'ablation: the same models as 13 flat model-level commands (DeepSeek only)'),
+    'videoplan': (V5 + ['--plan', 'video'], None,
+                  'planning ablation: the plan is made from the question and 8 frames, not the question alone '
+                  '(DeepSeek only)'),
 }
 # set: (dataset folder, frozen sample or None for all questions, native --bench, description)
 SETS = {
@@ -146,6 +151,20 @@ def cmd_run(args):
     sys.exit(p.wait())
 
 
+def cmd_serve(args):
+    config.apply()
+    sys.path.insert(0, str(HERE))
+    import vt_slurm
+    runs = Path(os.environ.get('VT_RUNS', REPO / 'runs'))
+    if args.action in ('start', 'add'):
+        cands = (config.load().get('slurm') or {}).get('candidates') or []
+        if not cands:
+            sys.exit('no slurm.candidates in config.yaml (see config.example.yaml)')
+        (vt_slurm.hold if args.action == 'start' else vt_slurm.add)(runs, cands)
+    else:
+        getattr(vt_slurm, args.action)(runs)
+
+
 def cmd_score(args):
     config.apply()
     runs = Path(os.environ.get('VT_RUNS', REPO / 'runs'))
@@ -157,6 +176,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('list', help='models, arms and sets').set_defaults(func=cmd_list)
+    v = sub.add_parser('serve', help='one shared SLURM job holding the vt servers for every --slurm run: start submits '
+                                     'the candidates in config.yaml slurm.candidates, the first to start serves')
+    v.add_argument('action', choices=['start', 'add', 'status', 'stop'],
+                   help='add: queue the config\'s candidates not queued yet, keeping the queued ones\' place')
+    v.set_defaults(func=cmd_serve)
     sub.add_parser('config', help='what config.yaml sets').set_defaults(func=lambda a: print(config.summary()))
     r = sub.add_parser('run', help='run one model on one set in one arm')
     r.add_argument('--model', choices=MODELS, required=True)

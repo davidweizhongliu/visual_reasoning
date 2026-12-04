@@ -103,6 +103,35 @@ WAIT_S = float(os.environ.get("VT_WAIT_S", 45))
 RESTART_WAIT_S = 240                 # a GPU server restarting (models reload) is waited for, not bypassed   # the agent shell backgrounds commands past 60 s; answer before that
 
 
+def _remote():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'agent_remote'))
+    import remote
+    return remote
+
+
+def _forward_cpu(argv):
+    """A non-GPU command on the vt server when it is a SLURM job's (its /health says serve_all) and every file the
+    command names is inside the working folder: waits for the result (as running it here would), and returns its exit
+    code. None = run it here, exactly as without SLURM."""
+    remote = _remote()
+    if not remote.serve_all():
+        return None
+    cwd = os.getcwd()
+    out = os.environ.get('VT_OUT')
+    if remote.files_problem(argv[1:], cwd) or (out and os.path.isabs(out) and not remote.inside(out, cwd)):
+        return None
+    try:
+        res = remote.call(argv)
+    except remote.Refused:
+        return None
+    sys.stdout.write(res.get('stdout', ''))
+    sys.stdout.flush()
+    sys.stderr.write(res.get('stderr', ''))
+    if (res.get('code') or 0) < 0:
+        remote.die_like(res['code'])         # killed there by a signal (forwarded from here): die of it here too
+    return res.get('code', 1)
+
+
 def _forward(argv):
     """Run a GPU command on the vt server (the agent's shell has no GPU). If it is still running after WAIT_S, say
     so: the server keeps working and the same command, run again, returns the result."""
@@ -162,6 +191,9 @@ def main(argv=None):
         from . import server
         if server.needs_gpu(argv):
             return _forward(argv)
+        code = _forward_cpu(argv)          # --slurm: the other commands run in the job too, when they can
+        if code is not None:
+            return code
     if cmd == 'vm':                       # tool-menu ablation: the models behind vt, run directly
         from . import vm
         return vm.main(argv[1:]) or 0

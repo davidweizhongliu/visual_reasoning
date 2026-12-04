@@ -34,9 +34,14 @@ slurm:
   gpu_type: ""                # e.g. h100; empty = any GPU
   gpus: 1                     # GPUs per run (one vt server each)
   time: "08:00:00"            # job time limit: longer than the run
-  cpus: 4
-  mem: 48G
+  cpus: 16                    # the job also runs the agents' ffmpeg, Whisper and CPU vt commands
+  mem: 64G
   extra: ""                   # more sbatch arguments, e.g. "--constraint=gpu80"
+  # `vt-eval serve start`: one shared job for every --slurm run, held up to `time`; the first candidate to start
+  # serves and the others are cancelled. servers_per_gpu: vt servers per GPU (each capped at 36 GB of RAM).
+  candidates: []
+  #  - {account: my_account, partition: gpu, qos: short, gres: "gpu:h100:2", cpus: 32, mem: 256G, time: "24:00:00", servers_per_gpu: 3}
+  #  - {account: my_account, qos: short, gres: "gpu:a100:2", cpus: 48, mem: 256G, time: "24:00:00", servers_per_gpu: 3}
 
 cpu:
   threads_per_process: 4      # caps OpenCV / BLAS / torch threads in agents and vt (uncapped, machines thrash)
