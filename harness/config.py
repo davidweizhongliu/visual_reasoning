@@ -84,6 +84,14 @@ def settings(cfg, path=None):
             continue
         env.update(read_key_file(f))
         hide.append(str(f))
+    slurm = cfg.get('slurm') or {}
+    for key, var in (('account', 'VT_SLURM_ACCOUNT'), ('partition', 'VT_SLURM_PARTITION'), ('qos', 'VT_SLURM_QOS'),
+                     ('gpu_type', 'VT_SLURM_GPU_TYPE'), ('gpus', 'VT_SLURM_GPUS'), ('time', 'VT_SLURM_TIME'),
+                     ('cpus', 'VT_SLURM_CPUS'), ('mem', 'VT_SLURM_MEM'), ('extra', 'VT_SLURM_EXTRA')):
+        if slurm.get(key) not in (None, ''):
+            env[var] = str(slurm[key])
+    if slurm.get('enabled'):
+        env['VT_SLURM'] = '1'
     if (cfg.get('routes') or {}).get('gpt') == 'openrouter':
         env['NATIVE_CODEX_ROUTE'] = 'openrouter'
     hide += [str(_path(p)) for p in (cfg.get('sandbox') or {}).get('hide') or []]

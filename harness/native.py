@@ -718,6 +718,9 @@ def main():
                         'them wrong at grading, so results past the leaderboard\'s 3600 s can still be compared)')
     p.add_argument('--runs', type=Path, default=rv.DEFAULT_RUNS)
     p.add_argument('--servers', help='JSON {gpu: url} written by vt_shared_servers.py (else this run starts its own)')
+    p.add_argument('--slurm', action='store_true',
+                   help='with --v5: run the vt servers as a SLURM GPU job (vt_slurm.py; slurm: in config.yaml), the '
+                        'agents here')
     p.add_argument('--observation', choices=['json', 'overlay'], default='json',
                    help='with --v5: how vt results reach the agent: json (v5) or overlay (ablation: measurements drawn '
                         'on frames, sealed vt client; as run_eval.py --observation overlay)')
@@ -805,19 +808,26 @@ def main():
     print(f'{args.name}: {len(todo)} to run, {args.workers} at a time; {args.agent} {args.model} v5={args.v5}',
           flush=True)
     lock = threading.Lock()
-    gpus = rv.visible_gpus()
+    slurm_servers = None
+    if args.v5 and args.slurm:                      # vt servers as a SLURM GPU job (vt_slurm.py)
+        import vt_slurm
+        slurm_servers = vt_slurm.start(out_dir / 'work', out_dir, int(os.environ.get('VT_SLURM_GPUS', '1')), args.name)
+    gpus = list(slurm_servers) if slurm_servers else rv.visible_gpus()
     # VT_SERVERS_PER_GPU (2026-11-25): a vt server runs one job at a time, and one overview pass leaves its GPU partly
     # idle (decoding, drawing), so several servers per GPU raise throughput; slot "0.1" = second server on GPU 0.
     # Results do not change: every pass computes the same thing on any server.
     k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
-    if k > 1:
+    if k > 1 and not slurm_servers:
         gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
     gpu_slots = None
     if gpus:
         gpu_slots = queue.Queue()
         for n in range(args.workers):
             gpu_slots.put(gpus[n % len(gpus)])
-    if args.v5 and args.servers:                    # shared servers (vt_shared_servers.py), used by several runs
+    if slurm_servers:
+        servers = slurm_servers
+        args.vt_servers = {g: url for g, (url, _) in servers.items()}
+    elif args.v5 and args.servers:                  # shared servers (vt_shared_servers.py), used by several runs
         servers = {}
         args.vt_servers = json.loads(Path(args.servers).read_text())
     else:

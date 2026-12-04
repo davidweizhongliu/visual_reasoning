@@ -195,6 +195,8 @@ def agent_env(args, dsh_home, bin_dirs, gpu=None):
     if gpu is not None:
         env['CUDA_VISIBLE_DEVICES'] = gpu.split('.')[0]   # vt and the agent's own Whisper see one GPU, as device 0
                                                           # (slot "0.1" from VT_SERVERS_PER_GPU is GPU 0)
+    if getattr(args, 'slurm', False):
+        env['CUDA_VISIBLE_DEVICES'] = ''      # the GPUs are on the SLURM node; this machine's (if any) stay free
     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
@@ -203,18 +205,20 @@ def agent_env(args, dsh_home, bin_dirs, gpu=None):
     return env
 
 
-def start_vt_servers(gpus, root, out_dir):
+def start_vt_servers(gpus, root, out_dir, host='127.0.0.1'):
     """One vt GPU server per GPU, outside every sandbox (the agent CLI's own bash sandbox mounts a fresh /dev without
-    the NVIDIA devices, so vt inside the agent has no GPU). Returns {gpu: (url, process)}."""
+    the NVIDIA devices, so vt inside the agent has no GPU). Returns {gpu: (url, process)}. host='0.0.0.0': servers
+    other machines reach by this machine's name (a SLURM job; it then sets VT_SERVER_TOKEN, see vt_slurm.py)."""
     import socket
     root.mkdir(parents=True, exist_ok=True)
+    name = '127.0.0.1' if host == '127.0.0.1' else socket.gethostname()
     servers = {}
     for g in gpus:
         with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
+            sock.bind((host, 0))
             port = sock.getsockname()[1]
-        proc = _launch_server(g, port, root, out_dir, 'w')
-        servers[g] = [f'http://127.0.0.1:{port}', proc, port]
+        proc = _launch_server(g, port, root, out_dir, 'w', host)
+        servers[g] = [f'http://{name}:{port}', proc, port]
     deadline = time.time() + 600
     for g, (url, proc, _port) in servers.items():
         while True:
@@ -237,7 +241,7 @@ def start_vt_servers(gpus, root, out_dir):
             for g, v in servers.items():
                 if v[1].poll() is not None and not _servers_stopping.is_set():
                     print(f'vt server on GPU {g} exited (code {v[1].returncode}); restarting on port {v[2]}', flush=True)
-                    v[1] = _launch_server(g, v[2], root, out_dir, 'a')
+                    v[1] = _launch_server(g, v[2], root, out_dir, 'a', host)
             _servers_stopping.wait(5)
     threading.Thread(target=supervise, daemon=True).start()
     return {g: (v[0], _ServerHandle(v)) for g, v in servers.items()}
@@ -260,15 +264,15 @@ class _ServerHandle:
         self.slot[1].terminate()
 
 
-def _launch_server(g, port, root, out_dir, mode):
+def _launch_server(g, port, root, out_dir, mode, host='127.0.0.1'):
     """One vt server process on GPU g. It runs in its own systemd scope with a memory cap where systemd-run is
     available, so an out-of-memory kill takes only that server, never the runner or the agents' session."""
     log = open(out_dir / f'vt_server_gpu{g}.log', mode)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=g.split('.')[0], HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
                HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
     cmd = [str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port), '--root', str(root),
-           '--preload']
-    if shutil.which('systemd-run'):
+           '--preload', '--host', host]
+    if shutil.which('systemd-run') and host == '127.0.0.1':   # (a SLURM job is already capped by its own cgroup)
         cmd = ['systemd-run', '--user', '--scope', '--quiet', '-p', f'MemoryMax={SERVER_MEMORY_MAX}',
                '-p', 'MemorySwapMax=0', '--'] + cmd
     return subprocess.Popen(cmd, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -1108,6 +1112,9 @@ def main():
     p.add_argument('--samples', type=int, default=1,
                    help='answer each question this many times, independently (aggregate with aggregate_samples.py)')
     p.add_argument('--runs', type=Path, default=DEFAULT_RUNS)
+    p.add_argument('--slurm', action='store_true',
+                   help='with --vtools: run the vt servers as a SLURM GPU job (vt_slurm.py; slurm: in config.yaml), '
+                        'the agents on this machine')
     p.add_argument('--observation', choices=['json', 'overlay'], default='json',
                    help='how vt results reach the agent: json (v5: measurements as JSON, plus images) or overlay '
                         '(ablation: images only, every measurement drawn on frames; see vtools/observe.py)')
@@ -1202,14 +1209,19 @@ def main():
           f'{args.samples} sample(s) per question, {args.workers} at a time; '
           f'vtools={args.vtools}', flush=True)
     lock = threading.Lock()
-    gpus = visible_gpus()
+    servers = None
+    if args.vtools and args.slurm:                  # vt servers as a SLURM GPU job (vt_slurm.py)
+        import vt_slurm
+        servers = vt_slurm.start(out_dir / 'work', out_dir, int(os.environ.get('VT_SLURM_GPUS', '1')), args.name)
+    gpus = list(servers) if servers else visible_gpus()
     gpu_slots = None
     if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
         gpu_slots = queue.Queue()
         for n in range(args.workers):
             gpu_slots.put(gpus[n % len(gpus)])
     print(f'GPUs for agents: {",".join(gpus) or "none"}', flush=True)
-    servers = start_vt_servers(gpus, out_dir / 'work', out_dir) if args.vtools and gpus else {}
+    if servers is None:
+        servers = start_vt_servers(gpus, out_dir / 'work', out_dir) if args.vtools and gpus else {}
     args.vt_servers = {g: url for g, (url, _) in servers.items()}
     try:
         _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots)

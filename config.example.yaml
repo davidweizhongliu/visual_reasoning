@@ -23,6 +23,21 @@ gpu:
   devices: [0]                # GPUs for the vt servers, e.g. [0, 1]; empty = every GPU nvidia-smi lists; VT_GPUS
   servers_per_gpu: 1          # vt servers per GPU (more on large GPUs); VT_SERVERS_PER_GPU
 
+# Optional: run the vt GPU servers as a SLURM job instead of on this machine's GPUs (./vt-eval run --slurm, or
+# enabled: true). The agents stay here (they need internet for the model APIs); the job needs none. Each run submits
+# one job, which ends with the run or at its time limit, and its servers accept only this run's secret token.
+slurm:
+  enabled: false
+  account: ""                 # e.g. your group's account; empty = SLURM's default
+  partition: ""               # empty = default
+  qos: ""
+  gpu_type: ""                # e.g. h100; empty = any GPU
+  gpus: 1                     # GPUs per run (one vt server each)
+  time: "08:00:00"            # job time limit: longer than the run
+  cpus: 4
+  mem: 48G
+  extra: ""                   # more sbatch arguments, e.g. "--constraint=gpu80"
+
 cpu:
   threads_per_process: 4      # caps OpenCV / BLAS / torch threads in agents and vt (uncapped, machines thrash)
 

@@ -99,6 +99,8 @@ def build(args, cfg):
                '--workers', workers, '--timeout', str(run.get('native_timeout_s', 0))] + mflags + nflags
         cmd += ['--bench', bench] + (['--sample', sample] if sample else [] if only else ['--all'])
         cmd += [a for i in only for a in ('--index', str(i))]   # native.py: --sample with --index = their overlap
+    if args.arm != 'base' and (args.slurm or os.environ.get('VT_SLURM') == '1'):
+        cmd.append('--slurm')                # vt servers as a SLURM GPU job (config.yaml slurm:)
     return cmd + extra, env, runs, name
 
 
@@ -163,6 +165,7 @@ def main():
     r.add_argument('--name', help='run folder name (default: <set>_<model>_<arm>); the same name resumes a run')
     r.add_argument('--workers', type=int, help='questions in parallel (default: run.workers in config.yaml)')
     r.add_argument('--dry-run', action='store_true', help='print the command only')
+    r.add_argument('--slurm', action='store_true', help='run the vt GPU servers as a SLURM job (config.yaml slurm:)')
     r.add_argument('extra', nargs=argparse.REMAINDER, help='after --: passed to the runner (e.g. -- --index 3)')
     r.set_defaults(func=cmd_run)
     s = sub.add_parser('score', help='score a run')

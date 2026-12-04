@@ -16,7 +16,9 @@ and every path argument must resolve inside that working directory.
 import argparse
 import contextlib
 import io
+import hmac
 import json
+import sys
 import os
 import threading
 import time
@@ -30,6 +32,7 @@ RESULT_TTL = 1800
 # was OOM-killed). Once its resident memory passes this, it exits between jobs - after every finished job has been
 # delivered - and the runner starts a fresh one on the same port. Agents see one call that waits for the restart.
 MAX_RSS_GB = float(os.environ.get('VT_SERVER_MAX_RSS_GB', 20))
+TOKEN = os.environ.get('VT_SERVER_TOKEN', '')   # shared secret; required when the server listens beyond localhost
 DELIVERY_GRACE_S = 120                # how long a finished job waits for its client before the server exits anyway
 _exit_pending = threading.Event()
 
@@ -185,15 +188,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _route(self):
+        """The request's path without the token prefix, or None if a required token is missing or wrong. With a
+        token the server's address is http://host:port/<token>: the token travels inside VT_SERVER, which agent CLIs
+        pass through (they scrub inherited variables named like secrets, so a separate token variable is dropped)."""
+        if not TOKEN:
+            return self.path
+        _, tok, rest = (self.path.split('/', 2) + ['', ''])[:3]
+        return '/' + rest if hmac.compare_digest(tok, TOKEN) else None
+
     def do_GET(self):
-        if self.path == '/health':
+        path = '/health' if self.path == '/health' else self._route()   # health is open: it runs nothing
+        if path is None:
+            return self._reply(403, dict(error='missing or wrong server token'))
+        if path == '/health':
             import torch
             self._reply(200, dict(ok=True, cuda=torch.cuda.is_available(), root=ROOT))
         else:
             self._reply(404, dict(error='not found'))
 
     def do_POST(self):
-        if self.path != '/run':
+        path = self._route()
+        if path is None:
+            return self._reply(403, dict(error='missing or wrong server token'))
+        if path != '/run':
             return self._reply(404, dict(error='not found'))
         try:
             req = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
@@ -213,7 +231,12 @@ def main():
     p.add_argument('--port', type=int, required=True)
     p.add_argument('--root', required=True, help='only working directories under this path are served')
     p.add_argument('--preload', action='store_true', help='load SAM3, SigLIP 2 and Depth Anything at start')
+    p.add_argument('--host', default='127.0.0.1',
+                   help='address to listen on (0.0.0.0 for a server other machines reach, e.g. a SLURM job; it then '
+                        'requires VT_SERVER_TOKEN)')
     a = p.parse_args()
+    if a.host not in ('127.0.0.1', 'localhost') and not TOKEN:
+        sys.exit('a server reachable from other machines needs VT_SERVER_TOKEN (requests must carry it)')
     ROOT = os.path.realpath(a.root)
     os.environ['VT_IN_SERVER'] = '1'
     os.environ['VT_SERVER_PROCESS'] = '1'         # results stay JSON here; overlays are drawn by the agent's vt process
@@ -230,8 +253,8 @@ def main():
         from . import spatial
         spatial._pose(Image.new('RGB', (64, 64)), [[0, 0, 32, 64]])
         metric.warmup()
-    srv = ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
-    print(f'vt server on 127.0.0.1:{a.port}, root {ROOT}', flush=True)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f'vt server on {a.host}:{a.port}, root {ROOT}' + (', token required' if TOKEN else ''), flush=True)
     srv.serve_forever()
 
 

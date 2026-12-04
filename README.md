@@ -50,6 +50,7 @@ Edit `config.yaml` (gitignored; every option is documented in [config.example.ya
 | `keys` | **files** holding your API keys, outside the repository (e.g. `~/.secrets/deepseek.env` with `export DEEPSEEK_API_KEY=...`, `chmod 600`). The keys never go in `config.yaml`. |
 | `routes` | Gemini/GPT through Kaggle's model proxy (as in the paper) or GPT through OpenRouter |
 | `gpu` | GPUs for the `vt` model servers, servers per GPU |
+| `slurm` | run the `vt` model servers as a SLURM job instead (account, partition, QOS, GPUs, time limit); see [below](#vt-servers-on-a-slurm-gpu-node) |
 | `cpu`, `run` | threads per process, questions in parallel, time limit per question |
 | `sandbox` | extra paths agents must not see |
 
@@ -102,6 +103,24 @@ Runs go to `<paths.runs>/<set>_<model>_<arm>/` (or `--name`) and resume when res
 | `vstat-numeric`, `vstat-mc`, `vstat-selfrec` | VSTAT YouTube numeric, YouTube multiple choice, self-recorded; 100 each |
 | `vstat-heldout` | VSTAT held-out YouTube numeric, 393 |
 | `hss` | HSS video subset, 44 (the development set) |
+
+### vt servers on a SLURM GPU node
+
+On a cluster whose GPUs come from a scheduler, run from a login node and let the `vt` model servers run as a SLURM
+job (arms `text`, `overlay` and `flat`; `base` needs no GPU):
+
+```bash
+./vt-eval run --model deepseek --arm text --set vstat-mc --slurm   # or set slurm.enabled: true in config.yaml
+```
+
+The runner and agents stay on the login node, which needs internet for the model APIs. Only the servers go to the GPU
+node, which needs no internet: it loads models from the Hugging Face cache and videos from the shared file system,
+so both must be on a file system the node mounts. The run waits for the job to start, then uses it. The job is
+cancelled when the run ends, or ends at `slurm.time`, so set that longer than the run.
+
+The servers listen on the node's network address and accept only requests carrying a random token made for the run,
+which is part of the server address the agents get. The login node must be able to reach compute-node ports. Check
+with `sbatch --test-only` which account, partition and QOS starts soonest.
 
 ### The paper's experiments
 
