@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Tool-menu ablation (overlay mode): one model or signal tool per command (called by the wrappers next to it). Standard-library client
+# only; the command runs on the vt server, which returns images (see flatclient.py).
+exec /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/flatclient.py" "$@"

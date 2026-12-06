@@ -162,6 +162,9 @@ def main(argv=None):
         from . import server
         if server.needs_gpu(argv):
             return _forward(argv)
+    if cmd == 'vm':                       # tool-menu ablation: the models behind vt, run directly
+        from . import vm
+        return vm.main(argv[1:]) or 0
     if cmd == 'index':
         return index.main(['vt index'] + argv[1:]) or 0
     p = argparse.ArgumentParser(prog=f'vt {cmd}', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

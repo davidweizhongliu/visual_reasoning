@@ -38,3 +38,4 @@ __pycache__/
 *.onnx
 *.csv
 *.parquet
+harness/.flat_private/

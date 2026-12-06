@@ -40,6 +40,12 @@ ROOT = None
 
 
 def needs_gpu(argv):
+    if argv and argv[0] == 'vm':
+        # flat tools in overlay mode (2026-12-06): the model commands run in-process (models stay loaded); the others
+        # (frames, sweep, zoom, video-info, flow, framediff, camera-shift) in a subprocess (_execute_cpu). Only the
+        # sealed client sends vm commands, so every one of them is served.
+        from .vm import GPU as VM_GPU
+        return len(argv) > 1 and argv[1] in VM_GPU
     return bool(argv) and (argv[0] in GPU_COMMANDS or (argv[0] == 'frames' and '--guided' in argv)
                             or (argv[0] == 'zoom' and '--follow' in argv))
 
@@ -73,7 +79,8 @@ def _execute(argv, cwd, vt_out, convert=False):
                 if convert and code == 0 and observe.OVERLAY:
                     # sealed overlay arm: draw the overlays here, so the agent never receives the measured values
                     obj = json.loads(out.getvalue())
-                    obj = observe.to_overlay(obj, dict(cmd=argv[0], video=argv[1] if len(argv) > 1 else None, argv=argv))
+                    a = argv[1:] if argv[0] == 'vm' else argv       # vm <command> VIDEO ...: the flat command
+                    obj = observe.to_overlay(obj, dict(cmd=a[0], video=a[1] if len(a) > 1 else None, argv=a))
                     out.seek(0)
                     out.truncate()
                     out.write(json.dumps(obj, indent=1, ensure_ascii=False) + '\n')
