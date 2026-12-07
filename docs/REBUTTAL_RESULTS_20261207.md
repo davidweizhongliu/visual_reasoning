@@ -1,12 +1,12 @@
-# Rebuttal results: own-plan arms for all three models (2026-12-07, preliminary)
+# Rebuttal results: own-plan arms for all three models (2026-12-07)
 
 Every model was run on every arm, with plans written by the model itself, on the main 444 questions
 (Video-Index v1.1, 144 questions; VSTAT YouTube numeric, YouTube multiple choice and self-recorded, 100 each).
 Traces and predictions are in the Hugging Face dataset `dl3533/vt-harness-runs` (run names below).
 
-**Status: preliminary.** All runs are complete except two Argon questions that are being rerun (see
-[Open items](#open-items)); they are scored as wrong below and can move one Argon cell by at most 0.7 points
-(all pooled by at most 0.2). No significance tests yet: the pre-registered tests run once, on the final numbers.
+**Status: final numbers.** Every arm of every model is complete; the last three reruns (DeepSeek Video plan
+YT numeric q673, Argon Flat tools YT numeric q818, Argon Text VI q14) are included. The pre-registered significance
+tests have not been run yet; until they are, the differences below are descriptive.
 
 ## Arms
 
@@ -54,7 +54,7 @@ Traces and predictions are in the Hugging Face dataset `dl3533/vt-harness-runs` 
 Scoring notes: Bare YT MCQ q1250 and Text YT MCQ q501 were stopped by the old 3600 s limit (wrong). Video plan:
 19 planners used the internet (found by the leak audit); the 7 of them that earned credit were rerun without internet
 access, and the other 12 had no credit to remove. YT numeric q673 (the DeepSeek API returned stop reason "refusal")
-was rerun, also without internet.
+was rerun, also without internet: right.
 
 ### GPT-6.1 Sol (Codex CLI)
 
@@ -77,20 +77,21 @@ was rerun, also without internet.
 |---|---|---|---|---|---|---|---|
 | VI (144) | 41.0 | 46.5 | **51.4** | 45.8 | 43.1 | 48.6 | 42.4 |
 | VI perception (33) | 39.4 | 39.4 | 42.4 | 42.4 | **54.5** | 39.4 | 39.4 |
-| YT numeric, MRA (100) | 62.3 | 68.2 | 71.5 | 68.3 | 70.0 | **73.3** | 70.1 |
-| YT numeric, exact (100) | 49.0 | 48.0 | 55.0 | 50.0 | 54.0 | **62.0** | 59.0 |
+| YT numeric, MRA (100) | 62.3 | 68.2 | 71.5 | 69.3 | 70.0 | **73.3** | 70.1 |
+| YT numeric, exact (100) | 49.0 | 48.0 | 55.0 | 51.0 | 54.0 | **62.0** | 59.0 |
 | YT MCQ (100) | 73.0 | 72.0 | 78.0 | **81.0** | 80.0 | 79.0 | 73.0 |
 | Self-recorded, MRA (100) | 80.2 | 78.7 | 80.9 | **88.4** | 86.4 | 86.2 | 82.2 |
 | Self-recorded, exact (100) | 78.0 | 76.0 | 80.0 | **87.0** | 85.0 | 85.0 | 81.0 |
-| VSTAT pooled (300) | 71.8 | 73.0 | 76.8 | 79.2 | 78.8 | **79.5** | 75.1 |
-| All pooled (444) | 61.8 | 64.4 | 68.6 | 68.4 | 67.2 | **69.5** | 64.5 |
-| Answered | 441 | 441 | 443 | 433 | 438 | 439 | 442 |
+| VSTAT pooled (300) | 71.8 | 73.0 | 76.8 | **79.6** | 78.8 | 79.5 | 75.1 |
+| All pooled (444) | 61.8 | 64.4 | 68.6 | 68.6 | 67.2 | **69.5** | 64.5 |
+| Answered | 441 | 442 | 443 | 434 | 438 | 439 | 442 |
 
 Scoring notes:
-- Text: VI q12 and YT numeric q818 counted wrong (no answer, decided 2026-12-05); VI q14 is being rerun (open item).
+- Text: VI q12 and YT numeric q818 counted wrong (no answer, decided 2026-12-05). VI q14 (its 2026-12-05 session ended
+  on an API error) was rerun through Vertex AI in a separate run folder (`vi144_native_argon_v5ownplan_vertex`): wrong.
 - Overlay: YT numeric q267 counted wrong (Gemini CLI crash, out of memory).
-- Flat tools: 9 VI questions over the context limit and YT numeric q253 (Node out of memory) count as wrong;
-  YT numeric q818 is being rerun (open item).
+- Flat tools: 9 VI questions over the context limit and YT numeric q253 (Node out of memory) count as wrong.
+  YT numeric q818 was lost mid-session when the machine stopped and was rerun: right.
 - Video plan: 6 VI questions hit Gemini's context limit (q23, q30, q90, q100, q134, q142) and count as wrong.
 - The DeepSeek-plan columns have 2 to 5 unanswered questions each, counted as wrong.
 
@@ -135,10 +136,10 @@ The audit looked for internet access, reads of hidden files (datasets, other run
 - `.git`: one DeepSeek video-plan planner (VI q43) tried to read the committed plan cache through `git show` and got
   only its byte count; the plans hold no answers.
 - Every flagged "answer-like" output was a false alarm (for example "gold" as a colour or object, transcripts).
+- The three final reruns (DeepSeek q673, Argon q818 and q14) were checked the same way afterwards: no internet,
+  no `.git`, no answer data.
 
-## Open items
+## Still to do
 
-- Rerunning: Argon Flat tools YT numeric q818 (lost when the machine stopped), Argon Text VI q14 (its 2026-12-05
-  session ended on an API error).
-- Then: leak audit of the reruns, final tables, the pre-registered significance tests, and the Hugging Face upload
-  of the reruns.
+- The pre-registered significance tests (run once, on these numbers).
+- Within-benchmark splits by difficulty and video length (exploratory).
