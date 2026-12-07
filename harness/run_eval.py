@@ -111,6 +111,10 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+    # 2026-12-06 leak audit: a planner read a hidden plans file through git history (`git show HEAD:...`); the volume's
+    # HF dataset caches and the repo-cleanup worktree's plans copy were only hidden by launchers. Hide them here.
+    hide += [repo / '.git', Path('/mnt/video/visual_reasoning/.git'), Path('/mnt/video/vr_repo_cleanup/harness/question_plans.json')]
+    hide += sorted(Path('/mnt/video/cache/huggingface/hub').glob('datasets--*'))
     if os.environ.get('VT_OBSERVATION') == 'overlay':
         # Sealed overlay arm: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
         # server, which draws the overlays. Hide the vt code and the model environment (this worktree's and the main
@@ -130,6 +134,13 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     mine.mkdir(parents=True, exist_ok=True)
     (dsh_home / 'storages').mkdir(parents=True, exist_ok=True)
     b += ['--tmpfs', str(dsh_home / 'sessions'), '--bind', str(mine), str(mine), '--tmpfs', str(dsh_home / 'storages')]
+    b += ['--tmpfs', '/tmp']                                  # 2026-12-06: private /tmp (planners left downloads in /tmp)
+    if os.environ.get('VT_NET_ISOLATE') == '1':
+        # 2026-12-06 (user): no internet for agents. The sandbox runs in the systemd user slice vtagentds.slice, whose
+        # cgroup may only reach loopback (iptables, runs/_agent_netblock.sh); the model API goes through the allowlisting
+        # proxy (runs/_agent_egress_proxy.py; agent_env sets HTTPS_PROXY). Fails closed: outside traffic is REJECTed.
+        return (['systemd-run', '--user', '--scope', '--quiet', '--slice=vtagentds.slice', '--']
+                + b + ['--chdir', str(workspace), '--'] + cmd)
     return b + ['--chdir', str(workspace), '--'] + cmd
 
 
@@ -148,10 +159,16 @@ def visible_gpus():
 def agent_env(args, dsh_home, bin_dirs, gpu=None):
     env = dict(os.environ)
     if gpu is not None:
-        env['CUDA_VISIBLE_DEVICES'] = gpu            # vt and the agent's own Whisper see one GPU, as device 0
+        env['CUDA_VISIBLE_DEVICES'] = gpu.split('.')[0]   # vt and the agent's own Whisper see one GPU, as device 0
+                                                          # (slot "0.1" from VT_SERVERS_PER_GPU is GPU 0)
     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
+    if os.environ.get('VT_NET_ISOLATE') == '1':   # 2026-12-06: model API only via the allowlisting proxy; npm from cache
+        px = os.environ.get('VT_EGRESS_PROXY', 'http://127.0.0.1:47950')
+        env.update(HTTPS_PROXY=px, https_proxy=px, HTTP_PROXY=px, http_proxy=px, NO_PROXY='127.0.0.1,localhost',
+                   no_proxy='127.0.0.1,localhost', NODE_USE_ENV_PROXY='1', npm_config_offline='true',
+                   XDG_RUNTIME_DIR=os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
     for k in ('VIDEO', 'TASKS', 'QGREP', 'LIMIT'):
         env.pop(k, None)
     return env
@@ -218,7 +235,7 @@ def _launch_server(g, port, root, out_dir, mode):
     """One vt server process on GPU g. It runs in its own systemd scope with a memory cap where systemd-run is
     available, so an out-of-memory kill takes only that server, never the runner or the agents' session."""
     log = open(out_dir / f'vt_server_gpu{g}.log', mode)
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g.split('.')[0], HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
                HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
     cmd = [str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port), '--root', str(root),
            '--preload']
@@ -373,6 +390,87 @@ def question_plan(question, route):
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
     return plan
+
+
+PLAN_AGENT = False                   # set by --plan-agent: the plan ablation (the plan made by an agent that watches)
+PLAN_AGENT_PROMPT = (PLAN_PROMPT.replace(
+    'From the question text alone, reply with JSON only:',
+    'You may watch the video ./{video} as much as you need first: extract frames, clips or contact sheets with '
+    'ffmpeg or Python and open them with read_image. Then end your reply with the plan as JSON only, on the last '
+    'lines, in this form:'))          # then the question and the environment line (no str.format: JSON braces)
+
+
+def _plan_from_text(text):
+    """The plan JSON in a reply (the last {...} block), normalised as question_plan does; None if there is none."""
+    blocks = re.findall(r'\{(?:[^{}]|\{[^{}]*\})*\}', text or '', re.S)
+    for b in reversed(blocks):
+        try:
+            j = json.loads(b)
+        except ValueError:
+            continue
+        if not isinstance(j, dict) or 'things' not in j:
+            continue
+        things = []
+        for t in (j.get('things') or [])[:3]:
+            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
+            if name:
+                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
+        return dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
+                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
+    return None
+
+
+def agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu, timeout=None):   # 2026-12-06: 900 s planner cap removed (user: no time limits; rerun of the 49 cut planners)
+    """The plan ablation: the same plan as question_plan, made by a dsh agent that can watch the video (its own shell
+    with ffmpeg/OpenCV and read_image; no vt, never the answer) in a sandboxed workspace of its own. Resumed once if it
+    ends without the JSON; {} (the question-independent overview) if it still has none. Trace in <trace>/plan/."""
+    ws = out_dir / 'work' / (tag + '_plan')
+    ptrace = trace / 'plan'
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.mkdir(parents=True)
+    ptrace.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, ws / src.name)
+    except OSError:
+        shutil.copy2(src, ws / src.name)
+    env_text = (AGENT_DIR / 'prompt_environment.txt').read_text().strip()
+    prompt = PLAN_AGENT_PROMPT.replace('{video}', src.name) + q['question'] + '\n\n' + env_text
+    (ptrace / 'prompt.txt').write_text(prompt)
+    base = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
+    if args.route in ROUTE_PATCH:
+        base += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
+    env = agent_env(args, dsh_home, [d for d in bin_dirs if d.name not in ('bin', 'bin_sealed')], gpu)
+    env.pop('VT_SERVER', None)
+    started = time.monotonic()
+
+    def call(cmd, name):
+        left = max(120, timeout - (time.monotonic() - started)) if timeout else None
+        with open(ptrace / f'stderr{name}.txt', 'w') as err:
+            proc = subprocess.Popen(sandbox_cmd(cmd, ws, args, dsh_home), cwd=ws, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
+            killer = threading.Timer(left, lambda: os.killpg(proc.pid, signal.SIGKILL)) if left else None
+            if killer:
+                killer.start()
+            try:
+                out, _ = proc.communicate()
+            finally:
+                if killer:
+                    killer.cancel()
+        (ptrace / f'stdout{name}.txt').write_text(out or '')
+        return out or ''
+
+    plan = _plan_from_text(call(base + [prompt], ''))
+    if plan is None:
+        sid = newest_session_id(dsh_home, ws)
+        if sid:
+            plan = _plan_from_text(call(base + ['--session-id', sid, 'You stopped without the plan. Reply now with the '
+                                                'plan as JSON only, in the form given above.'], '_resume'))
+    copy_session(dsh_home, ws, ptrace)
+    shutil.rmtree(ws, ignore_errors=True)
+    (ptrace / 'plan.json').write_text(json.dumps(dict(plan=plan, seconds=round(time.monotonic() - started, 1)),
+                                                 ensure_ascii=False, indent=1))
+    return plan or {}
 
 
 def _module_deps(name, seen=None):
@@ -662,7 +760,8 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
                 eb.append('\n'.join(b))
             if eb:
                 (out / 'event.txt').write_text(
-                    f'The moment the question hinges on, described from the question alone: "{plan["event"]}" '
+                    f'The moment the question hinges on, described from the question '
+                    + ('and a look at the video' if PLAN_AGENT else 'alone') + f': "{plan["event"]}" '
                     f'(subject "{plan.get("subject", "")}", touching "{plan.get("contact", "")}"). A text search placed '
                     + ('it in the windows below' if ovl else 'it at the times below')
                     + ' - it can be wrong: if these frames do not show that moment, find it '
@@ -749,7 +848,9 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
     except OSError:
         shutil.copy2(src, video)
     if args.overview:
-        plan = question_plan(q['question'], args.route) if args.origins else {}
+        plan = ({} if not args.origins else
+                agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu) if PLAN_AGENT else
+                question_plan(q['question'], args.route))
         server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
         extras = extras + [prepare_overview(video, workspace, trace, plan, server)]
     prompt = build_prompt(q, src.name, extras)
@@ -998,8 +1099,13 @@ def copy_session(dsh_home, workspace, trace):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--dataset', type=Path, required=True, help='folder with vstat_qa_clean.json and the videos')
-    p.add_argument('--name', required=True, help='run name (folder under --runs)')
+    p.add_argument('--dataset', type=Path, help='folder with vstat_qa_clean.json and the videos')
+    p.add_argument('--name', help='run name (folder under --runs)')
+    p.add_argument('--jobs', type=Path,
+                   help='shared scheduler: a JSON list of {"dataset", "name", "indices" (list, or "all")}; every run '
+                        'uses the flags given here, and one pool of --workers and one set of vt servers serve all '
+                        'their questions (longest videos first). Each run keeps its own folder, predictions and '
+                        'run.json, exactly as if run alone. Speed only.')
     p.add_argument('--index', type=int, action='append', default=[], help='1-based question index (repeatable)')
     p.add_argument('--all', action='store_true')
     p.add_argument('--workers', type=int, default=4)
@@ -1025,34 +1131,34 @@ def main():
     p.add_argument('--observation', choices=['json', 'overlay'], default='json',
                    help='how vt results reach the agent: json (v5: measurements as JSON, plus images) or overlay '
                         '(ablation: images only, every measurement drawn on frames; see vtools/observe.py)')
+    p.add_argument('--plan-agent', action='store_true',
+                   help='with --origins: the plan ablation - the question plan is made by an agent that can watch the '
+                        'video (own shell, frames and contact sheets, read_image; no vt) instead of a text-only call')
     args = p.parse_args()
+    if args.plan_agent and not args.origins:
+        p.error('--plan-agent needs --origins (the plan is only made with --origins)')
+    globals()['PLAN_AGENT'] = args.plan_agent
     if args.observation == 'overlay':
         os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
     else:
         os.environ.pop('VT_OBSERVATION', None)
-    args.dataset = args.dataset.resolve()
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
-        sys.exit('--name must be a safe folder name')
+    if args.jobs:
+        if args.dataset or args.name or args.index or args.all:
+            p.error('--jobs replaces --dataset/--name/--index/--all')
+        specs = json.load(open(args.jobs))
+    else:
+        if not args.dataset or not args.name:
+            p.error('--dataset and --name are required (or --jobs)')
+        specs = [dict(dataset=str(args.dataset), name=args.name, indices='all' if args.all else sorted(set(args.index)))]
+    for s in specs:
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', s['name']):
+            sys.exit(f'--name must be a safe folder name: {s["name"]!r}')
     key = ROUTE_KEY[args.route]
     if not os.environ.get(key):
         sys.exit(f'Export {key} first (e.g. source ~/.secrets/deepseek.env)')
     for tool in ('bwrap', 'npx', 'ffmpeg'):
         if not shutil.which(tool):
             sys.exit(f'{tool} not found on PATH (see README.md)')
-    questions = load_questions(args.dataset)
-    picked = list(range(1, len(questions) + 1)) if args.all else sorted(set(args.index))
-    if not picked:
-        sys.exit('Give --index N (repeatable) or --all')
-    out_dir = (args.runs / args.name).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    preds_path = out_dir / 'predictions.jsonl'
-    done = set()
-    if preds_path.exists():
-        for line in preds_path.read_text().splitlines():
-            r = json.loads(line)
-            if not r.get('error'):
-                done.add((r['index'], r.get('sample', 1)))
-    todo = [(i, k) for k in range(1, args.samples + 1) for i in picked if (i, k) not in done]
     dsh_home = Path(os.environ.get('VT_DSH_HOME', HOME / '.dsh_home'))
     bin_dirs = []
     agent_py = Path(os.environ.get('VT_AGENT_PYTHON', HERE / 'agent-env' / 'bin' / 'python'))
@@ -1081,13 +1187,7 @@ def main():
         extras.append((HERE / 'prompt_vtools.txt').read_text().strip())
         if args.speech_overview:
             globals()['SPEECH_OVERVIEW'] = True
-        long = [i for i in sorted({i for i, _ in todo}) if args.speech_overview or float(subprocess.run(
-            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
-             str(args.dataset / questions[i - 1]['video_path'])], capture_output=True, text=True).stdout.strip() or 0) > 600]
-        for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
-            v = args.dataset / questions[i - 1]['video_path']
-            print(f'[index {n}/{len(long)}] building transcript/scene index for {v.name}', flush=True)
-            subprocess.run([str(HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
+    jobs = [_prepare_run(args, s) for s in specs]
     # Warm-up: the first dsh call installs the package and its headless profile; doing it once here avoids several
     # workers racing to install into the same DSH_HOME, and checks the configuration before any paid call.
     warm = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
@@ -1101,31 +1201,108 @@ def main():
         sys.exit('dsh preflight: web search is not disabled (dsh_noweb.yml not applied); refusing to run')
     if args.overview and not args.vtools:
         sys.exit('--overview needs --vtools')
-    json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
-                   reconcile=args.reconcile, origins=args.origins, route=args.route,
-                   model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
-                   whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
-                   observation=args.observation, code=code_version()),
-              open(out_dir / 'run.json', 'w'), indent=1)
-    print(f'{args.name}: {len(todo)} to run ({len([d for d in done if d[0] in set(picked)])} already done), '
-          f'{args.samples} sample(s) per question, {args.workers} at a time; '
-          f'vtools={args.vtools}', flush=True)
+    for j in jobs:
+        a = j.args
+        json.dump(dict(dataset=str(a.dataset), picked=j.picked, vtools=a.vtools, overview=a.overview,
+                       reconcile=a.reconcile, origins=a.origins, route=a.route,
+                       model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[a.route]), agent=DSH_PACKAGE, timeout=a.timeout,
+                       whisper=not a.no_whisper, samples=a.samples, speech_overview=a.speech_overview,
+                       observation=a.observation, plan_agent=a.plan_agent, code=code_version(),
+                       **({'scheduler': f'shared ({len(jobs)} runs, {args.workers} workers)'} if args.jobs else {})),
+                  open(j.out_dir / 'run.json', 'w'), indent=1)
+        print(f'{a.name}: {len(j.todo)} to run ({j.n_done} already done), '
+              f'{a.samples} sample(s) per question, {args.workers} at a time'
+              + (' (shared)' if args.jobs else '') + f'; vtools={a.vtools}', flush=True)
     lock = threading.Lock()
     gpus = visible_gpus()
+    # VT_SERVERS_PER_GPU (2026-11-25, as on native-overlay): a vt server runs one job at a time and leaves its GPU
+    # partly idle, so several servers per GPU raise throughput; slot "0.1" = second server on GPU 0. Results unchanged.
+    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
+    if k > 1:
+        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
     gpu_slots = None
     if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
         gpu_slots = queue.Queue()
         for n in range(args.workers):
             gpu_slots.put(gpus[n % len(gpus)])
     print(f'GPUs for agents: {",".join(gpus) or "none"}', flush=True)
-    servers = start_vt_servers(gpus, out_dir / 'work', out_dir) if args.vtools and gpus else {}
-    args.vt_servers = {g: url for g, (url, _) in servers.items()}
+    if args.jobs:   # shared servers: rooted at the runs folder (every run's work/ is under it); logs in _scheduler/
+        sdir = (args.runs / '_scheduler').resolve()
+        sdir.mkdir(parents=True, exist_ok=True)
+        servers = start_vt_servers(gpus, args.runs.resolve(), sdir) if args.vtools and gpus else {}
+    else:
+        j = jobs[0]
+        servers = start_vt_servers(gpus, j.out_dir / 'work', j.out_dir) if args.vtools and gpus else {}
+    for j in jobs:
+        j.args.vt_servers = {g: url for g, (url, _) in servers.items()}
     try:
-        _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots)
+        if args.jobs:
+            _run_shared(args, jobs, dsh_home, bin_dirs, extras, lock, gpu_slots)
+        else:
+            j = jobs[0]
+            _run_pool(j.args, j.questions, j.todo, j.out_dir, dsh_home, bin_dirs, extras, lock, j.preds_path, gpu_slots)
     finally:
         for _, proc in servers.values():
             proc.terminate()
-    _summary(args, picked, preds_path)
+    for j in jobs:
+        _summary(j.args, j.picked, j.preds_path)
+
+
+def _prepare_run(args, spec):
+    """One run's own state: its copy of the flags with its dataset and name, questions, folder, what is left to do.
+    Builds the transcript/scene index of its long videos (or all, with --speech-overview), as a single run does."""
+    import copy
+    from types import SimpleNamespace
+    a = copy.copy(args)
+    a.dataset, a.name = Path(spec['dataset']).resolve(), spec['name']
+    questions = load_questions(a.dataset)
+    ind = spec.get('indices', 'all')
+    picked = list(range(1, len(questions) + 1)) if ind == 'all' else sorted(set(int(i) for i in ind))
+    if not picked:
+        sys.exit(f'{a.name}: give --index N (repeatable) or --all')
+    out_dir = (a.runs / a.name).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    preds_path = out_dir / 'predictions.jsonl'
+    done = set()
+    if preds_path.exists():
+        for line in preds_path.read_text().splitlines():
+            r = json.loads(line)
+            if not r.get('error'):
+                done.add((r['index'], r.get('sample', 1)))
+    todo = [(i, k) for k in range(1, a.samples + 1) for i in picked if (i, k) not in done]
+    dur = {}
+    for i in sorted({i for i, _ in todo}):
+        dur[i] = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+                                       str(a.dataset / questions[i - 1]['video_path'])],
+                                      capture_output=True, text=True).stdout.strip() or 0)
+    if a.vtools:
+        long = [i for i in sorted(dur) if a.speech_overview or dur[i] > 600]
+        for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in long}.values()), 1):
+            v = a.dataset / questions[i - 1]['video_path']
+            print(f'[index {n}/{len(long)}] building transcript/scene index for {v.name}', flush=True)
+            subprocess.run([str(HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
+    return SimpleNamespace(args=a, questions=questions, picked=picked, out_dir=out_dir, preds_path=preds_path,
+                           todo=todo, dur=dur, n_done=len([d for d in done if d[0] in set(picked)]))
+
+
+def _run_shared(args, jobs, dsh_home, bin_dirs, extras, lock, gpu_slots):
+    """The shared scheduler: every run's questions in one queue, longest video first (so the slowest questions start
+    early instead of becoming the tail), served by one pool of args.workers. Each result goes to its own run."""
+    tasks = sorted(((j, i, k) for j in jobs for i, k in j.todo), key=lambda t: -t[0].dur.get(t[1], 0))
+    print(f'shared scheduler: {len(tasks)} questions from {len(jobs)} runs, {args.workers} workers', flush=True)
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        futs = {pool.submit(run_one, j.questions[i - 1], i, j.args, j.out_dir, dsh_home, bin_dirs, extras, lock,
+                            j.preds_path, gpu_slots, k): (j, i, k) for j, i, k in tasks}
+        for f in as_completed(futs):
+            j, i, k = futs[f]
+            tag = f'{j.args.name} q{i}' + (f' s{k}' if j.args.samples > 1 else '')
+            try:
+                r = f.result()
+                mark = {True: 'RIGHT', False: 'wrong', None: '(open)' if not r['error'] else 'ERROR'}[r['correct']]
+                print(f"[{tag}] {mark} {r['wall_seconds']}s" + (f" ERROR {r['error'][:200]}" if r['error'] else ''),
+                      flush=True)
+            except Exception as e:
+                print(f'[{tag}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
 
 
 def _run_pool(args, questions, todo, out_dir, dsh_home, bin_dirs, extras, lock, preds_path, gpu_slots):
