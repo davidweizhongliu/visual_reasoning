@@ -1,0 +1,75 @@
+[
+ {
+  "dataset": "/mnt/video/visual_reasoning/datasets/video_index_v1_1",
+  "name": "vi144_vtools_v05planagent_01",
+  "indices": [
+   12,
+   16,
+   18,
+   20,
+   21,
+   23,
+   24,
+   28,
+   30,
+   40,
+   45,
+   58,
+   71,
+   88,
+   90,
+   91,
+   95,
+   100,
+   102,
+   104,
+   129,
+   136,
+   138,
+   139,
+   142
+  ]
+ },
+ {
+  "dataset": "/mnt/video/visual_reasoning/datasets/vstat",
+  "name": "vstat_selfrec100_v05planagent_01",
+  "indices": [
+   381,
+   382,
+   383,
+   388,
+   685,
+   838,
+   899
+  ]
+ },
+ {
+  "dataset": "/mnt/video/visual_reasoning/datasets/vstat",
+  "name": "vstat_yt100_v05planagent_01",
+  "indices": [
+   500,
+   802,
+   822,
+   1111,
+   1172,
+   1253,
+   1261,
+   1462,
+   1484,
+   1485,
+   1490,
+   1498
+  ]
+ },
+ {
+  "dataset": "/mnt/video/visual_reasoning/datasets/vstat",
+  "name": "vstat_ytnum100_v05planagent_01",
+  "indices": [
+   43,
+   83,
+   799,
+   818,
+   1093
+  ]
+ }
+]

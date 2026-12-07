@@ -1,0 +1,10 @@
+[
+ {
+  "dataset": "/mnt/video/visual_reasoning/datasets/hss",
+  "name": "dev_v05noov_smoke",
+  "indices": [
+   2,
+   3
+  ]
+ }
+]

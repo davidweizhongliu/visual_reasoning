@@ -1,0 +1,73 @@
+[
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_yt100_native_gpt61terra_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_yt100_native_hydrogen_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_yt100_native_hydrogen_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_yt100_native_gem36flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_yt100_native_gem36flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ }
+]

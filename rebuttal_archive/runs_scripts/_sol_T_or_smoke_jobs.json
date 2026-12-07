@@ -1,0 +1,16 @@
+[
+ {
+  "name": "dev_native_sol_ownplan_or_smoke_a",
+  "bench": "hss",
+  "index": [
+   2
+  ]
+ },
+ {
+  "name": "dev_native_sol_ownplan_or_smoke_b",
+  "bench": "hss",
+  "index": [
+   3
+  ]
+ }
+]

@@ -1,0 +1,758 @@
+[
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vi144_native_gem36flash_v5",
+  "v5": 1,
+  "args": [
+   "--index",
+   "11",
+   "--index",
+   "16",
+   "--index",
+   "20",
+   "--index",
+   "21",
+   "--index",
+   "25",
+   "--index",
+   "31",
+   "--index",
+   "34",
+   "--index",
+   "57",
+   "--index",
+   "61",
+   "--index",
+   "68",
+   "--index",
+   "78",
+   "--index",
+   "79",
+   "--index",
+   "93",
+   "--index",
+   "96",
+   "--index",
+   "102"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vi144_native_gem36flash_bare_lbtimeouts",
+  "v5": 0,
+  "args": [
+   "--index",
+   "12",
+   "--index",
+   "15",
+   "--index",
+   "16"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vi144_native_gem38flash_v5",
+  "v5": 1,
+  "args": [
+   "--index",
+   "10",
+   "--index",
+   "12",
+   "--index",
+   "17",
+   "--index",
+   "20",
+   "--index",
+   "21",
+   "--index",
+   "22",
+   "--index",
+   "23",
+   "--index",
+   "27",
+   "--index",
+   "28",
+   "--index",
+   "29",
+   "--index",
+   "30",
+   "--index",
+   "31",
+   "--index",
+   "32",
+   "--index",
+   "70",
+   "--index",
+   "71",
+   "--index",
+   "83",
+   "--index",
+   "86",
+   "--index",
+   "87",
+   "--index",
+   "88",
+   "--index",
+   "89",
+   "--index",
+   "90",
+   "--index",
+   "91",
+   "--index",
+   "96",
+   "--index",
+   "97",
+   "--index",
+   "98",
+   "--index",
+   "100",
+   "--index",
+   "102",
+   "--index",
+   "103",
+   "--index",
+   "104",
+   "--index",
+   "105",
+   "--index",
+   "106",
+   "--index",
+   "108",
+   "--index",
+   "126",
+   "--index",
+   "133",
+   "--index",
+   "134",
+   "--index",
+   "136",
+   "--index",
+   "137",
+   "--index",
+   "138",
+   "--index",
+   "139",
+   "--index",
+   "141",
+   "--index",
+   "142",
+   "--index",
+   "143",
+   "--index",
+   "144"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vi144_native_hydrogen_bare064",
+  "v5": 0,
+  "args": [
+   "--index",
+   "12",
+   "--index",
+   "14",
+   "--index",
+   "15",
+   "--index",
+   "16",
+   "--index",
+   "17",
+   "--index",
+   "19",
+   "--index",
+   "20",
+   "--index",
+   "21",
+   "--index",
+   "22",
+   "--index",
+   "24",
+   "--index",
+   "25",
+   "--index",
+   "26",
+   "--index",
+   "27",
+   "--index",
+   "28",
+   "--index",
+   "29",
+   "--index",
+   "30",
+   "--index",
+   "31",
+   "--index",
+   "32",
+   "--index",
+   "51",
+   "--index",
+   "70",
+   "--index",
+   "71",
+   "--index",
+   "73",
+   "--index",
+   "74",
+   "--index",
+   "83",
+   "--index",
+   "88",
+   "--index",
+   "89",
+   "--index",
+   "90",
+   "--index",
+   "91",
+   "--index",
+   "96",
+   "--index",
+   "97",
+   "--index",
+   "98",
+   "--index",
+   "100",
+   "--index",
+   "101",
+   "--index",
+   "102",
+   "--index",
+   "103",
+   "--index",
+   "104",
+   "--index",
+   "105",
+   "--index",
+   "108",
+   "--index",
+   "133",
+   "--index",
+   "134",
+   "--index",
+   "135",
+   "--index",
+   "136",
+   "--index",
+   "137",
+   "--index",
+   "138",
+   "--index",
+   "139",
+   "--index",
+   "141",
+   "--index",
+   "142",
+   "--index",
+   "143"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vi144_native_hydrogen_v5",
+  "v5": 1,
+  "args": [
+   "--all"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_ytnum100_native_gpt61sol_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_ytnum100_native_gpt61sol_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_ytnum100_native_argon_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_ytnum100_native_argon_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_ytnum100_native_gem38flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_ytnum100_native_gem38flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_ytnum100_native_gpt61terra_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_ytnum100_native_gpt61terra_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_ytnum100_native_hydrogen_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_ytnum100_native_hydrogen_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_ytnum100_native_gem36flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_ytnum100_native_gem36flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube_numeric100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_selfrec100_native_gpt61sol_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_selfrec100_native_gpt61sol_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_selfrec100_native_argon_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_selfrec100_native_argon_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_selfrec100_native_gem38flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_selfrec100_native_gem38flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_selfrec100_native_gpt61terra_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_selfrec100_native_gpt61terra_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_selfrec100_native_hydrogen_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_selfrec100_native_hydrogen_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_selfrec100_native_gem36flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_selfrec100_native_gem36flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_yt100_native_gpt61sol_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-sol",
+  "name": "vstat_yt100_native_gpt61sol_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_yt100_native_argon_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-argon",
+  "name": "vstat_yt100_native_argon_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_yt100_native_gem38flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.8-flash",
+  "name": "vstat_yt100_native_gem38flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_yt100_native_gpt61terra_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "codex",
+  "model": "gpt-6.1-terra",
+  "name": "vstat_yt100_native_gpt61terra_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_yt100_native_hydrogen_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-hydrogen",
+  "name": "vstat_yt100_native_hydrogen_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_yt100_native_gem36flash_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-3.6-flash",
+  "name": "vstat_yt100_native_gem36flash_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {}
+ }
+]

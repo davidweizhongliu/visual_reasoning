@@ -1,0 +1,22 @@
+[
+ {
+  "name": "vi144_native_argon_v5ownplan",
+  "bench": "videoindex",
+  "all": true
+ },
+ {
+  "name": "vstat_yt100_native_argon_v5ownplan",
+  "bench": "vstat",
+  "sample": "vstat_youtube100"
+ },
+ {
+  "name": "vstat_selfrec100_native_argon_v5ownplan",
+  "bench": "vstat",
+  "sample": "vstat_selfrecorded100"
+ },
+ {
+  "name": "vstat_ytnum100_native_argon_v5ownplan",
+  "bench": "vstat",
+  "sample": "vstat_youtube_numeric100"
+ }
+]

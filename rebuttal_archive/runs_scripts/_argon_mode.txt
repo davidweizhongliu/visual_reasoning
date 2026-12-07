@@ -1,0 +1,3 @@
+text: all-pooled 64.4 (441/444 answered)
+overlay: all-pooled 67.9 (438/444 answered)
+overlay

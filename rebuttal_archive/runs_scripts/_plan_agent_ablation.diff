@@ -1,0 +1,164 @@
+diff --git a/harness/run_eval.py b/harness/run_eval.py
+index 2fcd42f..39ce7f1 100755
+--- a/harness/run_eval.py
++++ b/harness/run_eval.py
+@@ -148,7 +148,8 @@ def visible_gpus():
+ def agent_env(args, dsh_home, bin_dirs, gpu=None):
+     env = dict(os.environ)
+     if gpu is not None:
+-        env['CUDA_VISIBLE_DEVICES'] = gpu            # vt and the agent's own Whisper see one GPU, as device 0
++        env['CUDA_VISIBLE_DEVICES'] = gpu.split('.')[0]   # vt and the agent's own Whisper see one GPU, as device 0
++                                                          # (slot "0.1" from VT_SERVERS_PER_GPU is GPU 0)
+     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
+                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
+     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
+@@ -218,7 +219,7 @@ def _launch_server(g, port, root, out_dir, mode):
+     """One vt server process on GPU g. It runs in its own systemd scope with a memory cap where systemd-run is
+     available, so an out-of-memory kill takes only that server, never the runner or the agents' session."""
+     log = open(out_dir / f'vt_server_gpu{g}.log', mode)
+-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
++    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g.split('.')[0], HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+                HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
+     cmd = [str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port), '--root', str(root),
+            '--preload']
+@@ -375,6 +376,85 @@ def question_plan(question, route):
+     return plan
+ 
+ 
++PLAN_AGENT = False                   # set by --plan-agent: the plan ablation (the plan made by an agent that watches)
++PLAN_AGENT_PROMPT = (PLAN_PROMPT.replace(
++    'From the question text alone, reply with JSON only:',
++    'You may watch the video ./{video} as much as you need first: extract frames, clips or contact sheets with '
++    'ffmpeg or Python and open them with read_image. Then end your reply with the plan as JSON only, on the last '
++    'lines, in this form:'))          # then the question and the environment line (no str.format: JSON braces)
++
++
++def _plan_from_text(text):
++    """The plan JSON in a reply (the last {...} block), normalised as question_plan does; None if there is none."""
++    blocks = re.findall(r'\{(?:[^{}]|\{[^{}]*\})*\}', text or '', re.S)
++    for b in reversed(blocks):
++        try:
++            j = json.loads(b)
++        except ValueError:
++            continue
++        if not isinstance(j, dict) or 'things' not in j:
++            continue
++        things = []
++        for t in (j.get('things') or [])[:3]:
++            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
++            if name:
++                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
++        return dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
++                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
++    return None
++
++
++def agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu, timeout=900):
++    """The plan ablation: the same plan as question_plan, made by a dsh agent that can watch the video (its own shell
++    with ffmpeg/OpenCV and read_image; no vt, never the answer) in a sandboxed workspace of its own. Resumed once if it
++    ends without the JSON; {} (the question-independent overview) if it still has none. Trace in <trace>/plan/."""
++    ws = out_dir / 'work' / (tag + '_plan')
++    ptrace = trace / 'plan'
++    if ws.exists():
++        shutil.rmtree(ws)
++    ws.mkdir(parents=True)
++    ptrace.mkdir(parents=True, exist_ok=True)
++    try:
++        os.link(src, ws / src.name)
++    except OSError:
++        shutil.copy2(src, ws / src.name)
++    env_text = (AGENT_DIR / 'prompt_environment.txt').read_text().strip()
++    prompt = PLAN_AGENT_PROMPT.replace('{video}', src.name) + q['question'] + '\n\n' + env_text
++    (ptrace / 'prompt.txt').write_text(prompt)
++    base = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
++    if args.route in ROUTE_PATCH:
++        base += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
++    env = agent_env(args, dsh_home, [d for d in bin_dirs if d.name not in ('bin', 'bin_sealed')], gpu)
++    env.pop('VT_SERVER', None)
++    started = time.monotonic()
++
++    def call(cmd, name):
++        left = max(120, timeout - (time.monotonic() - started))
++        with open(ptrace / f'stderr{name}.txt', 'w') as err:
++            proc = subprocess.Popen(sandbox_cmd(cmd, ws, args, dsh_home), cwd=ws, env=env, stdin=subprocess.DEVNULL,
++                                    stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
++            killer = threading.Timer(left, lambda: os.killpg(proc.pid, signal.SIGKILL))
++            killer.start()
++            try:
++                out, _ = proc.communicate()
++            finally:
++                killer.cancel()
++        (ptrace / f'stdout{name}.txt').write_text(out or '')
++        return out or ''
++
++    plan = _plan_from_text(call(base + [prompt], ''))
++    if plan is None:
++        sid = newest_session_id(dsh_home, ws)
++        if sid:
++            plan = _plan_from_text(call(base + ['--session-id', sid, 'You stopped without the plan. Reply now with the '
++                                                'plan as JSON only, in the form given above.'], '_resume'))
++    copy_session(dsh_home, ws, ptrace)
++    shutil.rmtree(ws, ignore_errors=True)
++    (ptrace / 'plan.json').write_text(json.dumps(dict(plan=plan, seconds=round(time.monotonic() - started, 1)),
++                                                 ensure_ascii=False, indent=1))
++    return plan or {}
++
++
+ def _module_deps(name, seen=None):
+     """The vtools source files a module depends on (itself plus its relative imports, transitively)."""
+     seen = set() if seen is None else seen
+@@ -662,7 +742,8 @@ def prepare_overview(video, workspace, trace, plan=None, vt_server=None):
+                 eb.append('\n'.join(b))
+             if eb:
+                 (out / 'event.txt').write_text(
+-                    f'The moment the question hinges on, described from the question alone: "{plan["event"]}" '
++                    f'The moment the question hinges on, described from the question '
++                    + ('and a look at the video' if PLAN_AGENT else 'alone') + f': "{plan["event"]}" '
+                     f'(subject "{plan.get("subject", "")}", touching "{plan.get("contact", "")}"). A text search placed '
+                     + ('it in the windows below' if ovl else 'it at the times below')
+                     + ' - it can be wrong: if these frames do not show that moment, find it '
+@@ -749,7 +830,9 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
+     except OSError:
+         shutil.copy2(src, video)
+     if args.overview:
+-        plan = question_plan(q['question'], args.route) if args.origins else {}
++        plan = ({} if not args.origins else
++                agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu) if PLAN_AGENT else
++                question_plan(q['question'], args.route))
+         server = getattr(args, 'vt_servers', {}).get(gpu) if getattr(args, 'vt_servers', None) else None
+         extras = extras + [prepare_overview(video, workspace, trace, plan, server)]
+     prompt = build_prompt(q, src.name, extras)
+@@ -1025,7 +1108,13 @@ def main():
+     p.add_argument('--observation', choices=['json', 'overlay'], default='json',
+                    help='how vt results reach the agent: json (v5: measurements as JSON, plus images) or overlay '
+                         '(ablation: images only, every measurement drawn on frames; see vtools/observe.py)')
++    p.add_argument('--plan-agent', action='store_true',
++                   help='with --origins: the plan ablation - the question plan is made by an agent that can watch the '
++                        'video (own shell, frames and contact sheets, read_image; no vt) instead of a text-only call')
+     args = p.parse_args()
++    if args.plan_agent and not args.origins:
++        p.error('--plan-agent needs --origins (the plan is only made with --origins)')
++    globals()['PLAN_AGENT'] = args.plan_agent
+     if args.observation == 'overlay':
+         os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
+     else:
+@@ -1105,13 +1194,18 @@ def main():
+                    reconcile=args.reconcile, origins=args.origins, route=args.route,
+                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
+                    whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
+-                   observation=args.observation, code=code_version()),
++                   observation=args.observation, plan_agent=args.plan_agent, code=code_version()),
+               open(out_dir / 'run.json', 'w'), indent=1)
+     print(f'{args.name}: {len(todo)} to run ({len([d for d in done if d[0] in set(picked)])} already done), '
+           f'{args.samples} sample(s) per question, {args.workers} at a time; '
+           f'vtools={args.vtools}', flush=True)
+     lock = threading.Lock()
+     gpus = visible_gpus()
++    # VT_SERVERS_PER_GPU (2026-11-25, as on native-overlay): a vt server runs one job at a time and leaves its GPU
++    # partly idle, so several servers per GPU raise throughput; slot "0.1" = second server on GPU 0. Results unchanged.
++    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
++    if k > 1:
++        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
+     gpu_slots = None
+     if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
+         gpu_slots = queue.Queue()

@@ -1,0 +1,5 @@
+2026-11-16 ~00:40 UTC: the user decided errored questions from oversized Gemini requests (>100 MiB through the Kaggle
+proxy: "fetch failed", "Invalid string length", Node heap OOM exit 134) are NOT rerun: they count as no answer and are
+reported as a cost of the harness. The redo watcher (_redo_errors.py) was stopped. Answers it had already produced
+were moved out of predictions.jsonl into <run>/predictions.redo_answers_20261116.jsonl (copies of the files before the
+move: predictions.before_unredo_20261116.jsonl). Affected: argon_bare q253 q304, argon_v5 q267, gem38flash_bare q1377.

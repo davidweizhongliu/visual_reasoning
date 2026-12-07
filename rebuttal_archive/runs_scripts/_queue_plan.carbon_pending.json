@@ -1,0 +1,66 @@
+[
+ {
+  "agent": "gemini",
+  "model": "gemini-4-carbon",
+  "name": "vstat_selfrec100_native_carbon_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-carbon",
+  "name": "vstat_selfrec100_native_carbon_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_selfrecorded100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-carbon",
+  "name": "vstat_yt100_native_carbon_bare",
+  "v5": 0,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ },
+ {
+  "agent": "gemini",
+  "model": "gemini-4-carbon",
+  "name": "vstat_yt100_native_carbon_v5",
+  "v5": 1,
+  "args": [
+   "--bench",
+   "vstat",
+   "--sample",
+   "vstat_youtube100"
+  ],
+  "env": {
+   "NUDGE": "1",
+   "NATIVE_GEMINI_CLI": "064"
+  }
+ }
+]

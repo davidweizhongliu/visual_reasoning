@@ -1,0 +1,1010 @@
+{
+ "1": {
+  "item_id": "AoTBench_4027",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 44.7
+ },
+ "2": {
+  "item_id": "AoTBench_5903",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 111.2
+ },
+ "3": {
+  "item_id": "AoTBench_4425",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 59.0
+ },
+ "4": {
+  "item_id": "AoTBench_4309",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 35.9
+ },
+ "5": {
+  "item_id": "AoTBench_5351",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 48.6
+ },
+ "6": {
+  "item_id": "AoTBench_5899",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 70.3
+ },
+ "7": {
+  "item_id": "AoTBench_4733",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 105.5
+ },
+ "8": {
+  "item_id": "AoTBench_4405",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 70.5
+ },
+ "9": {
+  "item_id": "AoTBench_4601",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 105.6
+ },
+ "10": {
+  "item_id": "VITATECS_8206",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 25.3
+ },
+ "11": {
+  "item_id": "VITATECS_1478",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 103.7
+ },
+ "12": {
+  "item_id": "V2P-Bench_988",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 1592.8
+ },
+ "13": {
+  "item_id": "ALLVB_2121",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 157.3
+ },
+ "14": {
+  "item_id": "ALLVB_12052",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 543.2
+ },
+ "15": {
+  "item_id": "ALLVB_14913",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 230.6
+ },
+ "16": {
+  "item_id": "ALLVB_12953",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 948.7
+ },
+ "17": {
+  "item_id": "ALLVB_1040",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 441.0
+ },
+ "18": {
+  "item_id": "ALLVB_14547",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 362.4
+ },
+ "19": {
+  "item_id": "ALLVB_690",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 1278.1
+ },
+ "20": {
+  "item_id": "ALLVB_3868",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 513.5
+ },
+ "21": {
+  "item_id": "ALLVB_9711",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 232.1
+ },
+ "22": {
+  "item_id": "ALLVB_15618",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 195.2
+ },
+ "23": {
+  "item_id": "ALLVB_7117",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 844.3
+ },
+ "24": {
+  "item_id": "ALLVB_23938",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 381.6
+ },
+ "25": {
+  "item_id": "ALLVB_429",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 917.6
+ },
+ "26": {
+  "item_id": "ALLVB_5354",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 529.0
+ },
+ "27": {
+  "item_id": "ALLVB_10848",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 525.2
+ },
+ "28": {
+  "item_id": "ALLVB_17054",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 759.2
+ },
+ "29": {
+  "item_id": "ALLVB_17443",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 763.8
+ },
+ "30": {
+  "item_id": "ALLVB_20839",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 569.5
+ },
+ "31": {
+  "item_id": "ALLVB_19237",
+  "prediction": "",
+  "correct": false,
+  "status": "failed",
+  "duration_s": 55.8
+ },
+ "32": {
+  "item_id": "ALLVB_19787",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 176.1
+ },
+ "33": {
+  "item_id": "S-EMBER_7790",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 360.8
+ },
+ "34": {
+  "item_id": "S-EMBER_346",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 206.5
+ },
+ "35": {
+  "item_id": "S-EMBER_6606",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 83.9
+ },
+ "36": {
+  "item_id": "S-EMBER_2539",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 713.6
+ },
+ "37": {
+  "item_id": "S-EMBER_1448",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 222.6
+ },
+ "38": {
+  "item_id": "S-EMBER_2431",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 43.0
+ },
+ "39": {
+  "item_id": "S-EMBER_3042",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 141.0
+ },
+ "40": {
+  "item_id": "S-EMBER_888",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 134.3
+ },
+ "41": {
+  "item_id": "S-EMBER_6678",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 636.6
+ },
+ "42": {
+  "item_id": "S-EMBER_7291",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 152.1
+ },
+ "43": {
+  "item_id": "S-EMBER_9230",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 225.7
+ },
+ "44": {
+  "item_id": "S-EMBER_826",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 353.8
+ },
+ "45": {
+  "item_id": "S-EMBER_3638",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 94.5
+ },
+ "46": {
+  "item_id": "S-EMBER_5054",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 141.0
+ },
+ "47": {
+  "item_id": "S-EMBER_3231",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 156.1
+ },
+ "48": {
+  "item_id": "S-EMBER_26",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 167.6
+ },
+ "49": {
+  "item_id": "S-EMBER_7718",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 696.6
+ },
+ "50": {
+  "item_id": "S-EMBER_3823",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 879.8
+ },
+ "51": {
+  "item_id": "S-EMBER_8655",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 454.9
+ },
+ "52": {
+  "item_id": "S-EMBER_5572",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 205.6
+ },
+ "53": {
+  "item_id": "S-EMBER_8015",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 80.5
+ },
+ "54": {
+  "item_id": "S-EMBER_283",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 667.6
+ },
+ "55": {
+  "item_id": "S-EMBER_7308",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 127.9
+ },
+ "56": {
+  "item_id": "S-EMBER_8250",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 96.2
+ },
+ "57": {
+  "item_id": "S-EMBER_4991",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 141.6
+ },
+ "58": {
+  "item_id": "S-EMBER_1358",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 83.0
+ },
+ "59": {
+  "item_id": "S-EMBER_1548",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 674.2
+ },
+ "60": {
+  "item_id": "S-EMBER_3626",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 638.8
+ },
+ "61": {
+  "item_id": "S-EMBER_544",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 828.9
+ },
+ "62": {
+  "item_id": "S-EMBER_9383",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 155.4
+ },
+ "63": {
+  "item_id": "TOC-Bench_862",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 72.1
+ },
+ "64": {
+  "item_id": "TOC-Bench_57",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 197.3
+ },
+ "65": {
+  "item_id": "TOC-Bench_1401",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 68.3
+ },
+ "66": {
+  "item_id": "TOC-Bench_245",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 95.7
+ },
+ "67": {
+  "item_id": "TOC-Bench_289",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 174.3
+ },
+ "68": {
+  "item_id": "TOC-Bench_2213",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 201.9
+ },
+ "69": {
+  "item_id": "TOC-Bench_604",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 34.7
+ },
+ "70": {
+  "item_id": "ViMUL-Bench_4920",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 417.9
+ },
+ "71": {
+  "item_id": "ViMUL-Bench_2361",
+  "prediction": "",
+  "correct": false,
+  "status": "failed",
+  "duration_s": 18.5
+ },
+ "72": {
+  "item_id": "VideoAds_128",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 39.1
+ },
+ "73": {
+  "item_id": "VideoAds_1022",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 27.8
+ },
+ "74": {
+  "item_id": "VideoAds_425",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 80.6
+ },
+ "75": {
+  "item_id": "VF-Eval_3756",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 84.9
+ },
+ "76": {
+  "item_id": "VF-Eval_2827",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 49.2
+ },
+ "77": {
+  "item_id": "VF-Eval_2358",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 52.0
+ },
+ "78": {
+  "item_id": "VF-Eval_2664",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 148.8
+ },
+ "79": {
+  "item_id": "VF-Eval_1249",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 81.4
+ },
+ "80": {
+  "item_id": "FAVOR-Bench_2183",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 114.4
+ },
+ "81": {
+  "item_id": "FAVOR-Bench_650",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 100.8
+ },
+ "82": {
+  "item_id": "FAVOR-Bench_1074",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 148.6
+ },
+ "83": {
+  "item_id": "FAVOR-Bench_146",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 133.7
+ },
+ "84": {
+  "item_id": "FAVOR-Bench_3151",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 384.6
+ },
+ "85": {
+  "item_id": "FAVOR-Bench_4350",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 172.3
+ },
+ "86": {
+  "item_id": "Video-TT_1384",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 37.6
+ },
+ "87": {
+  "item_id": "Video-TT_2289",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 84.5
+ },
+ "88": {
+  "item_id": "VideoOdyssey_1535",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 148.7
+ },
+ "89": {
+  "item_id": "VideoOdyssey_2437",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 101.2
+ },
+ "90": {
+  "item_id": "VideoOdyssey_2669",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 595.9
+ },
+ "91": {
+  "item_id": "VideoOdyssey_2553",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 163.1
+ },
+ "92": {
+  "item_id": "TemporalBench_13536",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 68.9
+ },
+ "93": {
+  "item_id": "VANE-Bench_252",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 57.9
+ },
+ "94": {
+  "item_id": "VidPair-Halluc_6170",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 113.7
+ },
+ "95": {
+  "item_id": "MMWorld_864",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 60.2
+ },
+ "96": {
+  "item_id": "SLVMBench_169",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 65.8
+ },
+ "97": {
+  "item_id": "SLVMBench_2201",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 29.0
+ },
+ "98": {
+  "item_id": "Video-MME-v2_1611",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 243.1
+ },
+ "99": {
+  "item_id": "Video-MME-v2_2865",
+  "prediction": "G",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 68.6
+ },
+ "100": {
+  "item_id": "Video-MME-v2_1998",
+  "prediction": "G",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 157.5
+ },
+ "101": {
+  "item_id": "Video-MME-v2_1333",
+  "prediction": "G",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 168.5
+ },
+ "102": {
+  "item_id": "Video-MME-v2_2119",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 177.9
+ },
+ "103": {
+  "item_id": "Video-MME-v2_987",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 111.1
+ },
+ "104": {
+  "item_id": "Video-MME-v2_281",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 981.7
+ },
+ "105": {
+  "item_id": "Video-MME-v2_2765",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 138.7
+ },
+ "106": {
+  "item_id": "GUI-World_3228",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 82.6
+ },
+ "107": {
+  "item_id": "GUI-World_1434",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 166.0
+ },
+ "108": {
+  "item_id": "GUI-World_1882",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 65.3
+ },
+ "109": {
+  "item_id": "EgoSchema_256",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 59.2
+ },
+ "110": {
+  "item_id": "UrbanVideo-Bench_53",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 51.8
+ },
+ "111": {
+  "item_id": "UrbanVideo-Bench_4657",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 32.8
+ },
+ "112": {
+  "item_id": "UrbanVideo-Bench_4973",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 53.0
+ },
+ "113": {
+  "item_id": "UrbanVideo-Bench_3112",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 63.3
+ },
+ "114": {
+  "item_id": "UrbanVideo-Bench_4351",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 651.2
+ },
+ "115": {
+  "item_id": "UrbanVideo-Bench_4930",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 136.1
+ },
+ "116": {
+  "item_id": "UrbanVideo-Bench_1010",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 104.1
+ },
+ "117": {
+  "item_id": "UrbanVideo-Bench_2432",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 63.1
+ },
+ "118": {
+  "item_id": "UrbanVideo-Bench_1130",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 61.7
+ },
+ "119": {
+  "item_id": "UrbanVideo-Bench_962",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 289.9
+ },
+ "120": {
+  "item_id": "UrbanVideo-Bench_5348",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 173.2
+ },
+ "121": {
+  "item_id": "UrbanVideo-Bench_3940",
+  "prediction": "E",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 99.8
+ },
+ "122": {
+  "item_id": "MMSI-Video_227",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 948.8
+ },
+ "123": {
+  "item_id": "SIS-Bench_1075",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 48.3
+ },
+ "124": {
+  "item_id": "SIS-Bench_558",
+  "prediction": "C",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 46.0
+ },
+ "125": {
+  "item_id": "SIS-Bench_972",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 45.3
+ },
+ "126": {
+  "item_id": "TimeBlind_1929",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 164.0
+ },
+ "127": {
+  "item_id": "MotionBench_1601",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 190.2
+ },
+ "128": {
+  "item_id": "MotionBench_1465",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 68.9
+ },
+ "129": {
+  "item_id": "M^3-Verse_1456",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 271.5
+ },
+ "130": {
+  "item_id": "VideoEspresso_226",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 67.3
+ },
+ "131": {
+  "item_id": "VideoEspresso_452",
+  "prediction": "B",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 35.2
+ },
+ "132": {
+  "item_id": "VRU-Accident_107",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 43.7
+ },
+ "133": {
+  "item_id": "Video-Holmes_3187",
+  "prediction": "F",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 104.9
+ },
+ "134": {
+  "item_id": "Video-Holmes_1700",
+  "prediction": "D",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 151.0
+ },
+ "135": {
+  "item_id": "Video-Holmes_2211",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 153.4
+ },
+ "136": {
+  "item_id": "Video-Holmes_2198",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 43.8
+ },
+ "137": {
+  "item_id": "Video-Holmes_1969",
+  "prediction": "E",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 74.8
+ },
+ "138": {
+  "item_id": "Video-Holmes_3068",
+  "prediction": "A",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 491.9
+ },
+ "139": {
+  "item_id": "Video-Holmes_1762",
+  "prediction": "F",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 366.7
+ },
+ "140": {
+  "item_id": "MMVU_837",
+  "prediction": "D",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 71.8
+ },
+ "141": {
+  "item_id": "StreamingBench_75",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 205.7
+ },
+ "142": {
+  "item_id": "Video-MME_2180",
+  "prediction": "B",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 619.9
+ },
+ "143": {
+  "item_id": "Video-MME_2411",
+  "prediction": "A",
+  "correct": true,
+  "status": "succeeded",
+  "duration_s": 48.3
+ },
+ "144": {
+  "item_id": "PerceptionTest_8053",
+  "prediction": "C",
+  "correct": false,
+  "status": "succeeded",
+  "duration_s": 54.8
+ }
+}
