@@ -5,8 +5,9 @@ Every model was run on every arm, with plans written by the model itself, on the
 Traces and predictions are in the Hugging Face dataset `dl3533/vt-harness-runs` (run names below).
 
 **Status: final numbers.** Every arm of every model is complete; the last three reruns (DeepSeek Video plan
-YT numeric q673, Argon Flat tools YT numeric q818, Argon Text VI q14) are included. The pre-registered significance
-tests have not been run yet; until they are, the differences below are descriptive.
+YT numeric q673, Argon Flat tools YT numeric q818, Argon Text VI q14) are included. Significance tests (run once, 2026-12-07): `docs/REBUTTAL_SIGNIFICANCE_20261207.md`. In short,
+only Argon's gains over Bare (Overlay, Flat tools) survive correction, and Argon's Overlay beats its Text arm on the
+pre-registered McNemar test (p = 0.020); the other arm differences are within noise.
 
 ## Arms
 
@@ -95,7 +96,7 @@ Scoring notes:
 - Video plan: 6 VI questions hit Gemini's context limit (q23, q30, q90, q100, q134, q142) and count as wrong.
 - The DeepSeek-plan columns have 2 to 5 unanswered questions each, counted as wrong.
 
-## What the tables show (descriptive; no tests yet)
+## What the tables show (see the significance doc for tests)
 
 - No single arm is best for every model. Each model's own main arm (Text for DeepSeek and Sol, Overlay for Argon)
   is best or tied on VI. On VSTAT, Text is best for DeepSeek and Sol, while for Argon the freer arms (Flat tools,
@@ -141,5 +142,4 @@ The audit looked for internet access, reads of hidden files (datasets, other run
 
 ## Still to do
 
-- The pre-registered significance tests (run once, on these numbers).
 - Within-benchmark splits by difficulty and video length (exploratory).
