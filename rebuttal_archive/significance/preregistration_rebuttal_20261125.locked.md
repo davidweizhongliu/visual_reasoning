@@ -1,0 +1,43 @@
+# Pre-registration: rebuttal runs (GPT-6.1 Sol held-out; overlay ablations on Argon held-out and on Sol)
+
+Written 2026-11-25 ~03:10 UTC, before any of these runs started. Not to be edited after launch; amendments go below
+with a timestamp. No other ablation arm is planned.
+
+## Why
+Reviewers may ask (1) whether the held-out gain replicates on a model from another family, and (2) whether text beats
+overlays beyond DeepSeek. Argon's held-out confirmation (pre-registered 2026-11-16) covered one Gemini model; the
+overlay ablation covered DeepSeek (paper Tab. 5) and Argon's four main sets (run 2026-11-19/20, not yet tested).
+
+## Runs (same harness, settings and scoring as the paper's runs of each model; no time limit; first runs only)
+Frozen held-out sample: `scripts/evaluation/frozen_samples/vstat_youtube_numeric_heldout393.json` (393 VSTAT YouTube
+numeric questions, 144 videos; sha256 of the sorted index list 4d66863c5e8fc8841a119b66ad6fbe89b48e682ede14e3dc79dc356783b6cdfa).
+1. GPT-6.1 Sol (Codex 0.154.0, reasoning effort max, worktree vr_native as in the paper):
+   `vstat_ytnum_heldout393_native_gpt61sol_bare`, `vstat_ytnum_heldout393_native_gpt61sol_v5`.
+2. Gemini 4 Argon, overlay arm (worktree vr_native_ovl, as the Argon overlay runs of 2026-11-19/20):
+   `vstat_ytnum_heldout393_native_argon_ovl`.
+3. GPT-6.1 Sol, overlay arm (worktree vr_native_ovl): `vi144_native_gpt61sol_ovl`, `vstat_ytnum100_native_gpt61sol_ovl`,
+   `vstat_yt100_native_gpt61sol_ovl`, `vstat_selfrec100_native_gpt61sol_ovl`, `vstat_ytnum_heldout393_native_gpt61sol_ovl`,
+   after a 2-question smoke test on the HSS development set (not evaluated).
+
+## Hypotheses and tests (fixed now)
+- **H1 (primary):** On the 393 held-out questions, Perception-as-Text improves GPT-6.1 Sol's exact numeric accuracy
+  over its bare baseline. Test: exact two-sided McNemar on per-question exact correctness (score.py), alpha 0.05.
+  Secondary: video-clustered sign-flip test (exact and MRA), 100,000 permutations, as for Argon.
+  Note, fixed in advance: Sol's main-set YouTube numeric result was 73 -> 72 exact (no gain), so H1 is not expected
+  to hold; the run is reported either way.
+- **H2 (primary for the ablation):** On the 393 held-out questions, Argon's exact accuracy with measurements as text
+  (existing run `vstat_ytnum_heldout393_native_argon_v5`) is higher than with overlays. Exact two-sided McNemar.
+- **H3:** For GPT-6.1 Sol, pooled over its five overlay sets (four main sets + held-out 393; Video-Index and YouTube
+  MC by accuracy, numeric and self-recorded numeric by exact match), text is higher than overlays. Exact two-sided
+  McNemar on the pooled pairs (each question appears once per set). Per-set results descriptive.
+- **Descriptive:** overlay vs bare on each set; Argon's four main overlay sets (already run) with the same test as H3.
+
+## Scoring rules (same as the paper)
+No time limit. First answered attempt per question; API failures retried (logged or silent); oversized requests over
+the proxy limit count as no answer and are not rerun. VSTAT scored with harness/score.py. Questions whose sessions
+read answer-bearing files (leak audit, scripts/analysis/leak_audit.py) count wrong.
+
+## Commitments
+- Every run listed is reported whatever it shows.
+- No other runs of these models on these questions before the analysis above is done; no harness change during them.
+- /mnt/video/cache/hf_keyscan (the 2026-11-20 leak source) was moved into the hidden /mnt/video/vtdev before launch.
