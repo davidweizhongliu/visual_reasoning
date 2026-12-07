@@ -110,6 +110,10 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
              HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
+    # the Hugging Face cache on the volume holds the same dataset snapshots (Video-Index gold answers): hide those too
+    # (2026-12-05; the HF_HOME used on this VM is /mnt/video/cache/huggingface)
+    for hf in {Path('/mnt/video/cache/huggingface'), Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))}:
+        hide += sorted((hf / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
     empty = HERE / '.empty_file'                      # a regular empty file: /dev/null bound read-only is unreadable
     if not empty.exists():                            # (nodev), which made huggingface_hub raise on its token file
@@ -142,7 +146,8 @@ def visible_gpus():
 def agent_env(args, dsh_home, bin_dirs, gpu=None):
     env = dict(os.environ)
     if gpu is not None:
-        env['CUDA_VISIBLE_DEVICES'] = gpu            # vt and the agent's own Whisper see one GPU, as device 0
+        env['CUDA_VISIBLE_DEVICES'] = gpu.split('.')[0]   # vt and the agent's own Whisper see one GPU, as device 0
+                                                          # (slot "0.1" from VT_SERVERS_PER_GPU is GPU 0)
     env.update(DSH_HOME=str(dsh_home), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
                NUMEXPR_NUM_THREADS='1', PYTHON_CPU_COUNT='4', HF_HUB_OFFLINE='1')
     env['PATH'] = ':'.join([str(p) for p in bin_dirs] + [env.get('PATH', '')])
@@ -212,7 +217,7 @@ def _launch_server(g, port, root, out_dir, mode):
     """One vt server process on GPU g. It runs in its own systemd scope with a memory cap where systemd-run is
     available, so an out-of-memory kill takes only that server, never the runner or the agents' session."""
     log = open(out_dir / f'vt_server_gpu{g}.log', mode)
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g, HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=g.split('.')[0], HF_HUB_OFFLINE='1', TRANSFORMERS_VERBOSITY='error',
                HF_HUB_DISABLE_PROGRESS_BARS='1', TQDM_DISABLE='1')
     cmd = [str(HERE / '.venv' / 'bin' / 'python'), '-m', 'vtools.server', '--port', str(port), '--root', str(root),
            '--preload']
