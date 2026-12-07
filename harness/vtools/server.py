@@ -40,6 +40,11 @@ ROOT = None
 
 
 def needs_gpu(argv):
+    if len(argv) > 1 and argv[0] == 'vm':
+        # tool-menu ablation: every flat command is served here (the agent's sandbox has no vtools at all), the
+        # model commands in-process, the others in a subprocess (_execute_cpu)
+        from .vm import NAMES as VM_NAMES
+        return argv[1] in VM_NAMES
     return bool(argv) and (argv[0] in GPU_COMMANDS or (argv[0] == 'frames' and '--guided' in argv)
                             or (argv[0] == 'zoom' and '--follow' in argv))
 
@@ -80,6 +85,19 @@ def _execute(argv, cwd, vt_out):
         finally:
             os.chdir(prev)
     return dict(stdout=out.getvalue(), stderr=err.getvalue(), code=code)
+
+
+def _execute_cpu(argv, cwd, vt_out):
+    """Tool-menu ablation: a flat non-model command (frames, sweep, zoom, video-info, flow, framediff, camera-shift) in
+    its own subprocess, so it runs alongside GPU jobs instead of queueing behind them (in v5 these run in the agent's
+    own shell)."""
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, VT_OUT=vt_out or 'vt_out', VT_IN_SERVER='1', PYTHONPATH=here)
+    env.pop('VT_SERVER', None)
+    r = subprocess.run([sys.executable, '-m', 'vtools.cli'] + list(argv), cwd=cwd, env=env, capture_output=True, text=True)
+    return dict(stdout=r.stdout, stderr=r.stderr, code=r.returncode)
 
 
 def _rss_gb():
@@ -127,7 +145,9 @@ def submit(argv, cwd, vt_out, wait):
             job = _jobs[key] = dict(done=False, result=None, started=now, event=threading.Event())
 
             def work():
-                job['result'] = _execute(argv, cwd, vt_out)
+                from .vm import GPU as VM_GPU
+                cpu = len(argv) > 1 and argv[0] == 'vm' and argv[1] not in VM_GPU
+                job['result'] = (_execute_cpu if cpu else _execute)(argv, cwd, vt_out)
                 job['done'] = True
                 job['event'].set()
             threading.Thread(target=work, daemon=True).start()

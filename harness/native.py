@@ -58,11 +58,20 @@ WHISPER = {n: next((HF_HOME / 'hub' / f'models--Systran--faster-whisper-{n}' / '
 LB_WHISPER = ('<lab>/models/faster-whisper/large-v3', '<lab>/models/faster-whisper/small')
 # The leaderboard trace each CLI's prompts are taken from (prompts are the same for every model of a CLI).
 LB_REF = {'claude': 'claude-opus-5-5', 'gemini': 'gemini-4-argon', 'codex': 'gpt-6-astra'}
+# 'openrouter' (2026-12-05, ported from the overlay copy): Codex through OpenRouter's Responses API, OpenRouter's model id
+# (openai/<model>) and codex_catalog_openrouter.json (the same catalog entry, only the slug differs). Used to split Sol's
+# text arm between the user's OpenAI key (1M TPM org cap) and OpenRouter.
+CODEX_ROUTE = os.environ.get('NATIVE_CODEX_ROUTE', 'kaggle')
 VIDEO_PATH = {'claude': 'video.mp4', 'gemini': 'video.mp4', 'codex': 'input/video.mp4'}
 V5_NOTE = ('Also available for this question (in addition to the tools above): the `vt` command, which writes its '
            'images to ./vt_out/, and evidence prepared before you started in ./overview/.')
 V5_NOTE_NO_OVERVIEW = ('Also available for this question (in addition to the tools above): the `vt` command, '
                        'which writes its images to ./vt_out/.')
+# --tools models (tool-menu ablation, ported from ablation-actions 2fe188b on 2026-12-06): the same note, naming the flat
+# model commands instead of `vt`
+V5_NOTE_TOOLS = ('Also available for this question (in addition to the tools above): one shell command per vision model '
+                 '(listed below), which write their files to ./vt_out/, and evidence prepared before you started in '
+                 './overview/.')
 def answer_again(agent, key='answer_letter'):
     """The leaderboard's closing instruction of each CLI, for the answer key of the question (answer_letter on
     Video-Index; answer_number for VSTAT numeric questions)."""
@@ -252,7 +261,8 @@ def cli_env(args, workspace, gpu):
     env = rv.agent_env(args, Path(os.environ.get('VT_DSH_HOME', rv.HOME / '.dsh_home')), args.bin_dirs, gpu)
     home = workspace / '_home'
     home.mkdir(exist_ok=True)
-    key = env['MODEL_PROXY_API_KEY']
+    key = env.get('MODEL_PROXY_API_KEY')
+    direct_key = os.environ.get('OPENAI_API_KEY') if args.openai_direct else None
     env.update(HOME=str(home), HF_HOME=str(HF_HOME), HF_HUB_OFFLINE='1', NO_COLOR='1',
                VT_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'index'),
                VT_EMBED_CACHE=str(rv.HOME / '.cache' / 'vtools' / 'embed'))
@@ -281,7 +291,12 @@ def cli_env(args, workspace, gpu):
             env.update(CLAUDE_CONFIG_DIR=str(workspace / '_cfg'), ANTHROPIC_BASE_URL=PROXY + '/anthropic',
                        ANTHROPIC_AUTH_TOKEN=key, DISABLE_AUTOUPDATER='1', **({} if os.environ.get('NATIVE_CC_ANALYTICS') == '1' else {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}))
     elif args.agent == 'codex':
-        env.update(CODEX_HOME=str(home / '.codex'), KAGGLE_PROXY_KEY=key)
+        if args.openai_direct:
+            env.update(CODEX_HOME=str(home / '.codex'), OPENAI_DIRECT_KEY=direct_key)
+        elif CODEX_ROUTE == 'openrouter':    # the key reaches the Codex process only (its shell inherits nothing)
+            env.update(CODEX_HOME=str(home / '.codex'), OPENROUTER_API_KEY=os.environ['OPENROUTER_API_KEY'])
+        else:
+            env.update(CODEX_HOME=str(home / '.codex'), KAGGLE_PROXY_KEY=key)
         (home / '.codex').mkdir(exist_ok=True)
     else:
         g = home / '.gemini'
@@ -360,11 +375,18 @@ def cli_cmd(args, workspace, system, schema, resume=None):
             if args.call_env.get(k):
                 envset[k] = args.call_env[k]
         toml = lambda d: '{' + ','.join(f'{k}={json.dumps(v)}' for k, v in d.items()) + '}'
-        common = ['-m', args.model, '-c', 'model_reasoning_effort="max"',
-                  '-c', ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY + '/openapi",'
-                         'env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}'),
-                  '-c', 'model_provider="kaggle"', '-c', 'web_search="disabled"',
-                  '-c', f'model_catalog_json="{CLI_ROOT / "codex_catalog.json"}"',
+        orr = CODEX_ROUTE == 'openrouter' and not args.openai_direct
+        common = ['-m', ('openai/' + args.model) if orr else args.model, '-c', 'model_reasoning_effort="max"',
+                  '-c', ('model_providers.kaggle={name="OpenRouter",base_url="https://openrouter.ai/api/v1",'
+                         'env_key="OPENROUTER_API_KEY",wire_api="responses",stream_idle_timeout_ms=3600000,'
+                         'request_max_retries=100,stream_max_retries=100}') if orr else
+                        (('model_providers.openai_direct={name="OpenAI API",base_url="https://api.openai.com/v1",'
+                          'env_key="OPENAI_DIRECT_KEY",wire_api="responses",stream_idle_timeout_ms=3600000,request_max_retries=100,stream_max_retries=100}')
+                         if args.openai_direct else
+                         ('model_providers.kaggle={name="Kaggle model proxy",base_url="' + PROXY + '/openapi",'
+                          'env_key="KAGGLE_PROXY_KEY",wire_api="responses",stream_idle_timeout_ms=3600000}')),
+                  '-c', 'model_provider="openai_direct"' if args.openai_direct else 'model_provider="kaggle"', '-c', 'web_search="disabled"',
+                  '-c', f'model_catalog_json="{CLI_ROOT / ("codex_catalog_openrouter.json" if orr else "codex_catalog.json")}"',
                   '-c', 'suppress_unstable_features_warning=true', '-c', 'project_doc_max_bytes=0',
                   '-c', f'model_instructions_file="{cfg / "instructions.txt"}"',
                   '-c', f'log_dir="{state / "logs"}"', '-c', f'sqlite_home="{state}"',
@@ -534,6 +556,78 @@ def to_session(args, outs, workspace):
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+# The plan ablation for the native CLIs (2026-12-05, as run_eval.py --plan-agent for DeepSeek): the question plan is
+# written by the answering model itself, in a CLI session of its own that may watch the video (ffmpeg/Python frames,
+# clips or contact sheets, opened with the CLI's file tool), with no vt and never the answer. Same PLAN_PROMPT text as
+# DeepSeek's plan agent; only the tool name and the environment line are the CLI's own.
+PLAN_AGENT_PROMPT = rv.PLAN_PROMPT.replace(
+    'From the question text alone, reply with JSON only:',
+    'You may watch the video ./{video} as much as you need first: extract frames, clips or contact sheets with '
+    'ffmpeg or Python and open them with read_file. Then end your reply with the plan as JSON only, on the last '
+    'lines, in this form:')
+PLAN_AGENT_ENV = ('Your shell has ffmpeg and ffprobe, and python3 with OpenCV, Pillow and NumPy. Work in the current '
+                  'directory; read_file opens images (JPEG/PNG).')
+
+
+def _plan_from_text(text):
+    """The plan JSON in a reply (the last {...} block with "things"), normalised as run_eval.question_plan does."""
+    blocks = re.findall(r'\{(?:[^{}]|\{[^{}]*\})*\}', text or '', re.S)
+    for b in reversed(blocks):
+        try:
+            j = json.loads(b)
+        except ValueError:
+            continue
+        if not isinstance(j, dict) or 'things' not in j:
+            continue
+        things = []
+        for t in (j.get('things') or [])[:3]:
+            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
+            if name:
+                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
+        return dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
+                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
+    return None
+
+
+def _assistant_text(out):
+    """The assistant's text in a Gemini CLI stream-json output (delta messages joined)."""
+    return ''.join(e.get('content', '') for e in events(out) if e.get('type') == 'message' and e.get('role') == 'assistant')
+
+
+def agent_plan(q, src, args, out_dir, tag, trace, gpu, timeout=900):
+    """The plan from a CLI session of the model that may watch the video; resumed once if it ends without the JSON;
+    {} (the question-independent overview) if it still has none. Own workspace, no vt; trace in <trace>/plan/."""
+    if args.agent != 'gemini':
+        raise NotImplementedError('--plan-agent: Gemini CLI only so far')
+    ws, ptrace = out_dir / 'work' / (tag + '_plan'), trace / 'plan'
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.mkdir(parents=True)
+    ptrace.mkdir(parents=True, exist_ok=True)
+    os.link(src, ws / 'video.mp4')
+    prompt = PLAN_AGENT_PROMPT.replace('{video}', 'video.mp4') + q['question'] + '\n\n' + PLAN_AGENT_ENV
+    (ptrace / 'prompt.txt').write_text(prompt)
+    pargs = argparse.Namespace(**vars(args))
+    pargs.bin_dirs = [d for d in args.bin_dirs if d not in (rv.HERE / 'bin', rv.HERE / 'bin_tools')]   # no vt for the planner
+    env = cli_env(pargs, ws, gpu)
+    env.pop('VT_SERVER', None)
+    pargs.call_env = env
+    started = time.monotonic()
+    left = lambda: max(120, timeout - (time.monotonic() - started))
+    out, _ = call(pargs, ws, ptrace, '', cli_cmd(pargs, ws, '', ''), prompt, env, left())
+    plan, resumed = _plan_from_text(_assistant_text(out)), False
+    if plan is None:
+        out2, _ = call(pargs, ws, ptrace, '_resume', cli_cmd(pargs, ws, '', '', resume=True),
+                       'You stopped without the plan. Reply now with the plan as JSON only, in the form given above.',
+                       env, left())
+        plan, resumed = _plan_from_text(_assistant_text(out2)), True
+    shutil.rmtree(ws, ignore_errors=True)
+    (ptrace / 'plan.json').write_text(json.dumps(dict(plan=plan, resumed=resumed,
+                                                      seconds=round(time.monotonic() - started, 1)),
+                                                 ensure_ascii=False, indent=1))
+    return plan or {}
+
+
 def run_one(q, idx, args, out_dir, lock, preds_path, gpu_slots):
     gpu = gpu_slots.get() if gpu_slots else None
     try:
@@ -570,7 +664,13 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         # run), then the video takes the leaderboard's name and the overview text follows it.
         orig = workspace / src.name
         os.link(src, orig)
-        plan = rv.question_plan(q['question'], 'deepseek')
+        if args.plan_agent:             # --plan-agent: the model's own plan, made by a session that may watch the video
+            plan = agent_plan(q, src, args, out_dir, tag, trace, gpu)
+        elif args.plans is not None:    # --plan-file: the model's own plan (made beforehand, same prompt); never DeepSeek's
+            import hashlib
+            plan = args.plans[hashlib.sha1((rv.PLAN_PROMPT + q['question']).encode()).hexdigest()]
+        else:
+            plan = rv.question_plan(q['question'], 'deepseek')
         server = args.vt_servers.get(gpu) if args.vt_servers else None
         ov = rv.prepare_overview(orig, workspace, trace, plan, server)
         if args.agent == 'gemini':
@@ -588,7 +688,8 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
                 t = f.read_text(errors='replace')
                 if src.name in t:
                     f.write_text(t.replace(src.name, VIDEO_PATH[args.agent]))
-        user = user + '\n\n' + V5_NOTE + '\n\n' + args.vt_paragraph + '\n\n' + ov
+        user = (user + '\n\n' + (V5_NOTE_TOOLS if args.tools == 'models' else V5_NOTE) + '\n\n' + args.vt_paragraph
+                + '\n\n' + ov)
     else:
         os.link(src, vpath)
     prompt = user                                   # (Gemini's prompt already starts with the leaderboard preamble)
@@ -628,7 +729,7 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         sid = sid3 or sid
         resumed_for_answer = bool(letter)
     first_answer, reconciled = letter, None
-    if args.v5 and letter and sid and not timed_out:
+    if args.v5 and not args.no_check and letter and sid and not timed_out:
         (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
         digest = rv.measurement_digest(trace / 'session.jsonl')
         unopened = rv.unopened_evidence(trace / 'session.jsonl', workspace)
@@ -675,8 +776,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--agent', choices=['claude', 'codex', 'gemini'], required=True)
     p.add_argument('--model', required=True, help='model id as the CLI names it, e.g. claude-opus-5-5, gpt-6.1-sol')
-    p.add_argument('--name', required=True)
+    p.add_argument('--name', help='run folder name (or use --jobs)')
     p.add_argument('--v5', action='store_true', help='add vt, the prepared overview and the check turn')
+    p.add_argument('--openai-direct', action='store_true',
+                   help='codex only (2026-12-05): the OpenAI API directly with OPENAI_API_KEY (the user own key, '
+                        '~/.secrets/openai.env), not the Kaggle proxy; same Codex settings otherwise')
     p.add_argument('--first-party', action='store_true',
                    help='claude only: Anthropic directly with this machine\'s Claude Code login, not the Kaggle proxy')
     p.add_argument('--no-overview', action='store_true', help='with --v5: ablation without the prepared overview')
@@ -696,13 +800,123 @@ def main():
                         'them wrong at grading, so results past the leaderboard\'s 3600 s can still be compared)')
     p.add_argument('--runs', type=Path, default=rv.DEFAULT_RUNS)
     p.add_argument('--servers', help='JSON {gpu: url} written by vt_shared_servers.py (else this run starts its own)')
+    p.add_argument('--plan-file', type=Path,
+                   help='with --v5: question plans written by the answering model itself (JSON sha1(PLAN_PROMPT + '
+                        'question) -> plan, e.g. runs/_argon_plans.json) instead of the cached DeepSeek plans; a '
+                        'missing plan is an error (2026-12-05)')
+    p.add_argument('--no-check', action='store_true', help='with --v5: no check turn (the user, 2026-12-04)')
+    p.add_argument('--tools', choices=['vt', 'models'], default='vt',
+                   help='with --v5: vt = the intent-level commands; models = the tool-menu ablation (flat commands, one '
+                        'per model: sam3, siglip, depth-anything, moge, vitpose, ocr, whisper, ... ; raw outputs)')
+    p.add_argument('--plan-agent', action='store_true',
+                   help='with --v5: the plan ablation - the question plan is written by the model itself in a session '
+                        'that may watch the video (no vt, no answer); see agent_plan (2026-12-05)')
+    p.add_argument('--jobs', type=Path,
+                   help='shared queue (2026-12-05): JSON list of {"name", "bench", "sample" | "all": true | "index": [..]};'
+                        ' every run\'s questions go into ONE queue, longest video first, over one pool of --workers '
+                        'agents and one set of vt servers; outputs stay per run (predictions, traces, run.json)')
     args = p.parse_args()
+    args.plans = json.loads(args.plan_file.read_text()) if args.plan_file else None
+    if args.openai_direct:
+        if args.agent != 'codex':
+            sys.exit('--openai-direct is for --agent codex only')
+        if not os.environ.get('OPENAI_API_KEY'):
+            sys.exit('source ~/.secrets/openai.env first')
+    elif CODEX_ROUTE == 'openrouter' and args.agent == 'codex':
+        if not os.environ.get('OPENROUTER_API_KEY'):
+            sys.exit('source ~/.secrets/openrouter.env first')
+    elif not os.environ.get('MODEL_PROXY_API_KEY'):
+        sys.exit('source ~/.secrets/kaggle.env first')
+    if args.jobs:
+        specs = json.loads(args.jobs.read_text())
+    else:
+        if not args.name:
+            sys.exit('--name (or --jobs) is required')
+        specs = [dict(name=args.name, bench=args.bench, sample=args.sample, all=args.all, index=args.index)]
+    runs = [_prepare(args, spec) for spec in specs]
+    for r in runs:
+        print(f'{r.args.name}: {len(r.todo)} to run; {args.agent} {args.model} v5={args.v5}'
+              + (f' (shared queue, {len(runs)} runs, {args.workers} workers)' if args.jobs else
+                 f', {args.workers} at a time'), flush=True)
+    lock = threading.Lock()
+    gpus = rv.visible_gpus()
+    # VT_SERVERS_PER_GPU (ported from native-overlay fedfd89, 2026-12-05): a vt server runs one job at a time, so several
+    # servers per GPU raise throughput; slot "0.1" = second server on GPU 0. Results do not change.
+    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
+    if k > 1:
+        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
+    gpu_slots = None
+    if gpus:
+        gpu_slots = queue.Queue()
+        for n in range(args.workers):
+            gpu_slots.put(gpus[n % len(gpus)])
+    if args.v5 and args.servers:                    # shared servers (vt_shared_servers.py), used by several runs
+        servers = {}
+        vt_servers = json.loads(Path(args.servers).read_text())
+    else:
+        root = (args.runs.resolve() if args.jobs else runs[0].out_dir / 'work')
+        logdir = (args.runs.resolve() / '_scheduler') if args.jobs else runs[0].out_dir
+        logdir.mkdir(parents=True, exist_ok=True)
+        servers = rv.start_vt_servers(gpus, root, logdir) if args.v5 and gpus else {}
+        vt_servers = {g: url for g, (url, _) in servers.items()}
+    if args.v5 and gpus and set(gpus) - set(vt_servers):
+        sys.exit(f'no vt server for GPU slots {sorted(set(gpus) - set(vt_servers))}')
+    for r in runs:
+        r.args.vt_servers = vt_servers
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    # Longest video first (as run_eval's shared scheduler): one queue, free workers take the next longest question, so
+    # long questions don't start last and leave a tail. Order only; answers are unaffected (2026-12-05).
+    tasks = []
+    for r in runs:
+        for i in r.todo:
+            try:
+                d = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of',
+                                          'csv=p=0', str(r.args.dataset / r.questions[i - 1]['video_path'])],
+                                         capture_output=True, text=True, timeout=60).stdout.strip())
+            except (ValueError, subprocess.SubprocessError):
+                d = 0.0
+            tasks.append((d, r, i))
+    tasks.sort(key=lambda t: -t[0])
+    try:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futs = {pool.submit(run_one, r.questions[i - 1], i, r.args, r.out_dir, lock, r.preds_path, gpu_slots):
+                    (r, i) for _, r, i in tasks}
+            for f in as_completed(futs):
+                r, i = futs[f]
+                tag = f'{r.args.name} q{i}' if args.jobs else f'q{i}'
+                try:
+                    res = f.result()
+                    mark = 'ERROR' if res['error'] else ('RIGHT' if res['correct'] else 'wrong')
+                    print(f"[{tag}] {mark} {res['wall_seconds']}s: {res['prediction']!r} (gold {res['answer']!r})"
+                          + (f" first {res['first_answer']!r}" if res['reconciled'] else '')
+                          + (f" ERROR {res['error'][:200]}" if res['error'] else ''), flush=True)
+                except Exception as e:
+                    print(f'[{tag}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
+    finally:
+        for _, proc in servers.values():
+            proc.terminate()
+    for r in runs:
+        rows = {}
+        for line in r.preds_path.read_text().splitlines() if r.preds_path.exists() else []:
+            row = json.loads(line)
+            if row['index'] in r.picked:
+                rows[row['index']] = row
+        print(f'{r.args.name}: {sum(bool(x["correct"]) for x in rows.values())}/{len(rows)} correct; '
+              f'{sum(1 for x in rows.values() if x["error"])} errors', flush=True)
+
+
+def _prepare(base, spec):
+    """One run of a (possibly shared) launch: its own args copy, questions, todo list and output folder; writes
+    run.json and builds the vt indexes. Identical to the former single-run setup."""
+    import copy
+    import types
+    args = copy.copy(base)
+    args.name, args.bench = spec['name'], spec.get('bench', 'videoindex')
+    args.sample, args.all, args.index = spec.get('sample'), bool(spec.get('all')), list(spec.get('index') or [])
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.name):
         sys.exit('--name must be a safe folder name')
-    if not os.environ.get('MODEL_PROXY_API_KEY'):
-        sys.exit('source ~/.secrets/kaggle.env first')
     args.dataset = {'vstat': VSTAT, 'hss': HSS}.get(args.bench, DATASET)
-    args.route = 'deepseek'                         # only for run_eval's question plans (cached)
+    args.route = 'deepseek'                         # only for run_eval's question plans (cached; unused with --plan-file)
     questions = rv.load_questions(args.dataset)
     if args.bench in ('vstat', 'hss'):
         args.items = {i: q.get('video_id', f'{args.bench}_{i}') for i, q in enumerate(questions, 1)}
@@ -716,13 +930,19 @@ def main():
         args.items = item_ids()
         picked = list(range(1, len(questions) + 1)) if args.all else sorted(set(args.index))
     if not picked:
-        sys.exit('Give --index N (repeatable), --all, or (vstat) --sample NAME')
+        sys.exit(f'{args.name}: give --index N (repeatable), --all, or (vstat) --sample NAME')
     for i in picked:                                # the leaderboard prompt must exist and match our question
         if args.bench in ('vstat', 'hss'):
             continue
         _, user, _ = lb_prompts(args.agent, args.items[i])
         if questions[i - 1]['question'].split('\n')[0][:60] not in user:
             sys.exit(f'q{i}: leaderboard prompt does not match our question')
+    if args.plans is not None and not args.plan_agent:  # every question must have the model's own plan before starting
+        import hashlib
+        miss = [i for i in picked if hashlib.sha1((rv.PLAN_PROMPT + questions[i - 1]['question']).encode()).hexdigest()
+                not in args.plans]
+        if miss:
+            sys.exit(f'{args.name}: no own plan for {len(miss)} questions, e.g. q{miss[0]}')
     out_dir = (args.runs / args.name).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     preds_path = out_dir / 'predictions.jsonl'
@@ -744,71 +964,48 @@ def main():
     shim = rv.HERE / '.agent_bin'
     shim.mkdir(exist_ok=True)
     for n in ('python3', 'python'):
-        (shim / n).unlink(missing_ok=True)
-        (shim / n).write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
-        (shim / n).chmod(0o755)
+        if not (shim / n).exists():
+            (shim / n).write_text(f'#!/bin/sh\nexec "{agent_py}" "$@"\n')
+            (shim / n).chmod(0o755)
     args.bin_dirs.append(shim)
     args.vt_paragraph = ''
     if not args.v5:
         # Bare = the leaderboard protocol: the agent's python is only the evaluation environment (agent-env). Hide the
         # vt tools' environment (torch, OCR and vision models), which a bare agent could otherwise find and use.
         vt_env = str((rv.HERE / '.venv').resolve())
-        os.environ['VT_SANDBOX_HIDE'] = ':'.join(p for p in [os.environ.get('VT_SANDBOX_HIDE', ''), vt_env] if p)
+        if vt_env not in os.environ.get('VT_SANDBOX_HIDE', '').split(':'):
+            os.environ['VT_SANDBOX_HIDE'] = ':'.join(p for p in [os.environ.get('VT_SANDBOX_HIDE', ''), vt_env] if p)
+    if args.v5 and args.tools == 'models':
+        # Tool-menu ablation (ported from ablation-actions 2fe188b, 2026-12-06): one flat shell command per model
+        # (bin_tools/, stdlib client; the vt server runs them), the matching prompt, and - as in that arm's run_eval -
+        # the vt code and the model environment hidden from the agent, so the models are reachable only through the
+        # flat commands. Everything else is v5 (own plan, overview, no check turn when --no-check).
+        rv.TOOLS = 'models'
+        venv = (rv.HERE / '.venv').resolve()
+        hide = [str(rv.HERE / 'vtools'), str(venv), str(venv.parent / 'vtools'), '/mnt/video/vr_ablation',
+                '/mnt/video/vr_ablation_tools', '/mnt/video/vr_native_ovl']
+        cur = [p for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+        os.environ['VT_SANDBOX_HIDE'] = ':'.join(cur + [h for h in hide if h not in cur])
     if args.v5:
-        args.bin_dirs.insert(0, rv.HERE / 'bin')
-        args.vt_paragraph = (rv.HERE / 'prompt_vtools.txt').read_text().strip()
+        args.bin_dirs.insert(0, rv.HERE / ('bin_tools' if args.tools == 'models' else 'bin'))
+        args.vt_paragraph = (rv.HERE / ('prompt_tools.txt' if args.tools == 'models' else 'prompt_vtools.txt')).read_text().strip()
         rv.SPEECH_OVERVIEW = True
         for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in todo}.values()), 1):
             v = args.dataset / questions[i - 1]['video_path']
-            print(f'[index {n}] vt index build {v.name}', flush=True)
+            print(f'[{args.name} index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, nudge=args.nudge, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, plan_file=str(args.plan_file) if args.plan_file else None, plan_source=('own agent that may watch the video (--plan-agent)' if args.plan_agent else 'own (--plan-file)' if args.plan_file else 'deepseek cache'), plan_agent=args.plan_agent, nudge=args.nudge, tools=args.tools if args.v5 else None, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+                   scheduler=f'shared queue ({base.jobs.name}, {base.workers} workers)' if base.jobs else f'{base.workers} workers',
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',
                         'gemini': {'064': '0.64.0', '057': '0.57.0'}[gemini_cli_ver(args.model)]
-                        }[args.agent], proxy=PROXY, code=rv.code_version()),
+                        }[args.agent], proxy='https://api.openai.com/v1 (--openai-direct)' if args.openai_direct else
+                        'https://openrouter.ai/api/v1 (NATIVE_CODEX_ROUTE=openrouter)' if (args.agent == 'codex' and CODEX_ROUTE == 'openrouter') else PROXY,
+                   code=rv.code_version()),
               open(out_dir / 'run.json', 'w'), indent=1)
-    print(f'{args.name}: {len(todo)} to run, {args.workers} at a time; {args.agent} {args.model} v5={args.v5}',
-          flush=True)
-    lock = threading.Lock()
-    gpus = rv.visible_gpus()
-    gpu_slots = None
-    if gpus:
-        gpu_slots = queue.Queue()
-        for n in range(args.workers):
-            gpu_slots.put(gpus[n % len(gpus)])
-    if args.v5 and args.servers:                    # shared servers (vt_shared_servers.py), used by several runs
-        servers = {}
-        args.vt_servers = json.loads(Path(args.servers).read_text())
-    else:
-        servers = rv.start_vt_servers(gpus, out_dir / 'work', out_dir) if args.v5 and gpus else {}
-        args.vt_servers = {g: url for g, (url, _) in servers.items()}
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    try:
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futs = {pool.submit(run_one, questions[i - 1], i, args, out_dir, lock, preds_path, gpu_slots): i
-                    for i in todo}
-            for f in as_completed(futs):
-                i = futs[f]
-                try:
-                    r = f.result()
-                    mark = 'ERROR' if r['error'] else ('RIGHT' if r['correct'] else 'wrong')
-                    print(f"[q{i}] {mark} {r['wall_seconds']}s: {r['prediction']!r} (gold {r['answer']!r})"
-                          + (f" first {r['first_answer']!r}" if r['reconciled'] else '')
-                          + (f" ERROR {r['error'][:200]}" if r['error'] else ''), flush=True)
-                except Exception as e:
-                    print(f'[q{i}] RUNNER ERROR {type(e).__name__}: {e}', flush=True)
-    finally:
-        for _, proc in servers.values():
-            proc.terminate()
-    rows = {}
-    for line in preds_path.read_text().splitlines() if preds_path.exists() else []:
-        r = json.loads(line)
-        if r['index'] in picked:
-            rows[r['index']] = r
-    print(f'{args.name}: {sum(bool(r["correct"]) for r in rows.values())}/{len(rows)} correct; '
-          f'{sum(1 for r in rows.values() if r["error"])} errors', flush=True)
-
+    import types
+    return types.SimpleNamespace(args=args, questions=questions, picked=picked, todo=todo, out_dir=out_dir,
+                                 preds_path=preds_path)
 
 if __name__ == '__main__':
     main()
