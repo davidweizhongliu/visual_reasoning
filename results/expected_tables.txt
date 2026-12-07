@@ -1,7 +1,4 @@
 ##### scripts/analysis/main_results.py (Tables 1 and 3, Sec. 5.1-5.2, per-model tests)
-Downloading numpy (16.0MiB)
- Downloaded numpy
-Installed 1 package in 25ms
 === Video-Index 1.1 (144 questions per model) ===
 DeepSeek-V4.1-Flash-1017   base  33 ours  38  discordant 16/11  McNemar p=0.442   perception 7/33 -> 12/33
 Gemini 3.6 Flash           base  43 ours  44  discordant 19/18  McNemar p=1.000   perception 8/33 -> 11/33
