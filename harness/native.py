@@ -40,7 +40,7 @@ SAMPLES = Path('/mnt/video/visual_reasoning/scripts/evaluation/frozen_samples')
 # resends the whole history, images included, every turn) fail with "fetch failed" inside streamWithRetries, or the CLI
 # runs out of memory first (Node heap OOM, exit 134; "Invalid string length"). They count as no answer, a cost of the
 # harness, and a resume does not retry them (NATIVE_RETRY_OVERSIZE=1 retries them anyway).
-OVERSIZE = re.compile(r'streamWithRetries|reamWithRetries|exit 134|Invalid string length')
+OVERSIZE = re.compile(r'streamWithRetries|reamWithRetries|exit 134|Invalid string length|input token count exceeds')   # 2026-12-06: + Gemini context overflow (user ruling: wrong, not rerun)
 
 
 def key_rejected(out_dir, index):
@@ -679,8 +679,9 @@ def _claim(out_dir, idx, preds_path):
         return False
     for line in preds_path.read_text().splitlines() if preds_path.exists() else []:
         r = json.loads(line)
-        if r['index'] == idx and not r.get('error') and r.get('prediction'):
-            return False                            # answered by another process meanwhile
+        if r['index'] == idx and ((not r.get('error') and r.get('prediction')) or
+                                  (r.get('error') and OVERSIZE.search(str(r['error'])))):
+            return False                            # answered (or final oversize, 2026-12-06) by another process meanwhile
     return True
 
 
@@ -789,6 +790,15 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         letter, sid3 = answer_of(args_local, out3, workspace)
         sid = sid3 or sid
         resumed_for_answer = bool(letter)
+    if args.agent == 'gemini' and not letter and not error:
+        # 2026-12-06 (user ruling + audit): a Gemini session (incl. the resume turn) that ended on an API error used to be
+        # written as a no-answer row with error None. Now: context overflow -> oversize error (final, counted wrong, not
+        # rerun; matches OVERSIZE); any other API error (429, fetch failed, empty error) -> 'agent API error' (rerun).
+        res = [e for o in outs for e in events(o) if e.get('type') == 'result']
+        if res and res[-1].get('status') == 'error':
+            msg = str((res[-1].get('error') or {}).get('message', ''))
+            error = (('oversize: input token count exceeds the limit: ' + msg[:300]) if 'input token count exceeds' in msg else
+                     ('agent API error: ' + (msg[:300] or 'Gemini CLI result status error, no message')))
     first_answer, reconciled = letter, None
     if args.v5 and not args.no_check and letter and sid and not timed_out:
         (trace / 'session.jsonl').write_text(to_session(args, outs, workspace))
