@@ -110,6 +110,10 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
              HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
+    # the Hugging Face cache on the volume holds the same dataset snapshots (Video-Index gold answers): hide those too
+    # (2026-12-05; the HF_HOME used on this VM is /mnt/video/cache/huggingface)
+    for hf in {Path('/mnt/video/cache/huggingface'), Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))}:
+        hide += sorted((hf / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
     if os.environ.get('VT_OBSERVATION') == 'overlay':
         # Sealed overlay arm: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
