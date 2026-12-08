@@ -19,7 +19,8 @@ out=results/tables.txt
 : > "$out"
 for s in final_tables:"Results tables, docs/REBUTTAL_RESULTS_20261207.md" \
          significance:"Significance tests, docs/REBUTTAL_SIGNIFICANCE_20261207.md" \
-         tasks:"Table 2, YT numeric net wins per task, Text vs Bare" session_time:"Session time, Text vs Bare"; do
+         tasks:"Table 2, YT numeric net wins per task, Text vs Bare" session_time:"Session time, Text vs Bare" \
+         vision_split:"Text vs Overlay where Bare fails, docs/preregistration/preregistration_vision_20261207.locked.md"; do
   name=${s%%:*}; what=${s#*:}
   echo "##### scripts/analysis/$name.py ($what)" | tee -a "$out"
   "${PY[@]}" "scripts/analysis/$name.py" >> "$out" 2>&1

@@ -237,3 +237,35 @@ Sol          444        1.29x         1.29x
 Argon        300        0.62x         0.59x
 All         1044        1.25x         0.86x
 
+##### scripts/analysis/vision_split.py (Text vs Overlay where Bare fails, docs/preregistration/preregistration_vision_20261207.locked.md)
+=== Primary and secondary: all 444, exact correctness ===
+Text share of discordant pairs (Text right, Overlay wrong) among Bare-wrong vs Bare-right questions
+DeepSeek  Bare-wrong  55.6% (35/63)   Bare-right  59.1% (26/44)   difference  -3.5 pts   direction against H   Fisher p=0.843 Holm p=1.000
+Sol       Bare-wrong  54.2% (13/24)   Bare-right  57.9% (11/19)   difference  -3.7 pts   direction against H   Fisher p=1.000 Holm p=1.000
+Argon     Bare-wrong  25.0% (11/44)   Bare-right  48.1% (26/54)   difference -23.1 pts   direction against H   Fisher p=0.022 Holm p=0.067
+Pooled (stratified by model): Mantel-Haenszel common odds ratio 0.62 (>1 = Text wins more where Bare is wrong); exact conditional permutation p=0.0901 (two-sided, 100,000 permutations, seed 0)
+H supported (pre-registered rule: p < 0.05 and odds ratio > 1): no
+Counts [Bare-wrong & Text won, Bare-wrong & Overlay won, Bare-right & Text won, Bare-right & Overlay won]: DeepSeek [35, 28, 26, 18], Sol [13, 11, 11, 8], Argon [11, 33, 26, 28]
+
+=== Descriptive: VSTAT only (300), exact ===
+Text share of discordant pairs (Text right, Overlay wrong) among Bare-wrong vs Bare-right questions
+DeepSeek  Bare-wrong  57.1% (24/42)   Bare-right  59.4% (19/32)   difference  -2.2 pts   direction against H
+Sol       Bare-wrong  66.7% (8/12)   Bare-right  70.0% (7/10)   difference  -3.3 pts   direction against H
+Argon     Bare-wrong  27.6% (8/29)   Bare-right  45.0% (18/40)   difference -17.4 pts   direction against H
+Counts [Bare-wrong & Text won, Bare-wrong & Overlay won, Bare-right & Text won, Bare-right & Overlay won]: DeepSeek [24, 18, 19, 13], Sol [8, 4, 7, 3], Argon [8, 21, 18, 22]
+
+=== Descriptive: VI only (144), exact ===
+Text share of discordant pairs (Text right, Overlay wrong) among Bare-wrong vs Bare-right questions
+DeepSeek  Bare-wrong  52.4% (11/21)   Bare-right  58.3% (7/12)   difference  -6.0 pts   direction against H
+Sol       Bare-wrong  41.7% (5/12)   Bare-right  44.4% (4/9)   difference  -2.8 pts   direction against H
+Argon     Bare-wrong  20.0% (3/15)   Bare-right  57.1% (8/14)   difference -37.1 pts   direction against H
+Counts [Bare-wrong & Text won, Bare-wrong & Overlay won, Bare-right & Text won, Bare-right & Overlay won]: DeepSeek [11, 10, 7, 5], Sol [5, 7, 4, 5], Argon [3, 12, 8, 6]
+
+=== Descriptive: all 444, winner by MRA on numeric questions (Bare group by exact, as fixed) ===
+Text share of discordant pairs (Text right, Overlay wrong) among Bare-wrong vs Bare-right questions
+DeepSeek  Bare-wrong  51.2% (42/82)   Bare-right  58.7% (27/46)   difference  -7.5 pts   direction against H
+Sol       Bare-wrong  60.7% (17/28)   Bare-right  57.9% (11/19)   difference  +2.8 pts   direction as H
+Argon     Bare-wrong  30.9% (17/55)   Bare-right  49.1% (28/57)   difference -18.2 pts   direction against H
+Counts [Bare-wrong & Text won, Bare-wrong & Overlay won, Bare-right & Text won, Bare-right & Overlay won]: DeepSeek [42, 40, 27, 19], Sol [17, 11, 11, 8], Argon [17, 38, 28, 29]
+
+
