@@ -133,6 +133,9 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     """bwrap around cmd: own PID namespace, hidden answers/secrets/other runs, only this workspace's sessions.
     Never hides this repository itself: dsh reads its configuration from it."""
     b = ['bwrap', '--dev-bind', '/', '/', '--proc', '/proc', '--unshare-pid', '--die-with-parent']
+    # 2026-12-06: a private /tmp per agent (DeepSeek's planners left downloads in /tmp). The Gemini/Codex runs of
+    # 2026-12-05..07 ran before this applied to them: their agents and planners shared the machine's /tmp.
+    b += ['--tmpfs', '/tmp']
     repo = HERE.parent
     hf_home = Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))
     hide = [args.dataset.resolve(), args.runs.resolve(), HOME / '.secrets', HOME / '.git-credentials', HOME / '.ssh',
@@ -150,6 +153,8 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     for hf in {Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))}:
         hide += sorted((hf / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
+    # 2026-12-06 leak audit: a planner tried to read a plans file through git history (`git show HEAD:...`)
+    hide += [repo / '.git']
     if os.environ.get('VT_OBSERVATION') == 'overlay' or TOOLS == 'models':
         # Sealed arms. Overlays: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
         # server, which draws the overlays. Flat tools: the agent reaches the models only through the flat commands
@@ -181,6 +186,13 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
     b += ['--tmpfs', str(dsh_home / 'sessions'), '--bind', str(mine), str(mine), '--tmpfs', str(dsh_home / 'storages')]
     for target, src in getattr(args, 'agent_mounts', None) or []:   # --slurm: agent_remote's files over the real ones
         b += ['--ro-bind', str(src), str(target)]
+    if os.environ.get('VT_NET_ISOLATE') == '1':
+        # 2026-12-06: no internet for agents (used for DeepSeek's video-plan reruns). The sandbox runs in the systemd
+        # user slice vtagentds.slice, whose cgroup may only reach loopback (iptables, archive/runs/_agent_netblock.sh);
+        # the model API goes through an allowlisting proxy (archive/runs/_agent_egress_proxy.py; agent_env sets
+        # HTTPS_PROXY). Fails closed: outside traffic is rejected.
+        return (['systemd-run', '--user', '--scope', '--quiet', '--slice=vtagentds.slice', '--']
+                + b + ['--chdir', str(workspace), '--'] + cmd)
     return b + ['--chdir', str(workspace), '--'] + cmd
 
 
@@ -241,6 +253,11 @@ def agent_env(args, dsh_home, bin_dirs, gpu=None):
         env.pop(k, None)
     for k in [k for k in env if k.startswith('VT_SLURM')]:   # the runner's job settings (config.yaml slurm:), not the agent's
         env.pop(k)
+    if os.environ.get('VT_NET_ISOLATE') == '1':   # 2026-12-06: model API only via the allowlisting proxy; npm from cache
+        px = os.environ.get('VT_EGRESS_PROXY', 'http://127.0.0.1:47950')
+        env.update(HTTPS_PROXY=px, https_proxy=px, HTTP_PROXY=px, http_proxy=px, NO_PROXY='127.0.0.1,localhost',
+                   no_proxy='127.0.0.1,localhost', NODE_USE_ENV_PROXY='1', npm_config_offline='true',
+                   XDG_RUNTIME_DIR=os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
     return env
 
 
@@ -400,6 +417,7 @@ SPEECH_OVERVIEW = False              # set by --speech-overview
 _OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
 TOOLS = 'vt'                         # set by --tools (run_eval.py, native.py): 'models' = the flat-tools ablation
 PLAN_FROM = 'the question alone'     # what the plan was made from, as event.txt tells the agent (--plan)
+PLAN_FROM_AGENT = 'the question and a look at the video'   # --plan agent (the wording DeepSeek's video-plan runs used)
 SLURM = False                        # set by --slurm: the overview's passes run in the SLURM job too
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline
 
@@ -471,83 +489,86 @@ def question_plan(question, route):
     return plan
 
 
-PLAN_FRAMES = 8
-PLAN_PROMPT_VIDEO = PLAN_PROMPT.replace(
+# --plan agent (the planning ablation, DeepSeek; ablation-observation df41bd0): the plan is written by a dsh agent
+# that may watch the video. Same PLAN_PROMPT; only the instruction sentence differs.
+PLAN_AGENT_PROMPT = (PLAN_PROMPT.replace(
     'From the question text alone, reply with JSON only:',
-    f'From the question and these {PLAN_FRAMES} frames of the video (evenly spaced, each labelled with its time), '
-    'reply with JSON only:')
-assert PLAN_PROMPT_VIDEO != PLAN_PROMPT
+    'You may watch the video ./{video} as much as you need first: extract frames, clips or contact sheets with '
+    'ffmpeg or Python and open them with read_image. Then end your reply with the plan as JSON only, on the last '
+    'lines, in this form:'))          # then the question and the environment line (no str.format: JSON braces)
 
 
-def _plan_frames(video, workspace, server=None):
-    """PLAN_FRAMES evenly spaced frames of the video (JPEG, at most 512 px wide) as [(time_s, bytes)]. With --slurm
-    (the server's /health says serve_all) they are decoded in the job."""
-    sys.path.insert(0, str(HERE / 'agent_remote'))
-    import remote
-    use_server = bool(server) and remote.serve_all(server)
+def _plan_from_text(text):
+    """The plan JSON in a reply (the last {...} block), normalised as question_plan does; None if there is none."""
+    blocks = re.findall(r'\{(?:[^{}]|\{[^{}]*\})*\}', text or '', re.S)
+    for b in reversed(blocks):
+        try:
+            j = json.loads(b)
+        except ValueError:
+            continue
+        if not isinstance(j, dict) or 'things' not in j:
+            continue
+        things = []
+        for t in (j.get('things') or [])[:3]:
+            name = str(t.get('name', '')).strip()[:30] if isinstance(t, dict) else ''
+            if name:
+                things.append(dict(name=name, tracked=bool(t.get('tracked')), handled=bool(t.get('handled'))))
+        return dict(things=things, **{k: str(j.get(k, '') or '').strip()[:90] for k in ('event', 'subject', 'contact')},
+                    **{k: bool(j.get(k)) for k in ('read', 'motion')})
+    return None
 
-    def run(prog, args):
-        if use_server:
+
+def agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu, timeout=None):   # 2026-12-06: 900 s planner cap removed (user: no time limits; rerun of the 49 cut planners)
+    """The plan ablation: the same plan as question_plan, made by a dsh agent that can watch the video (its own shell
+    with ffmpeg/OpenCV and read_image; no vt, never the answer) in a sandboxed workspace of its own. Resumed once if it
+    ends without the JSON; {} (the question-independent overview) if it still has none. Trace in <trace>/plan/."""
+    ws = out_dir / 'work' / (tag + '_plan')
+    ptrace = trace / 'plan'
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.mkdir(parents=True)
+    ptrace.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, ws / src.name)
+    except OSError:
+        shutil.copy2(src, ws / src.name)
+    env_text = (AGENT_DIR / 'prompt_environment.txt').read_text().strip()
+    prompt = PLAN_AGENT_PROMPT.replace('{video}', src.name) + q['question'] + '\n\n' + env_text
+    (ptrace / 'prompt.txt').write_text(prompt)
+    base = ['npx', '-y', DSH_PACKAGE, '--profile', 'headless', '--patch', str(AGENT_DIR / 'dsh_noweb.yml')]
+    if args.route in ROUTE_PATCH:
+        base += ['--patch', str(AGENT_DIR / ROUTE_PATCH[args.route])]
+    env = agent_env(args, dsh_home, [d for d in bin_dirs if d.name not in ('bin', 'bin_sealed')], gpu)
+    env.pop('VT_SERVER', None)
+    started = time.monotonic()
+
+    def call(cmd, name):
+        left = max(120, timeout - (time.monotonic() - started)) if timeout else None
+        with open(ptrace / f'stderr{name}.txt', 'w') as err:
+            proc = subprocess.Popen(sandbox_cmd(cmd, ws, args, dsh_home), cwd=ws, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
+            killer = threading.Timer(left, lambda: os.killpg(proc.pid, signal.SIGKILL)) if left else None
+            if killer:
+                killer.start()
             try:
-                return remote.call(['_exec', prog] + args, cwd=str(workspace), server=server,
-                                   on_signal='raise').get('stdout', '')
-            except remote.Refused:
-                pass
-        return subprocess.run([prog] + args, cwd=workspace, capture_output=True, text=True, timeout=300).stdout
-    folder = workspace / '.plan_frames'
-    folder.mkdir(exist_ok=True)
-    try:
-        dur = float(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
-                                    video.name]).strip() or 0)
-        frames = []
-        for k in range(PLAN_FRAMES):
-            t = dur * (k + 0.5) / PLAN_FRAMES
-            name = f'.plan_frames/f{k}.jpg'
-            run('ffmpeg', ['-v', 'error', '-y', '-ss', f'{t:.3f}', '-i', video.name, '-frames:v', '1',
-                           '-vf', 'scale=min(512\\,iw):-2', '-q:v', '4', name])
-            if (workspace / name).exists():
-                frames.append((t, (workspace / name).read_bytes()))
-        return frames
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+                out, _ = proc.communicate()
+            finally:
+                if killer:
+                    killer.cancel()
+        (ptrace / f'stdout{name}.txt').write_text(out or '')
+        return out or ''
 
-
-def question_plan_video(question, route, video, workspace, server=None):
-    """Planning ablation (--plan video): the same plan as question_plan, made from the question and PLAN_FRAMES
-    evenly spaced frames instead of the question alone. Cached by prompt, question and video file."""
-    import base64
-    import hashlib
-    path = CACHE_DIR / 'question_plan_video.json'
-    st = video.stat()
-    key = hashlib.sha1(f'{PLAN_PROMPT_VIDEO}{question}\0{video.name}\0{st.st_size}'.encode()).hexdigest()
-    with _plan_lock:
-        cache = json.loads(path.read_text()) if path.exists() else {}
-    if key in cache:
-        return cache[key]
-    if route not in THINGS_API:
-        return {}
-    frames = _plan_frames(video, workspace, server)
-    if not frames:
-        return {}                                      # not cached: the next run tries again
-    content = [{'type': 'text', 'text': PLAN_PROMPT_VIDEO + question}]
-    for t, data in frames:
-        content += [{'type': 'text', 'text': f't = {t:.1f} s'},
-                    {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(data).decode()}}]
-    url, envkey, model = THINGS_API[route]
-    body = json.dumps(dict(model=model, messages=[{'role': 'user', 'content': content}], max_tokens=3000)).encode()
-    try:
-        req = urllib.request.Request(url, data=body, headers={'Authorization': 'Bearer ' + os.environ[envkey],
-                                                              'Content-Type': 'application/json'})
-        text = json.load(urllib.request.urlopen(req, timeout=180))['choices'][0]['message']['content']
-        plan = _parse_plan(text)
-    except Exception:
-        return {}
-    with _plan_lock:
-        cache = json.loads(path.read_text()) if path.exists() else {}
-        cache[key] = plan
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
-    return plan
+    plan = _plan_from_text(call(base + [prompt], ''))
+    if plan is None:
+        sid = newest_session_id(dsh_home, ws)
+        if sid:
+            plan = _plan_from_text(call(base + ['--session-id', sid, 'You stopped without the plan. Reply now with the '
+                                                'plan as JSON only, in the form given above.'], '_resume'))
+    copy_session(dsh_home, ws, ptrace)
+    shutil.rmtree(ws, ignore_errors=True)
+    (ptrace / 'plan.json').write_text(json.dumps(dict(plan=plan, seconds=round(time.monotonic() - started, 1)),
+                                                 ensure_ascii=False, indent=1))
+    return plan or {}
 
 
 def _module_deps(name, seen=None):
@@ -937,8 +958,9 @@ def _run_one(q, idx, args, out_dir, dsh_home, bin_dirs, extras, lock, preds_path
         _vt_until_done([str(HERE / 'bin' / 'vt')], ['index', 'build', video.name], workspace,
                        dict(os.environ, VT_SERVER=server), tries=200)
     if args.overview:
-        plan = ((question_plan_video(q['question'], args.route, video, workspace, server) if args.plan == 'video'
-                 else question_plan(q['question'], args.route)) if args.origins else {})
+        plan = ({} if not args.origins else
+                agent_plan(q, src, args, out_dir, tag, trace, dsh_home, bin_dirs, gpu) if args.plan == 'agent' else
+                question_plan(q['question'], args.route))
         extras = extras + [prepare_overview(video, workspace, trace, plan, server)]
     prompt = build_prompt(q, src.name, extras)
     (trace / 'prompt.txt').write_text(prompt)
@@ -1229,9 +1251,12 @@ def main():
     p.add_argument('--origins', action='store_true',
                    help='with --overview: put a first-appearance table for up to 3 things named in the question '
                         '(picked by a text-only call on the question) in ./overview/origins.txt')
-    p.add_argument('--plan', choices=['text', 'video'], default='text',
-                   help='with --origins: what the plan is made from: text = the question alone (Perception-as-Text); '
-                        'video = the question and evenly spaced frames (planning ablation).')
+    p.add_argument('--plan', choices=['text', 'agent'], default='text',
+                   help='with --origins: what the plan is made from: text = the question alone, one text-only call '
+                        '(Perception-as-Text); agent = a dsh agent that may watch the video first (own shell, frames '
+                        'and contact sheets, read_image; no vt; the planning ablation)')
+    p.add_argument('--plan-agent', dest='plan', action='store_const', const='agent',
+                   help='the same as --plan agent (the flag the reported runs used)')
     p.add_argument('--reconcile', action='store_true',
                    help='with --vtools: after the answer, resume the session with every measurement its vt calls '
                         'returned and ask it to reconcile its answer with them (final answer = the reconciled one)')
@@ -1259,6 +1284,8 @@ def main():
     args = p.parse_args()
     if args.tools == 'models' and args.observation == 'overlay':
         p.error('--tools models and --observation overlay are separate ablations; use one of them')
+    if args.plan == 'agent' and not args.origins:
+        p.error('--plan agent needs --origins (the plan is only made with --origins)')
     if args.observation == 'overlay':
         os.environ['VT_OBSERVATION'] = 'overlay'          # before the GPU servers and agents start: both inherit it
     else:
@@ -1317,8 +1344,8 @@ def main():
         extras.append((HERE / ('prompt_tools.txt' if args.tools == 'models' else 'prompt_vtools.txt')).read_text().strip())
         if args.speech_overview:
             globals()['SPEECH_OVERVIEW'] = True
-        if args.plan == 'video':
-            globals()['PLAN_FROM'] = f'the question and {PLAN_FRAMES} frames of the video'
+        if args.plan == 'agent':
+            globals()['PLAN_FROM'] = PLAN_FROM_AGENT
         if args.slurm:
             globals()['SLURM'] = True
         if args.slurm:
@@ -1345,7 +1372,7 @@ def main():
     if args.overview and not args.vtools:
         sys.exit('--overview needs --vtools')
     json.dump(dict(dataset=str(args.dataset), picked=picked, vtools=args.vtools, overview=args.overview,
-                   reconcile=args.reconcile, origins=args.origins, plan=args.plan if args.origins else None,
+                   reconcile=args.reconcile, origins=args.origins, plan=args.plan if args.origins else None, plan_agent=args.origins and args.plan == 'agent',
                    route=args.route, slurm=args.slurm,
                    model=os.environ.get('VR_LLM_MODEL', DEFAULT_MODEL[args.route]), agent=DSH_PACKAGE, timeout=args.timeout,
                    whisper=not args.no_whisper, samples=args.samples, speech_overview=args.speech_overview,
@@ -1361,6 +1388,11 @@ def main():
         import vt_slurm
         servers = vt_slurm.start(out_dir / 'work', out_dir, int(os.environ.get('VT_SLURM_GPUS', '1')), args.name)
     gpus = list(servers) if servers else visible_gpus()
+    # VT_SERVERS_PER_GPU (2026-11-25): a vt server runs one job at a time and leaves its GPU partly idle, so several
+    # servers per GPU raise throughput; slot "0.1" = second server on GPU 0. Scheduling only; results unchanged.
+    k = int(os.environ.get('VT_SERVERS_PER_GPU', '1'))
+    if k > 1 and not servers:
+        gpus = [f'{g}.{j}' for j in range(k) for g in gpus]
     gpu_slots = None
     if gpus:                                      # workers spread round-robin: 8 workers on 2 GPUs = 4 per GPU
         gpu_slots = queue.Queue()
