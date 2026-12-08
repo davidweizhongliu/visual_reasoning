@@ -9,7 +9,7 @@ included). Baselines are exactly those of Table 1.
 Correction (2026-11-19): the submitted paper's Table 4 (1,267 / 2,285 questions; 48.6 -> 53.8 and 65.6 -> 65.7;
 191 fixed / 125 broken, 188 / 187) paired Gemini 4 Hydrogen's Video-Index questions with an earlier baseline run
 (vi144_native_hydrogen_bare, Gemini CLI 0.57, 51/144) instead of Table 1's (vi144_native_hydrogen_bare064, 68/144).
-With Table 1's baselines: used vt 50.2 -> 53.9 (180 fixed / 133 broken), no vt 65.5 -> 65.7 (190 / 185).
+With Table 1's baselines: used vt 50.2 -> 53.9 (180 fixed / 133 broken), no vt 65.5 -> 65.6 (188 / 185).
 
 Significance: exact McNemar on the discordant pairs (descriptive: pairs share questions across models), and a
 question-clustered sign-flip test (each question's paired differences, summed over models, flipped together); the gap

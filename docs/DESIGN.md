@@ -19,7 +19,7 @@ One run = one model, one arm, one question set. For each question the runner:
 4. **Consistency check**: the session is resumed with every measurement the agent received and the overview images
    it never opened, and asked to keep or revise its answer. The answer after this turn is scored; the one before it
    is kept as `first_answer` in `predictions.jsonl`. A session that ended without an answer is resumed once to ask for
-   one (`resumed_for_answer`).
+   one (`resumed_for_answer`). What the turn changed and why later runs skip it (`--no-check`): [CHECK_TURN.md](CHECK_TURN.md).
 5. **Records** the row (`runs/<name>/predictions.jsonl`), the full session (`traces/qNNNN/`) and the configuration with
    a hash of the harness source (`run.json`).
 
@@ -44,6 +44,7 @@ settings, plus a shell with ffmpeg and Python (OpenCV, NumPy, local Whisper).
 | Baseline | no flags | no `--v5` |
 | Perception-as-Text | `--vtools --overview --origins --reconcile --speech-overview` | `--v5` |
 | Overlays (Table 5) | the above `--observation overlay` | `--v5 --observation overlay` |
+| Overlays, rebuttal runs | — | `--v5 --observation overlay --no-check` (branch `native-overlay`) |
 
 **Overlays** (`harness/vtools/observe.py`): every measured value is removed from the text the agent receives (`vt`
 outputs and overview files) and drawn on frames instead. The arm is sealed: the agent's `vt` is a standard-library

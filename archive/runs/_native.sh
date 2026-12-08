@@ -19,6 +19,7 @@ export VT_RUNS=/mnt/video/visual_reasoning/runs VT_DSH_HOME=/mnt/video/dsh_home
 export VT_NATIVE_CLI=${VT_NATIVE_CLI:-/mnt/video/native_cli} VT_LB_PROMPTS=${VT_LB_PROMPTS:-/mnt/video/vtdev/lbprompts}   # this VM's layout (defaults: native_cli/, datasets/lbprompts/)
 export VT_SECRETS_DIR=${VT_SECRETS_DIR:-/mnt/video/vtdev/secrets:/mnt/video/cache/huggingface/token:/mnt/video/cache/huggingface/stored_tokens}   # this VM: credentials on the volume
 export VT_SANDBOX_HIDE=/mnt/video/dsh_home:/mnt/video/vtdev:/mnt/video/visual_reasoning/datasets:/mnt/video/vr_ablation:/home/ubuntu/.cache/huggingface/hub/datasets--Video-Index--Video-Index-v1-1:/home/ubuntu/.cache/huggingface/hub/datasets--dl3533--vt-harness-runs
+[[ -n "${VT_SANDBOX_HIDE_EXTRA:-}" ]] && export VT_SANDBOX_HIDE="$VT_SANDBOX_HIDE:$VT_SANDBOX_HIDE_EXTRA"   # 2026-12-05: e.g. cached plan files
 cd /mnt/video/vr_native/harness
 flags=(--agent "$AGENT" --model "$MODEL" --name "$NAME" --workers "${WORKERS:-4}" --runs "$VT_RUNS" --timeout "${TIMEOUT:-0}")
 [[ "${V5:-0}" == 1 ]] && flags+=(--v5)

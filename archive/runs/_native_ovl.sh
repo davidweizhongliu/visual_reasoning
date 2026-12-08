@@ -15,13 +15,17 @@ export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM
 export OPENCV_FOR_THREADS_NUM=${OPENCV_FOR_THREADS_NUM:-4} OPENCV_FFMPEG_CAPTURE_OPTIONS=${OPENCV_FFMPEG_CAPTURE_OPTIONS:-threads;4}
 source ~/.secrets/kaggle.env
 source ~/.secrets/deepseek.env                       # only for question plans not yet cached (text-only, cheap)
+# 2026-11-25: NATIVE_CODEX_ROUTE=openrouter runs Codex models through OpenRouter (native.py), with its own key
+[[ "${NATIVE_CODEX_ROUTE:-}" == openrouter ]] && source ~/.secrets/openrouter.env
 export VT_RUNS=/mnt/video/visual_reasoning/runs VT_DSH_HOME=/mnt/video/dsh_home
 export VT_NATIVE_CLI=${VT_NATIVE_CLI:-/mnt/video/native_cli} VT_LB_PROMPTS=${VT_LB_PROMPTS:-/mnt/video/vtdev/lbprompts}   # this VM's layout (defaults: native_cli/, datasets/lbprompts/)
 export VT_SECRETS_DIR=${VT_SECRETS_DIR:-/mnt/video/vtdev/secrets:/mnt/video/cache/huggingface/token:/mnt/video/cache/huggingface/stored_tokens}   # this VM: credentials on the volume
 export VT_SANDBOX_HIDE=/mnt/video/dsh_home:/mnt/video/vtdev:/mnt/video/visual_reasoning/datasets:/mnt/video/vr_ablation:/home/ubuntu/.cache/huggingface/hub/datasets--Video-Index--Video-Index-v1-1:/home/ubuntu/.cache/huggingface/hub/datasets--dl3533--vt-harness-runs
+[[ -n "${VT_SANDBOX_HIDE_EXTRA:-}" ]] && export VT_SANDBOX_HIDE="$VT_SANDBOX_HIDE:$VT_SANDBOX_HIDE_EXTRA"   # 2026-12-05: e.g. cached plan files
 cd /mnt/video/vr_native_ovl/harness
 flags=(--observation overlay --agent "$AGENT" --model "$MODEL" --name "$NAME" --workers "${WORKERS:-4}" --runs "$VT_RUNS" --timeout "${TIMEOUT:-0}")
 [[ "${NO_OVERVIEW:-0}" == 1 ]] && flags+=(--no-overview)
 [[ "${NUDGE:-0}" == 1 ]] && flags+=(--nudge)
+[[ "${NO_CHECK:-0}" == 1 ]] && flags+=(--no-check)   # 2026-11-25: skip the consistency check turn (cost)
 V5=1; flags+=(--v5)   # overlay arm: always v5, own vt servers (never --servers)
 .venv/bin/python native.py "${flags[@]}" "$@" 2>&1 | tee -a "$VT_RUNS/$NAME.log"
