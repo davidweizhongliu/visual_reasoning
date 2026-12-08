@@ -9,7 +9,7 @@ repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 command -v uv >/dev/null || { echo "missing: uv (curl -LsSf https://astral.sh/uv/install.sh | sh)"; exit 2; }
 [[ -d runs ]] && [[ -f datasets/video_index_v1_1/index_map.json ]] || { echo "run: bash harness/download.sh tables"; exit 2; }
-PY=(uv run --no-project --python 3.12 --with numpy==2.5.4 python)
+PY=(uv run --quiet --no-project --python 3.12 --with numpy==2.5.4 python)   # --quiet: uv's own messages (install times) would otherwise land in the output
 mkdir -p results
 out=results/tables.txt
 : > "$out"

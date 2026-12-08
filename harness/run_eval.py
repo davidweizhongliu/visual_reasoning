@@ -1282,7 +1282,9 @@ def main():
             if not r.get('error'):
                 done.add((r['index'], r.get('sample', 1)))
     todo = [(i, k) for k in range(1, args.samples + 1) for i in picked if (i, k) not in done]
-    dsh_home = Path(os.environ.get('VT_DSH_HOME', HOME / '.dsh_home'))
+    # resolved: the sandbox binds this path, and a symlinked home (e.g. ~/.dsh_home -> a data disk) would point
+    # outside it, so dsh could not create its session folder
+    dsh_home = Path(os.environ.get('VT_DSH_HOME', HOME / '.dsh_home')).expanduser().resolve()
     bin_dirs = []
     agent_py = Path(os.environ.get('VT_AGENT_PYTHON', HERE / 'agent-env' / 'bin' / 'python'))
     if agent_py.exists():                         # the agent's own python3 (numpy, OpenCV, Pillow, faster-whisper)

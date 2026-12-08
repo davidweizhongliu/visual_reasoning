@@ -65,8 +65,14 @@ SAMPLES = REPO / 'scripts' / 'evaluation' / 'frozen_samples'
 
 
 def python():
-    venv = HERE / '.venv' / 'bin' / 'python'
-    return str(venv) if venv.exists() else sys.executable
+    """The harness environment's Python, which the runners and score.py need (Pillow, NumPy). Not the system Python:
+    without the environment a run would fail partway, e.g. a Gemini run at its first overview."""
+    return str(HERE / '.venv' / 'bin' / 'python')
+
+
+def need_install():
+    if not Path(python()).exists():
+        sys.exit(f'{python()} not found: run ./install.sh first (it builds the harness environment)')
 
 
 def build(args, cfg):
@@ -140,6 +146,7 @@ def cmd_run(args):
     print(f'cd harness && {shown + " " if shown else ""}{shlex.join(cmd)}')
     if args.dry_run:
         return
+    need_install()
     runs.mkdir(parents=True, exist_ok=True)
     seed_plans(runs)
     log = open(runs / f'{name}.log', 'a')
@@ -169,6 +176,7 @@ def cmd_score(args):
     config.apply()
     runs = Path(os.environ.get('VT_RUNS', REPO / 'runs'))
     target = args.run if os.path.isdir(args.run) else str(runs / args.run)
+    need_install()
     sys.exit(subprocess.call([python(), str(HERE / 'score.py'), target]))
 
 
