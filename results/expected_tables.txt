@@ -1,173 +1,239 @@
-##### scripts/analysis/main_results.py (Tables 1 and 3, Sec. 5.1-5.2, per-model tests)
-=== Video-Index 1.1 (144 questions per model) ===
-DeepSeek-V4.1-Flash-1017   base  33 ours  38  discordant 16/11  McNemar p=0.442   perception 7/33 -> 12/33
-Gemini 3.6 Flash           base  43 ours  44  discordant 19/18  McNemar p=1.000   perception 8/33 -> 11/33
-Gemini 3.8 Flash           base  54 ours  54  discordant 13/13  McNemar p=1.000   perception 10/33 -> 13/33
-Gemini 4 Argon             base  59 ours  70  discordant 26/15  McNemar p=0.117   perception 13/33 -> 13/33
-Gemini 4 Carbon            base  82 ours  78  discordant 13/17  McNemar p=0.585   perception 18/33 -> 19/33
-Gemini 4 Hydrogen          base  68 ours  65  discordant 15/18  McNemar p=0.728   perception 15/33 -> 13/33
-GPT-6.1 Sol                base  59 ours  60  discordant 16/15  McNemar p=1.000   perception 12/33 -> 17/33
-GPT-6.1 Terra              base  62 ours  57  discordant 14/19  McNemar p=0.487   perception 14/33 -> 14/33
-Table 3 (pooled over the eight models; McNemar pools model x question pairs, descriptive):
-  all                      n=144  base 39.9  ours 40.5  diff +0.5 pts [-2.2, +3.3]  discordant 132/126  McNemar p=0.756
-  Perception               n= 33  base 36.7  ours 42.4  diff +5.7 pts [-0.3, +11.6]  discordant 40/25  McNemar p=0.082
-  Temporal                 n= 35  base 37.9  ours 38.9  diff +1.1 pts [-4.6, +6.7]  discordant 34/31  McNemar p=0.804
-  Spatial and physical     n= 39  base 35.9  ours 34.9  diff -1.0 pts [-6.0, +4.1]  discordant 31/34  McNemar p=0.804
-  Reasoning and knowledge  n= 37  base 49.0  ours 45.9  diff -3.0 pts [-8.3, +2.2]  discordant 27/36  McNemar p=0.314
-question-clustered bootstrap, all: +0.52 pts [-2.7, +3.8]
-perception gain vs zero, question-level sign-flip p=0.202
-perception minus other labels: +6.7 pts, label-permutation p=0.096
-leave-one-model-out (perception minus others): deepseek +5.5, gem36flash +6.1, gem38flash +6.0, argon +9.1, carbon +6.6, hydrogen +8.4, gpt61sol +5.0, gpt61terra +7.0
-perception without Sol and DeepSeek: 39.4 -> 41.9
+##### scripts/analysis/final_tables.py (Results tables, docs/REBUTTAL_RESULTS_20261207.md)
+### DeepSeek V4.1 Flash (dsh)
 
-=== VSTAT YouTube numeric (100 questions) ===
-DeepSeek-V4.1-Flash-1017   exact 30 -> 40  discordant 20/10  p=0.099   MRA 43.7 -> 51.7
-Gemini 3.6 Flash           exact 30 -> 37  discordant 16/9  p=0.230   MRA 46.7 -> 50.6
-Gemini 3.8 Flash           exact 49 -> 44  discordant 9/14  p=0.405   MRA 60.3 -> 53.6
-Gemini 4 Argon             exact 49 -> 62  discordant 25/12  p=0.047   MRA 62.3 -> 73.3
-Gemini 4 Carbon            exact 63 -> 62  discordant 10/11  p=1.000   MRA 76.6 -> 70.1
-Gemini 4 Hydrogen          exact 49 -> 57  discordant 22/14  p=0.243   MRA 61.9 -> 68.3
-GPT-6.1 Sol                exact 73 -> 72  discordant 9/10  p=1.000   MRA 84.7 -> 81.8
-GPT-6.1 Terra              exact 79 -> 75  discordant 4/8  p=0.388   MRA 88.6 -> 84.5
-pooled discordant 115/88  McNemar p=0.068
+| Row | Bare | Text | Overlay | Flat tools | Video plan |
+|---|---|---|---|---|---|
+| VI (144) | 22.9 | **25.7** | 23.6 | 22.2 | 20.1 |
+| VI perception (33) | 21.2 | **36.4** | 27.3 | 18.2 | 24.2 |
+| YT numeric, MRA (100) | 43.7 | **50.3** | 44.8 | 48.0 | 49.3 |
+| YT numeric, exact (100) | 30.0 | **40.0** | 33.0 | 32.0 | 36.0 |
+| YT MCQ (100) | 69.0 | 72.0 | 72.0 | 70.0 | **75.0** |
+| Self-recorded, MRA (100) | 66.5 | **71.2** | 64.1 | 70.6 | 64.1 |
+| Self-recorded, exact (100) | 63.0 | **67.0** | 62.0 | **67.0** | 60.0 |
+| VSTAT pooled (300) | 59.7 | **64.5** | 60.3 | 62.9 | 62.8 |
+| All pooled (444) | 47.8 | **51.9** | 48.4 | 49.7 | 49.0 |
+| Answered | 443 | 443 | 444 | 444 | 444 |
 
-=== VSTAT YouTube multiple choice (100 questions) ===
-DeepSeek-V4.1-Flash-1017   69 -> 73  discordant 9/5  p=0.424
-Gemini 3.6 Flash           59 -> 57  discordant 7/9  p=0.804
-Gemini 3.8 Flash           76 -> 69  discordant 5/12  p=0.143
-Gemini 4 Argon             73 -> 79  discordant 11/5  p=0.210
-Gemini 4 Carbon            88 -> 87  discordant 3/4  p=1.000
-Gemini 4 Hydrogen          82 -> 83  discordant 9/8  p=1.000
-GPT-6.1 Sol                84 -> 85  discordant 3/2  p=1.000
-GPT-6.1 Terra              91 -> 92  discordant 2/1  p=1.000
+### GPT-6.1 Sol (Codex CLI)
 
-=== VSTAT self-recorded (100 questions; official score = (MCQ correct + sum of numeric MRA) / 100) ===
-DeepSeek-V4.1-Flash-1017   66.5 -> 69.1   correct/exact discordant 14/12  McNemar p=0.845
-Gemini 3.6 Flash           56.5 -> 54.6   correct/exact discordant 14/18  McNemar p=0.597
-Gemini 3.8 Flash           72.7 -> 69.0   correct/exact discordant 8/11  McNemar p=0.648
-Gemini 4 Argon             80.2 -> 87.2   correct/exact discordant 16/8  McNemar p=0.152
-Gemini 4 Carbon            94.8 -> 92.1   correct/exact discordant 2/5  McNemar p=0.453
-Gemini 4 Hydrogen          86.2 -> 88.8   correct/exact discordant 6/3  McNemar p=0.508
-GPT-6.1 Sol                91.0 -> 97.8   correct/exact discordant 9/1  McNemar p=0.021
-GPT-6.1 Terra              94.8 -> 98.4   correct/exact discordant 3/0  McNemar p=0.250
+| Row | Bare | Text | Overlay | Flat tools | Video plan | Text (DeepSeek plans) | Overlay (DeepSeek plans) |
+|---|---|---|---|---|---|---|---|
+| VI (144) | 41.0 | 37.5 | 39.6 | 38.2 | 39.6 | **42.4** | 37.5 |
+| VI perception (33) | 36.4 | 33.3 | 39.4 | 39.4 | 39.4 | **54.5** | 36.4 |
+| YT numeric, MRA (100) | 84.7 | **87.0** | 86.5 | 83.6 | 85.8 | 80.4 | 86.5 |
+| YT numeric, exact (100) | 73.0 | **78.0** | 77.0 | 73.0 | 76.0 | 70.0 | 77.0 |
+| YT MCQ (100) | 84.0 | **91.0** | 85.0 | 87.0 | 87.0 | 87.0 | 86.0 |
+| Self-recorded, MRA (100) | 91.0 | **97.8** | 97.5 | 94.8 | 94.8 | **97.8** | 96.3 |
+| Self-recorded, exact (100) | 89.0 | **97.0** | 96.0 | 94.0 | 94.0 | **97.0** | 94.0 |
+| VSTAT pooled (300) | 86.6 | **91.9** | 89.7 | 88.5 | 89.2 | 88.4 | 89.6 |
+| All pooled (444) | 71.8 | **74.3** | 73.4 | 72.2 | 73.1 | 73.5 | 72.7 |
+| Answered | 444 | 444 | 444 | 444 | 444 | 444 | 444 |
 
-=== Table 1 (Base / Ours) ===
-Model                               vi      vi_perc        exact          mra           mc         self
-DeepSeek-V4.1-Flash-1017    22.9  26.4   21.2  36.4   30.0  40.0   43.7  51.7   69.0  73.0   66.5  69.1
-Gemini 3.6 Flash            29.9  30.6   24.2  33.3   30.0  37.0   46.7  50.6   59.0  57.0   56.5  54.6
-Gemini 3.8 Flash            37.5  37.5   30.3  39.4   49.0  44.0   60.3  53.6   76.0  69.0   72.7  69.0
-Gemini 4 Argon              41.0  48.6   39.4  39.4   49.0  62.0   62.3  73.3   73.0  79.0   80.2  87.2
-Gemini 4 Carbon             56.9  54.2   54.5  57.6   63.0  62.0   76.6  70.1   88.0  87.0   94.8  92.1
-Gemini 4 Hydrogen           47.2  45.1   45.5  39.4   49.0  57.0   61.9  68.3   82.0  83.0   86.2  88.8
-GPT-6.1 Sol                 41.0  41.7   36.4  51.5   73.0  72.0   84.7  81.8   84.0  85.0   91.0  97.8
-GPT-6.1 Terra               43.1  39.6   42.4  42.4   79.0  75.0   88.6  84.5   91.0  92.0   94.8  98.4
-Average                     39.9  40.5   36.7  42.4   52.8  56.1   65.6  66.7   77.8  78.1   80.3  82.1
+### Gemini 4 Argon (Gemini CLI)
 
-=== Question-clustered tests for the Table 1 averages ===
-Each question's paired differences are summed over the eight models; the sign-flip test flips each question's
-sum as a unit, and the 95% CI is a bootstrap over questions. Units: points (accuracy, MRA or official score).
-  Video-Index, all           n=144  diff +0.5 pts  95% CI [-2.7, +3.9]  sign-flip p=0.797
-  Video-Index, perception    n= 33  diff +5.7 pts  95% CI [-1.9, +13.6]  sign-flip p=0.204
-  YT numeric, exact          n=100  diff +3.4 pts  95% CI [-0.2, +7.1]  sign-flip p=0.088
-  YT numeric, MRA            n=100  diff +1.1 pts  95% CI [-2.0, +4.3]  sign-flip p=0.485
-  YT multiple choice         n=100  diff +0.4 pts  95% CI [-2.4, +3.1]  sign-flip p=0.859
-  Self-recorded, official    n=100  diff +1.8 pts  95% CI [-0.7, +4.4]  sign-flip p=0.180
+| Row | Bare | Text | Overlay | Flat tools | Video plan | Text (DeepSeek plans) | Overlay (DeepSeek plans) |
+|---|---|---|---|---|---|---|---|
+| VI (144) | 41.0 | 46.5 | **51.4** | 45.8 | 43.1 | 48.6 | 42.4 |
+| VI perception (33) | 39.4 | 39.4 | 42.4 | 42.4 | **54.5** | 39.4 | 39.4 |
+| YT numeric, MRA (100) | 62.3 | 68.2 | 71.5 | 69.3 | 70.0 | **73.3** | 70.1 |
+| YT numeric, exact (100) | 49.0 | 48.0 | 55.0 | 51.0 | 54.0 | **62.0** | 59.0 |
+| YT MCQ (100) | 73.0 | 72.0 | 78.0 | **81.0** | 80.0 | 79.0 | 73.0 |
+| Self-recorded, MRA (100) | 80.2 | 78.7 | 80.9 | **88.4** | 86.4 | 86.2 | 82.2 |
+| Self-recorded, exact (100) | 78.0 | 76.0 | 80.0 | **87.0** | 85.0 | 85.0 | 81.0 |
+| VSTAT pooled (300) | 71.8 | 73.0 | 76.8 | **79.6** | 78.8 | 79.5 | 75.1 |
+| All pooled (444) | 61.8 | 64.4 | 68.6 | 68.6 | 67.2 | **69.5** | 64.5 |
+| Answered | 441 | 442 | 443 | 434 | 438 | 439 | 442 |
 
-##### scripts/analysis/tasks.py (Table 2)
-table_tennis         +8   (15 questions x 8 models)
-boxing               +7   (7 questions x 8 models)
-soccer               +7   (15 questions x 8 models)
-carousel             +5   (3 questions x 8 models)
-eating_contest       +3   (4 questions x 8 models)
-neuro_tracker        +2   (2 questions x 8 models)
-basketball           +1   (11 questions x 8 models)
-coffee               +1   (3 questions x 8 models)
-lego                 +1   (5 questions x 8 models)
-matryoshka           +1   (1 questions x 8 models)
-tennis               +1   (9 questions x 8 models)
-horse_racing         +0   (1 questions x 8 models)
-cooking              -1   (2 questions x 8 models)
-memory_card          -1   (3 questions x 8 models)
-bouldering           -2   (4 questions x 8 models)
-order_packing        -3   (6 questions x 8 models)
-volleyball           -3   (9 questions x 8 models)
 
-##### scripts/analysis/tool_use.py (Table 4, tool-use rates)
-=== Table 4 (all eight models x four sets; baselines as in Table 1) ===
-Used vt  questions 1267  base 50.2  ours 53.9  (+3.7)  fixed 180  broken 133  McNemar p=0.0092  question-clustered sign-flip p=0.0157 (411 questions)
-No vt    questions 2285  base 65.5  ours 65.6  (+0.1)  fixed 188  broken 185  McNemar p=0.9175  question-clustered sign-flip p=0.9224 (438 questions)
-gain difference, used vt minus no vt: +3.6 pts, question-cluster bootstrap 95% CI [+0.3, +6.9]
+##### scripts/analysis/significance.py (Significance tests, docs/REBUTTAL_SIGNIFICANCE_20261207.md)
+### Confirmatory tests (exact two-sided McNemar on exact correctness, pooled 444, alpha 0.05)
 
-=== % of questions where the agent ran at least one vt command ===
-Model                      Video-Index  YT numeric   YT MC  Self-rec.
-DeepSeek-V4.1-Flash-1017            92          95      81         77
-Gemini 3.6 Flash                    19           9       3          5
-Gemini 3.8 Flash                    15          17       4         21
-Gemini 4 Argon                      61          51      44         19
-Gemini 4 Carbon                     47          11       6          7
-Gemini 4 Hydrogen                   73          57      66         33
-GPT-6.1 Sol                         15          10       2          0
-GPT-6.1 Terra                       58          55      27         21
+| ID | Model | Comparison | Exact A → B | Only A right | Only B right | p |
+|---|---|---|---|---|---|---|
+| C3 | DeepSeek | Text vs Video plan | 48.6 → 45.0 | 51 | 35 | 0.105 |
+| C1 | Sol | Text vs Overlay | 72.1 → 70.9 | 24 | 19 | 0.542 |
+| C2 | Argon | Text vs Overlay | 59.2 → 64.6 | 37 | 61 | 0.020 |
 
-% of questions with at least one OpenCV (cv2) command, all four sets: DeepSeek-V4.1-Flash-1017 73, Gemini 3.6 Flash 96, Gemini 3.8 Flash 98, Gemini 4 Argon 44, Gemini 4 Carbon 90, Gemini 4 Hydrogen 73, GPT-6.1 Sol 99, GPT-6.1 Terra 93
+### Secondary tests (pooled 444; score = MCQ exact, numeric MRA; difference = B − A)
 
-##### scripts/analysis/heldout.py (Sec. 5.3, held-out test)
-H1: exact 168/393 (42.75%) -> 203/393 (51.65%), +8.91 pts; discordant 73/38; exact McNemar p = 0.00115
-unanswered: Perception-as-Text 25, baseline 5
-MRA 63.9 -> 69.0 (+5.1)
-H1b video-clustered sign-flip (144 videos), exact: p = 0.00479
-H1b video-clustered sign-flip (144 videos), MRA: p = 0.03152
+| Model | A | B | A | B | B − A | 95% CI | p (perm.) | p (Holm) | McNemar exact: only A / only B, p |
+|---|---|---|---|---|---|---|---|---|---|
+| DeepSeek | Bare | Text | 47.8 | 51.9 | +4.1 | [+0.0, +8.2] | 0.050 | 0.349 | 39 / 60, 0.044 |
+| DeepSeek | Bare | Overlay | 47.8 | 48.4 | +0.6 | [-3.6, +4.8] | 0.783 | 1.000 | 47 / 53, 0.617 |
+| DeepSeek | Bare | Flat tools | 47.8 | 49.7 | +1.9 | [-2.2, +6.0] | 0.379 | 1.000 | 46 / 52, 0.614 |
+| DeepSeek | Bare | Video plan | 47.8 | 49.0 | +1.2 | [-2.8, +5.1] | 0.569 | 1.000 | 41 / 46, 0.668 |
+| DeepSeek | Text | Overlay | 51.9 | 48.4 | -3.5 | [-7.8, +0.8] | 0.112 | 0.670 | 61 / 46, 0.176 |
+| DeepSeek | Text | Flat tools | 51.9 | 49.7 | -2.2 | [-6.4, +1.9] | 0.295 | 1.000 | 59 / 44, 0.167 |
+| DeepSeek | Text | Video plan | 51.9 | 49.0 | -3.0 | [-6.8, +0.9] | 0.139 | 0.693 | 51 / 35, 0.105 |
+| Sol | Bare | Text | 71.8 | 74.3 | +2.5 | [-0.8, +5.7] | 0.138 | 0.829 | 27 / 42, 0.091 |
+| Sol | Bare | Overlay | 71.8 | 73.4 | +1.6 | [-1.6, +4.8] | 0.332 | 1.000 | 30 / 40, 0.282 |
+| Sol | Bare | Flat tools | 71.8 | 72.2 | +0.4 | [-2.8, +3.6] | 0.827 | 1.000 | 29 / 33, 0.704 |
+| Sol | Bare | Video plan | 71.8 | 73.1 | +1.3 | [-1.7, +4.3] | 0.394 | 1.000 | 24 / 33, 0.289 |
+| Sol | Text | Overlay | 74.3 | 73.4 | -0.9 | [-3.5, +1.8] | 0.547 | 1.000 | 24 / 19, 0.542 |
+| Sol | Text | Flat tools | 74.3 | 72.2 | -2.1 | [-4.7, +0.5] | 0.114 | 0.800 | 25 / 14, 0.108 |
+| Sol | Text | Video plan | 74.3 | 73.1 | -1.2 | [-3.8, +1.5] | 0.398 | 1.000 | 25 / 19, 0.451 |
+| Argon | Bare | Text | 61.8 | 64.4 | +2.6 | [-1.7, +6.8] | 0.244 | 0.732 | 52 / 56, 0.773 |
+| Argon | Bare | Overlay | 61.8 | 68.6 | +6.7 | [+2.1, +11.5] | 0.005 | 0.033 | 50 / 78, 0.017 |
+| Argon | Bare | Flat tools | 61.8 | 68.6 | +6.8 | [+2.6, +11.2] | 0.002 | 0.016 | 43 / 69, 0.018 |
+| Argon | Bare | Video plan | 61.8 | 67.2 | +5.4 | [+0.9, +9.8] | 0.017 | 0.087 | 48 / 70, 0.053 |
+| Argon | Overlay | Text | 68.6 | 64.4 | -4.2 | [-8.3, -0.1] | 0.046 | 0.184 | 61 / 37, 0.020 |
+| Argon | Overlay | Flat tools | 68.6 | 68.6 | +0.1 | [-4.2, +4.3] | 0.984 | 1.000 | 53 / 51, 0.922 |
+| Argon | Overlay | Video plan | 68.6 | 67.2 | -1.4 | [-5.6, +2.8] | 0.531 | 1.000 | 54 / 48, 0.621 |
 
-##### scripts/analysis/overlays.py (Table 5)
-Arm                      VI  exact    MRA  YT MC   Self   self-rec. numeric subset (29 q): MRA, exact
-Base (no tools)        22.9     30   43.7     69   66.5   46.6, 10/29
-Overlays               22.9     32   44.6     72   65.1   55.5, 14/29
-Perception-as-Text     26.4     40   51.7     73   69.1   48.6, 10/29
+### Per set (descriptive, no correction; same statistics)
 
-Paired exact McNemar (one model; questions independent within a set):
-  Perception-as-Text vs Base (no tools)  Video-Index        discordant 16/11  p=0.442
-  Perception-as-Text vs Base (no tools)  YT numeric exact   discordant 20/10  p=0.099
-  Perception-as-Text vs Base (no tools)  YT MC              discordant 9/5  p=0.424
-  Overlays vs Base (no tools)  Video-Index        discordant 13/13  p=1.000
-  Overlays vs Base (no tools)  YT numeric exact   discordant 14/12  p=0.845
-  Overlays vs Base (no tools)  YT MC              discordant 12/9  p=0.664
-  Perception-as-Text vs Overlays         Video-Index        discordant 18/13  p=0.473
-  Perception-as-Text vs Overlays         YT numeric exact   discordant 19/11  p=0.200
-  Perception-as-Text vs Overlays         YT MC              discordant 9/8  p=1.000
+| Model | A vs B | Row | A | B | B − A | 95% CI | p (perm.) | McNemar exact p |
+|---|---|---|---|---|---|---|---|---|
+| DeepSeek | Bare vs Text | VI (144) | 22.9 | 25.7 | +2.8 | [-4.2, +9.7] | 0.556 | 0.557 |
+| DeepSeek | Bare vs Text | VI perception (33) | 21.2 | 36.4 | +15.2 | [-3.0, +33.3] | 0.226 | 0.227 |
+| DeepSeek | Bare vs Text | YT numeric (100) | 43.7 | 50.3 | +6.6 | [-2.2, +15.5] | 0.160 | 0.099 |
+| DeepSeek | Bare vs Text | YT MCQ (100) | 69.0 | 72.0 | +3.0 | [-5.0, +11.0] | 0.609 | 0.607 |
+| DeepSeek | Bare vs Text | Self-recorded (100) | 66.5 | 71.2 | +4.7 | [-4.9, +14.1] | 0.354 | 0.572 |
+| DeepSeek | Bare vs Text | VSTAT pooled (300) | 59.7 | 64.5 | +4.8 | [-0.3, +9.9] | 0.068 | 0.060 |
+| DeepSeek | Bare vs Overlay | VI (144) | 22.9 | 23.6 | +0.7 | [-6.2, +7.6] | 1.000 | 1.000 |
+| DeepSeek | Bare vs Overlay | VI perception (33) | 21.2 | 27.3 | +6.1 | [-9.1, +21.2] | 0.726 | 0.727 |
+| DeepSeek | Bare vs Overlay | YT numeric (100) | 43.7 | 44.8 | +1.1 | [-8.3, +10.6] | 0.836 | 0.711 |
+| DeepSeek | Bare vs Overlay | YT MCQ (100) | 69.0 | 72.0 | +3.0 | [-6.0, +12.0] | 0.665 | 0.664 |
+| DeepSeek | Bare vs Overlay | Self-recorded (100) | 66.5 | 64.1 | -2.4 | [-10.5, +5.5] | 0.581 | 1.000 |
+| DeepSeek | Bare vs Overlay | VSTAT pooled (300) | 59.7 | 60.3 | +0.6 | [-4.6, +5.6] | 0.838 | 0.640 |
+| DeepSeek | Bare vs Flat tools | VI (144) | 22.9 | 22.2 | -0.7 | [-6.9, +5.6] | 1.000 | 1.000 |
+| DeepSeek | Bare vs Flat tools | VI perception (33) | 21.2 | 18.2 | -3.0 | [-15.2, +9.1] | 1.000 | 1.000 |
+| DeepSeek | Bare vs Flat tools | YT numeric (100) | 43.7 | 48.0 | +4.3 | [-4.4, +13.0] | 0.356 | 0.845 |
+| DeepSeek | Bare vs Flat tools | YT MCQ (100) | 69.0 | 70.0 | +1.0 | [-8.0, +11.0] | 1.000 | 1.000 |
+| DeepSeek | Bare vs Flat tools | Self-recorded (100) | 66.5 | 70.6 | +4.1 | [-4.8, +13.2] | 0.384 | 0.557 |
+| DeepSeek | Bare vs Flat tools | VSTAT pooled (300) | 59.7 | 62.9 | +3.1 | [-2.2, +8.5] | 0.247 | 0.489 |
+| DeepSeek | Bare vs Video plan | VI (144) | 22.9 | 20.1 | -2.8 | [-9.0, +4.2] | 0.542 | 0.541 |
+| DeepSeek | Bare vs Video plan | VI perception (33) | 21.2 | 24.2 | +3.0 | [-12.1, +18.2] | 1.000 | 1.000 |
+| DeepSeek | Bare vs Video plan | YT numeric (100) | 43.7 | 49.3 | +5.6 | [-3.1, +14.0] | 0.208 | 0.327 |
+| DeepSeek | Bare vs Video plan | YT MCQ (100) | 69.0 | 75.0 | +6.0 | [-2.0, +14.0] | 0.210 | 0.210 |
+| DeepSeek | Bare vs Video plan | Self-recorded (100) | 66.5 | 64.1 | -2.4 | [-11.4, +6.5] | 0.613 | 0.664 |
+| DeepSeek | Bare vs Video plan | VSTAT pooled (300) | 59.7 | 62.8 | +3.1 | [-1.7, +8.0] | 0.223 | 0.314 |
+| DeepSeek | Text vs Overlay | VI (144) | 25.7 | 23.6 | -2.1 | [-9.7, +5.6] | 0.729 | 0.728 |
+| DeepSeek | Text vs Overlay | VI perception (33) | 36.4 | 27.3 | -9.1 | [-27.3, +9.1] | 0.549 | 0.549 |
+| DeepSeek | Text vs Overlay | YT numeric (100) | 50.3 | 44.8 | -5.5 | [-14.0, +2.9] | 0.222 | 0.265 |
+| DeepSeek | Text vs Overlay | YT MCQ (100) | 72.0 | 72.0 | +0.0 | [-8.0, +8.0] | 1.000 | 1.000 |
+| DeepSeek | Text vs Overlay | Self-recorded (100) | 71.2 | 64.1 | -7.1 | [-17.2, +3.0] | 0.182 | 0.458 |
+| DeepSeek | Text vs Overlay | VSTAT pooled (300) | 64.5 | 60.3 | -4.2 | [-9.4, +0.9] | 0.114 | 0.201 |
+| DeepSeek | Text vs Flat tools | VI (144) | 25.7 | 22.2 | -3.5 | [-9.7, +2.8] | 0.405 | 0.405 |
+| DeepSeek | Text vs Flat tools | VI perception (33) | 36.4 | 18.2 | -18.2 | [-33.3, -3.0] | 0.070 | 0.070 |
+| DeepSeek | Text vs Flat tools | YT numeric (100) | 50.3 | 48.0 | -2.3 | [-11.1, +6.5] | 0.628 | 0.215 |
+| DeepSeek | Text vs Flat tools | YT MCQ (100) | 72.0 | 70.0 | -2.0 | [-10.0, +6.0] | 0.814 | 0.815 |
+| DeepSeek | Text vs Flat tools | Self-recorded (100) | 71.2 | 70.6 | -0.6 | [-10.5, +9.4] | 0.922 | 1.000 |
+| DeepSeek | Text vs Flat tools | VSTAT pooled (300) | 64.5 | 62.9 | -1.6 | [-7.0, +3.6] | 0.552 | 0.314 |
+| DeepSeek | Text vs Video plan | VI (144) | 25.7 | 20.1 | -5.6 | [-11.8, +0.7] | 0.134 | 0.134 |
+| DeepSeek | Text vs Video plan | VI perception (33) | 36.4 | 24.2 | -12.1 | [-24.2, -3.0] | 0.125 | 0.125 |
+| DeepSeek | Text vs Video plan | YT numeric (100) | 50.3 | 49.3 | -1.0 | [-9.9, +7.6] | 0.840 | 0.557 |
+| DeepSeek | Text vs Video plan | YT MCQ (100) | 72.0 | 75.0 | +3.0 | [-4.0, +11.0] | 0.608 | 0.607 |
+| DeepSeek | Text vs Video plan | Self-recorded (100) | 71.2 | 64.1 | -7.1 | [-15.7, +1.3] | 0.121 | 0.210 |
+| DeepSeek | Text vs Video plan | VSTAT pooled (300) | 64.5 | 62.8 | -1.7 | [-6.6, +3.0] | 0.502 | 0.382 |
+| Sol | Bare vs Text | VI (144) | 41.0 | 37.5 | -3.5 | [-11.1, +4.2] | 0.473 | 0.473 |
+| Sol | Bare vs Text | VI perception (33) | 36.4 | 33.3 | -3.0 | [-21.2, +15.2] | 1.000 | 1.000 |
+| Sol | Bare vs Text | YT numeric (100) | 84.7 | 87.0 | +2.3 | [-2.9, +7.8] | 0.428 | 0.359 |
+| Sol | Bare vs Text | YT MCQ (100) | 84.0 | 91.0 | +7.0 | [+2.0, +12.0] | 0.016 | 0.016 |
+| Sol | Bare vs Text | Self-recorded (100) | 91.0 | 97.8 | +6.8 | [+1.1, +13.0] | 0.031 | 0.039 |
+| Sol | Bare vs Text | VSTAT pooled (300) | 86.6 | 91.9 | +5.4 | [+2.3, +8.6] | <0.001 | 0.002 |
+| Sol | Bare vs Overlay | VI (144) | 41.0 | 39.6 | -1.4 | [-9.0, +6.2] | 0.859 | 0.860 |
+| Sol | Bare vs Overlay | VI perception (33) | 36.4 | 39.4 | +3.0 | [-15.2, +21.2] | 1.000 | 1.000 |
+| Sol | Bare vs Overlay | YT numeric (100) | 84.7 | 86.5 | +1.8 | [-3.1, +6.9] | 0.516 | 0.481 |
+| Sol | Bare vs Overlay | YT MCQ (100) | 84.0 | 85.0 | +1.0 | [-5.0, +7.0] | 1.000 | 1.000 |
+| Sol | Bare vs Overlay | Self-recorded (100) | 91.0 | 97.5 | +6.5 | [+1.4, +12.0] | 0.020 | 0.065 |
+| Sol | Bare vs Overlay | VSTAT pooled (300) | 86.6 | 89.7 | +3.1 | [+0.0, +6.3] | 0.056 | 0.073 |
+| Sol | Bare vs Flat tools | VI (144) | 41.0 | 38.2 | -2.8 | [-9.7, +4.2] | 0.572 | 0.572 |
+| Sol | Bare vs Flat tools | VI perception (33) | 36.4 | 39.4 | +3.0 | [-15.2, +21.2] | 1.000 | 1.000 |
+| Sol | Bare vs Flat tools | YT numeric (100) | 84.7 | 83.6 | -1.1 | [-5.0, +2.8] | 0.631 | 1.000 |
+| Sol | Bare vs Flat tools | YT MCQ (100) | 84.0 | 87.0 | +3.0 | [-3.0, +10.0] | 0.548 | 0.549 |
+| Sol | Bare vs Flat tools | Self-recorded (100) | 91.0 | 94.8 | +3.8 | [-2.1, +10.0] | 0.235 | 0.227 |
+| Sol | Bare vs Flat tools | VSTAT pooled (300) | 86.6 | 88.5 | +1.9 | [-1.3, +5.1] | 0.258 | 0.229 |
+| Sol | Bare vs Video plan | VI (144) | 41.0 | 39.6 | -1.4 | [-7.6, +4.9] | 0.832 | 0.832 |
+| Sol | Bare vs Video plan | VI perception (33) | 36.4 | 39.4 | +3.0 | [-12.1, +18.2] | 1.000 | 1.000 |
+| Sol | Bare vs Video plan | YT numeric (100) | 84.7 | 85.8 | +1.1 | [-3.6, +6.3] | 0.697 | 0.607 |
+| Sol | Bare vs Video plan | YT MCQ (100) | 84.0 | 87.0 | +3.0 | [-2.0, +8.0] | 0.455 | 0.453 |
+| Sol | Bare vs Video plan | Self-recorded (100) | 91.0 | 94.8 | +3.8 | [-2.6, +10.3] | 0.268 | 0.267 |
+| Sol | Bare vs Video plan | VSTAT pooled (300) | 86.6 | 89.2 | +2.6 | [-0.5, +5.9] | 0.110 | 0.090 |
+| Sol | Text vs Overlay | VI (144) | 37.5 | 39.6 | +2.1 | [-4.2, +8.3] | 0.664 | 0.664 |
+| Sol | Text vs Overlay | VI perception (33) | 33.3 | 39.4 | +6.1 | [-9.1, +21.2] | 0.688 | 0.688 |
+| Sol | Text vs Overlay | YT numeric (100) | 87.0 | 86.5 | -0.5 | [-5.2, +4.3] | 0.872 | 1.000 |
+| Sol | Text vs Overlay | YT MCQ (100) | 91.0 | 85.0 | -6.0 | [-12.0, -1.0] | 0.072 | 0.070 |
+| Sol | Text vs Overlay | Self-recorded (100) | 97.8 | 97.5 | -0.3 | [-3.3, +2.7] | 1.000 | 1.000 |
+| Sol | Text vs Overlay | VSTAT pooled (300) | 91.9 | 89.7 | -2.3 | [-4.9, +0.3] | 0.093 | 0.134 |
+| Sol | Text vs Flat tools | VI (144) | 37.5 | 38.2 | +0.7 | [-5.6, +6.9] | 1.000 | 1.000 |
+| Sol | Text vs Flat tools | VI perception (33) | 33.3 | 39.4 | +6.1 | [-6.1, +18.2] | 0.625 | 0.625 |
+| Sol | Text vs Flat tools | YT numeric (100) | 87.0 | 83.6 | -3.4 | [-8.1, +0.6] | 0.139 | 0.180 |
+| Sol | Text vs Flat tools | YT MCQ (100) | 91.0 | 87.0 | -4.0 | [-9.0, +0.0] | 0.220 | 0.219 |
+| Sol | Text vs Flat tools | Self-recorded (100) | 97.8 | 94.8 | -3.0 | [-7.0, +0.0] | 0.248 | 0.250 |
+| Sol | Text vs Flat tools | VSTAT pooled (300) | 91.9 | 88.5 | -3.5 | [-6.0, -1.2] | 0.004 | 0.008 |
+| Sol | Text vs Video plan | VI (144) | 37.5 | 39.6 | +2.1 | [-4.2, +8.3] | 0.663 | 0.664 |
+| Sol | Text vs Video plan | VI perception (33) | 33.3 | 39.4 | +6.1 | [-9.1, +21.2] | 0.687 | 0.688 |
+| Sol | Text vs Video plan | YT numeric (100) | 87.0 | 85.8 | -1.2 | [-6.3, +3.8] | 0.671 | 0.791 |
+| Sol | Text vs Video plan | YT MCQ (100) | 91.0 | 87.0 | -4.0 | [-9.0, +0.0] | 0.220 | 0.219 |
+| Sol | Text vs Video plan | Self-recorded (100) | 97.8 | 94.8 | -3.0 | [-7.0, +0.0] | 0.248 | 0.250 |
+| Sol | Text vs Video plan | VSTAT pooled (300) | 91.9 | 89.2 | -2.7 | [-5.3, -0.2] | 0.038 | 0.093 |
+| Argon | Bare vs Text | VI (144) | 41.0 | 46.5 | +5.6 | [-2.1, +13.9] | 0.243 | 0.243 |
+| Argon | Bare vs Text | VI perception (33) | 39.4 | 39.4 | +0.0 | [-12.1, +12.1] | 1.000 | 1.000 |
+| Argon | Bare vs Text | YT numeric (100) | 62.3 | 68.2 | +5.9 | [-2.6, +14.6] | 0.194 | 1.000 |
+| Argon | Bare vs Text | YT MCQ (100) | 73.0 | 72.0 | -1.0 | [-9.0, +7.0] | 1.000 | 1.000 |
+| Argon | Bare vs Text | Self-recorded (100) | 80.2 | 78.7 | -1.5 | [-10.4, +7.5] | 0.742 | 0.832 |
+| Argon | Bare vs Text | VSTAT pooled (300) | 71.8 | 73.0 | +1.1 | [-3.9, +6.0] | 0.663 | 0.724 |
+| Argon | Bare vs Overlay | VI (144) | 41.0 | 51.4 | +10.4 | [+1.4, +19.4] | 0.039 | 0.040 |
+| Argon | Bare vs Overlay | VI perception (33) | 39.4 | 42.4 | +3.0 | [-15.2, +24.2] | 1.000 | 1.000 |
+| Argon | Bare vs Overlay | YT numeric (100) | 62.3 | 71.5 | +9.2 | [-0.2, +18.7] | 0.060 | 0.392 |
+| Argon | Bare vs Overlay | YT MCQ (100) | 73.0 | 78.0 | +5.0 | [-4.0, +14.0] | 0.405 | 0.405 |
+| Argon | Bare vs Overlay | Self-recorded (100) | 80.2 | 80.9 | +0.7 | [-8.6, +10.2] | 0.896 | 0.839 |
+| Argon | Bare vs Overlay | VSTAT pooled (300) | 71.8 | 76.8 | +5.0 | [-0.5, +10.4] | 0.075 | 0.182 |
+| Argon | Bare vs Flat tools | VI (144) | 41.0 | 45.8 | +4.9 | [-3.5, +13.2] | 0.324 | 0.324 |
+| Argon | Bare vs Flat tools | VI perception (33) | 39.4 | 42.4 | +3.0 | [-12.1, +18.2] | 1.000 | 1.000 |
+| Argon | Bare vs Flat tools | YT numeric (100) | 62.3 | 69.3 | +7.0 | [-2.9, +17.1] | 0.181 | 0.875 |
+| Argon | Bare vs Flat tools | YT MCQ (100) | 73.0 | 81.0 | +8.0 | [+0.0, +16.0] | 0.078 | 0.077 |
+| Argon | Bare vs Flat tools | Self-recorded (100) | 80.2 | 88.4 | +8.2 | [+0.2, +16.7] | 0.063 | 0.064 |
+| Argon | Bare vs Flat tools | VSTAT pooled (300) | 71.8 | 79.6 | +7.7 | [+2.7, +12.7] | 0.003 | 0.037 |
+| Argon | Bare vs Video plan | VI (144) | 41.0 | 43.1 | +2.1 | [-6.2, +10.4] | 0.750 | 0.749 |
+| Argon | Bare vs Video plan | VI perception (33) | 39.4 | 54.5 | +15.2 | [+0.0, +30.3] | 0.127 | 0.125 |
+| Argon | Bare vs Video plan | YT numeric (100) | 62.3 | 70.0 | +7.7 | [-1.4, +16.7] | 0.107 | 0.511 |
+| Argon | Bare vs Video plan | YT MCQ (100) | 73.0 | 80.0 | +7.0 | [+0.0, +15.0] | 0.118 | 0.118 |
+| Argon | Bare vs Video plan | Self-recorded (100) | 80.2 | 86.4 | +6.2 | [-3.4, +16.0] | 0.240 | 0.248 |
+| Argon | Bare vs Video plan | VSTAT pooled (300) | 71.8 | 78.8 | +7.0 | [+1.9, +12.1] | 0.008 | 0.042 |
+| Argon | Overlay vs Text | VI (144) | 51.4 | 46.5 | -4.9 | [-12.5, +2.1] | 0.266 | 0.265 |
+| Argon | Overlay vs Text | VI perception (33) | 42.4 | 39.4 | -3.0 | [-21.2, +15.2] | 1.000 | 1.000 |
+| Argon | Overlay vs Text | YT numeric (100) | 71.5 | 68.2 | -3.3 | [-11.0, +4.7] | 0.431 | 0.265 |
+| Argon | Overlay vs Text | YT MCQ (100) | 78.0 | 72.0 | -6.0 | [-14.0, +2.0] | 0.238 | 0.238 |
+| Argon | Overlay vs Text | Self-recorded (100) | 80.9 | 78.7 | -2.2 | [-11.2, +6.9] | 0.672 | 0.523 |
+| Argon | Overlay vs Text | VSTAT pooled (300) | 76.8 | 73.0 | -3.8 | [-8.7, +1.0] | 0.127 | 0.053 |
+| Argon | Overlay vs Flat tools | VI (144) | 51.4 | 45.8 | -5.6 | [-14.6, +2.8] | 0.269 | 0.268 |
+| Argon | Overlay vs Flat tools | VI perception (33) | 42.4 | 42.4 | +0.0 | [-15.2, +15.2] | 1.000 | 1.000 |
+| Argon | Overlay vs Flat tools | YT numeric (100) | 71.5 | 69.3 | -2.2 | [-9.9, +5.9] | 0.615 | 0.557 |
+| Argon | Overlay vs Flat tools | YT MCQ (100) | 78.0 | 81.0 | +3.0 | [-6.0, +12.0] | 0.663 | 0.664 |
+| Argon | Overlay vs Flat tools | Self-recorded (100) | 80.9 | 88.4 | +7.5 | [+0.1, +15.4] | 0.063 | 0.143 |
+| Argon | Overlay vs Flat tools | VSTAT pooled (300) | 76.8 | 79.6 | +2.8 | [-2.0, +7.5] | 0.263 | 0.532 |
+| Argon | Overlay vs Video plan | VI (144) | 51.4 | 43.1 | -8.3 | [-16.7, +0.0] | 0.072 | 0.073 |
+| Argon | Overlay vs Video plan | VI perception (33) | 42.4 | 54.5 | +12.1 | [+0.0, +27.3] | 0.218 | 0.219 |
+| Argon | Overlay vs Video plan | YT numeric (100) | 71.5 | 70.0 | -1.5 | [-9.7, +6.3] | 0.736 | 1.000 |
+| Argon | Overlay vs Video plan | YT MCQ (100) | 78.0 | 80.0 | +2.0 | [-5.0, +9.0] | 0.791 | 0.791 |
+| Argon | Overlay vs Video plan | Self-recorded (100) | 80.9 | 86.4 | +5.5 | [-3.0, +14.0] | 0.230 | 0.383 |
+| Argon | Overlay vs Video plan | VSTAT pooled (300) | 76.8 | 78.8 | +2.0 | [-2.6, +6.5] | 0.405 | 0.532 |
 
-##### scripts/analysis/table6_cis.py (Supplement Table 6, intervals)
-=== Table 6: CIs for rows without one ===
-  Perception minus other labels                 +6.7 pts   95% CI [-1.7, +15.5]
-  Questions with vt (411 question clusters)     +3.7 pts   95% CI [+0.8, +6.6]
-  Held-out, Argon YT numeric exact (144 videos)  +8.9 pts   95% CI [+3.2, +14.4]
-  Text vs. base, YT numeric                    +10.0 pts   95% CI [-1.0, +20.0]
-  Text vs. base, VI                             +3.5 pts   95% CI [-3.5, +10.4]
-  Overlays vs. base, YT numeric                 +2.0 pts   95% CI [-8.0, +12.0]
-  Overlays vs. base, VI                         +0.0 pts   95% CI [-6.9, +6.9]
-  Text vs. overlays, YT numeric                 +8.0 pts   95% CI [-3.0, +19.0]
-  Text vs. overlays, VI                         +3.5 pts   95% CI [-4.2, +11.1]
+##### scripts/analysis/tasks.py (Table 2, YT numeric net wins per task, Text vs Bare)
+soccer               +7   (15 questions x 3 models)
+carousel             +3   (3 questions x 3 models)
+eating_contest       +2   (4 questions x 3 models)
+table_tennis         +2   (15 questions x 3 models)
+basketball           +1   (11 questions x 3 models)
+boxing               +1   (7 questions x 3 models)
+coffee               +1   (3 questions x 3 models)
+cooking              +1   (2 questions x 3 models)
+matryoshka           +1   (1 questions x 3 models)
+horse_racing         +0   (1 questions x 3 models)
+memory_card          +0   (3 questions x 3 models)
+order_packing        +0   (6 questions x 3 models)
+tennis               +0   (9 questions x 3 models)
+volleyball           +0   (9 questions x 3 models)
+bouldering           -1   (4 questions x 3 models)
+neuro_tracker        -1   (2 questions x 3 models)
+lego                 -3   (5 questions x 3 models)
 
-##### scripts/analysis/check_and_split.py (Supplement: without the consistency check; question-level tool-use split)
-sanity: unchanged answers scored differently: 0 []
-
-=== 1. Without the consistency check (8-model averages; first = answer before the check turn) ===
-Set        metric   base  first  final   first-base [95% CI] p        final-first [95% CI] p
-VI         acc      39.9   40.6   40.5    +0.7 [-2.4, +4.0] p=0.709    -0.2 [-1.0, +0.6] p=0.832
-YT num.    exact    52.8   55.9   56.1    +3.1 [-0.6, +6.9] p=0.121    +0.2 [-0.4, +1.0] p=0.728
-YT num.    MRA      65.6   66.4   66.7    +0.8 [-2.3, +3.9] p=0.619    +0.3 [-0.2, +0.9] p=0.274
-YT MC      acc      77.8   78.0   78.1    +0.2 [-2.6, +3.0] p=0.932    +0.1 [-0.4, +0.6] p=1.000
-Self-rec.  offic    80.3   82.6   82.1    +2.2 [-0.3, +4.8] p=0.096    -0.4 [-1.0, +0.1] p=0.142
-
-How the check changed answers (all eight models, four sets; correctness = exact for numeric):
-  all      sessions  3552  answer changed   54 (1.5%)  wrong->right  17  right->wrong  20  wrong->wrong  17  McNemar p=0.743  (no first answer: 37)
-  used vt  sessions  1267  answer changed   40 (3.2%)  wrong->right  13  right->wrong  14  wrong->wrong  13  McNemar p=1.000  (no first answer: 10)
-  no vt    sessions  2285  answer changed   14 (0.6%)  wrong->right   4  right->wrong   6  wrong->wrong   4  McNemar p=0.754  (no first answer: 27)
-
-=== 3. Question-level tool-use split: high-use = at least 4 of 8 models called vt on the question ===
-  high-use  questions 149 (model-question pairs 1192)  base 46.5  ours 48.8  (+2.3, 95% CI [-0.7, +5.5])  fixed 160 broken 132  question-clustered p=0.1517
-  low-use   questions 295 (model-question pairs 2360)  base 66.9  ours 67.8  (+0.9, 95% CI [-0.9, +2.8])  fixed 208 broken 186  question-clustered p=0.3419
-
-DeepSeek-V4.1-Flash-1017 alone, session-level split (as Table 4):
-  used vt  sessions 386  base 39.9  ours 45.9  (+6.0)  fixed 57 broken 34  McNemar p=0.021
-  no vt    sessions  58  base 70.7  ours 67.2  (-3.4)  fixed 2 broken 4  McNemar p=0.688
+##### scripts/analysis/session_time.py (Session time, Text vs Bare)
+Model          n  total ratio  median ratio
+DeepSeek     300        1.40x         1.51x
+Sol          444        1.29x         1.29x
+Argon        300        0.62x         0.59x
+All         1044        1.25x         0.86x
 

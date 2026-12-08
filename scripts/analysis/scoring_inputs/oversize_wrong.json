@@ -1,0 +1,11 @@
+{
+ "_note": "User ruling 2026-12-06 ~20:35 UTC: Gemini context overflow (ContextWindowWillOverflow) = oversized = WRONG, not rerun. Any later answer for these questions is ignored by the scorer. 20:55: q30, q90 added (resume turn exceeded 1048576 input tokens; not 429s as first thought).",
+ "vi144_native_argon_vplanown_ovl": [
+  23,
+  30,
+  90,
+  100,
+  134,
+  142
+ ]
+}

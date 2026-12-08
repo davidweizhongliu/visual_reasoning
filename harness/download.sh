@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Step 2: download data from Hugging Face at the revisions the reported runs used.
 #
-#   bash harness/download.sh tables    # to reproduce the paper's numbers from the released runs (no install, no GPU):
-#                                      #   Video-Index questions and leaderboard traces (no videos), VSTAT annotations,
-#                                      #   and the reported runs' scores and session logs, into runs/. Needs only uv.
+#   bash harness/download.sh tables    # to reproduce the reported numbers from the released runs (no install, no GPU):
+#                                      #   Video-Index questions and Argon's leaderboard trace archive (no videos), and
+#                                      #   predictions.jsonl + run.json of every reported run (scripts/analysis/common.py
+#                                      #   lists them) into runs/ (or $VT_RUNS). Needs only uv.
 #   bash harness/download.sh           # to rerun the agents (after harness/install.sh): the tool models, Video-Index
 #                                      #   with videos, VSTAT with the YouTube clips of the frozen samples, and HSS.
 #   SKIP_HSS=1 / WITH_RUNS=1           # full mode: without HSS / also every run with all its traces (large)
@@ -34,12 +35,12 @@ import sys
 from huggingface_hub import snapshot_download
 repo, rev = sys.argv[1:]
 snapshot_download('Video-Index/Video-Index-v1-1', repo_type='dataset', revision=rev,
-                  local_dir=f'{repo}/datasets/video_index_v1_1', allow_patterns=['items/*', 'traces/*', 'README.md'])
-print('Video-Index v1.1: questions and leaderboard traces ok')
+                  local_dir=f'{repo}/datasets/video_index_v1_1',
+                  allow_patterns=['items/*', 'traces/gemini-4-argon.tar.gz', 'README.md'])
+print('Video-Index v1.1: questions and the Argon leaderboard traces ok')
 PY
   "${PY[@]}" "$repo/scripts/evaluation/convert_video_index.py" "$repo/datasets/video_index_v1_1" --no-videos
-  "${PY[@]}" "$repo/scripts/evaluation/download_vstat.py" --repo "$repo" --no-youtube
-  "${PY[@]}" "$repo/scripts/evaluation/download_runs.py" --dest "$repo/runs" --tables
+  "${PY[@]}" "$repo/scripts/analysis/fetch_runs.py" --dest "${VT_RUNS:-$repo/runs}"
   echo "DOWNLOAD DONE (tables). Next: bash scripts/reproduce_tables.sh"
   exit 0
 fi

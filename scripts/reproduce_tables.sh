@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# Reproduce every number in the paper and supplement from the released runs (no GPU, no API keys).
-#   bash harness/download.sh tables      # once: the runs' scores and session logs, plus dataset metadata
+# Reproduce every reported number from the released runs (no GPU, no API keys): the tables of
+# docs/REBUTTAL_RESULTS_20261207.md, the tests of docs/REBUTTAL_SIGNIFICANCE_20261207.md, Table 2 and session times,
+# for the three models (DeepSeek V4.1 Flash, GPT-6.1 Sol, Gemini 4 Argon) x five arms on the main 444 questions.
+#   bash harness/download.sh tables      # once: the runs' predictions, plus Video-Index metadata (VT_RUNS: runs folder)
 #   bash scripts/reproduce_tables.sh     # writes results/tables.txt and compares it with results/expected_tables.txt
-# Each script prints one part (paper sections in brackets). All bootstraps and permutation tests are seeded, so the
-# output is identical on every machine. Takes about 15 minutes (the permutation tests are plain Python loops).
+# Each script prints one part. The bootstraps and permutation tests are seeded, so the output is identical on every
+# machine. Takes about a minute.
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 command -v uv >/dev/null || { echo "missing: uv (curl -LsSf https://astral.sh/uv/install.sh | sh)"; exit 2; }
-[[ -d runs ]] && [[ -f datasets/video_index_v1_1/index_map.json ]] || { echo "run: bash harness/download.sh tables"; exit 2; }
+runs="${VT_RUNS:-runs}"
+[[ -f "$runs/bare/vidx_bare_deepseek_per_question.csv" ]] && [[ -f datasets/video_index_v1_1/index_map.json ]] \
+  && [[ -f datasets/video_index_v1_1/traces/gemini-4-argon.tar.gz ]] || { echo "run: bash harness/download.sh tables"; exit 2; }
 PY=(uv run --quiet --no-project --python 3.12 --with numpy==2.5.4 python)   # --quiet: uv's own messages (install times) would otherwise land in the output
 mkdir -p results
 out=results/tables.txt
 : > "$out"
-for s in main_results:"Tables 1 and 3, Sec. 5.1-5.2, per-model tests" tasks:"Table 2" tool_use:"Table 4, tool-use rates" \
-         heldout:"Sec. 5.3, held-out test" overlays:"Table 5" table6_cis:"Supplement Table 6, intervals" \
-         check_and_split:"Supplement: without the consistency check; question-level tool-use split"; do
+for s in final_tables:"Results tables, docs/REBUTTAL_RESULTS_20261207.md" \
+         significance:"Significance tests, docs/REBUTTAL_SIGNIFICANCE_20261207.md" \
+         tasks:"Table 2, YT numeric net wins per task, Text vs Bare" session_time:"Session time, Text vs Bare"; do
   name=${s%%:*}; what=${s#*:}
   echo "##### scripts/analysis/$name.py ($what)" | tee -a "$out"
   "${PY[@]}" "scripts/analysis/$name.py" >> "$out" 2>&1

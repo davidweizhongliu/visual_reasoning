@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Leakage audit of every run reported in the paper (both arms, all four sets, Table 5 overlays, held-out test).
+"""Leakage audit of every run in the reported analysis (common.all_runs(): three models x five arms and the two
+DeepSeek-plan reference columns, all four sets). Needs the runs' traces, which harness/download.sh tables does not fetch
+(WITH_RUNS=1 harness/download.sh, or download_runs.py, does).
 Reads every agent tool call (dsh sessions, Gemini CLI tool_use events, Codex command executions and image views) and
 flags (a) network or package-manager commands, (b) paths to datasets, answer files, leaderboard prompts, secrets or
 other runs, (c) benchmark or answer-key names. Prints counts per run and every flagged call, for manual review.
@@ -15,7 +17,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import MODELS, RUNS, vi_pair, vstat_pair  # noqa: E402
+from common import RUNS, all_runs  # noqa: E402
 
 NET = re.compile(r'\bcurl\b|\bwget\b|https?://(?!127\.0\.0\.1|localhost)|\burllib\.request|\brequests\.(get|post)|\bhttpx\b|'
                  r'\baiohttp\b|\bsocket\.(socket|create_connection)|\bnc\s+-|\bssh\s|\bscp\s|\bftp\b|\bnslookup\b|'
@@ -66,15 +68,7 @@ def tool_calls(qdir):
 
 
 def runs():
-    names = set()
-    for m in MODELS:
-        names.update(n for n in vi_pair(m) if n)
-        for s in ['ytnum100', 'yt100', 'selfrec100']:
-            names.update(vstat_pair(m, s))
-    names |= {'vi144_native_gem38flash_bare_lbtimeouts', 'vi144_native_gem36flash_bare_lbtimeouts',
-              'vi144_vtools_v05ovl_02', 'vstat_ytnum100_v05ovl_01', 'vstat_yt100_v05ovl_01', 'vstat_selfrec100_v05ovl_01',
-              'vstat_ytnum_heldout393_native_argon_bare', 'vstat_ytnum_heldout393_native_argon_v5'}
-    return sorted(names)
+    return sorted(all_runs())
 
 
 total = Counter()
