@@ -140,6 +140,46 @@ The audit looked for internet access, reads of hidden files (datasets, other run
 - The three final reruns (DeepSeek q673, Argon q818 and q14) were checked the same way afterwards: no internet,
   no `.git`, no answer data.
 
+## Corrections and disclosures (2026-12-07, after review; numbers above unchanged)
+
+Found while merging the code and checking every run's `run.json` and the planner traces. None changes a score.
+
+- **Sol's VI Bare is not a leaderboard result.** Sol is not on the Video-Index leaderboard; its VI Bare is our own
+  run with the leaderboard's protocol (`vi144_native_gpt61sol_bare`, same CLI, flags and prompts). "VI Bare for every
+  model is the official Video-Index leaderboard result" above holds for DeepSeek and Argon only.
+- **Sol's routes.** Sol's Bare runs went through the Kaggle proxy. Every own-plan arm was split per run folder: folders
+  without `_or` went to OpenAI's API directly (`--openai-direct`), `_or` folders through OpenRouter; same model, CLI and
+  settings. "Sol ran through the Kaggle proxy and OpenRouter" above is wrong for the own-plan arms.
+- **Video plan: the planners were not set up identically across models.** Same planning prompt, own workspace with
+  only the video, ffmpeg and the same Python (OpenCV, Pillow, NumPy, faster-whisper installed), no `vt`, no overview,
+  no answer, one resume. Differences:
+
+  | | DeepSeek | Sol | Argon |
+  |---|---|---|---|
+  | Environment line names faster-whisper / the Whisper models | yes | no | no |
+  | What the answering agent is told about the plan (`event.txt`) | "described from the question and a look at the video" | "described from the question alone" (inaccurate for this arm) | "described from the question alone" (inaccurate for this arm) |
+  | Planner time limit | 900 s at first; the 49 capped planners rerun without one | none | none |
+  | Internet from the planner's shell | used on 19 questions; the 7 credited ones rerun without | reachable, not used | reachable, not used |
+  | Planner ends on an API error | question-independent overview | question-independent overview | question marked as an error and rerun |
+  | Private `/tmp` | yes | no (machine's `/tmp`; no file-name collisions between planners) | no (as Sol) |
+
+- **Did the planners look at the video?** From the planner traces of all 444 questions per model:
+  - DeepSeek: commands on the video and opened images on 444/444 (about 15 commands and 27 images per question).
+  - Argon: commands on the video on 441/444, opened images on 438/444 (about 1-3 commands and 1.5-4 images).
+    VI q18, q25 and q135 extracted frames without opening them. YT MCQ q1253's planner wrote its plan in another format
+    (no "things"), so that question used the question-independent overview.
+  - Sol: successful commands on the video (ffprobe/ffmpeg/OpenCV) on 444/444, and frame images written on 443/444.
+    Whether it opened them is not recorded: Codex logs image views only in its session rollout, and the planner's
+    rollout was deleted with its workspace (the answering session's rollout is kept). Sol's video-plan results should
+    be described as "the planner processed the video into frame images; image views not logged".
+- **Pre-registrations.** The planning ablation was pre-registered in `docs/preregistration/preregistration_planagent_20261204.md`
+  (15-minute planner limit there; removed during the runs, as stated above). A second planning pre-registration on
+  branch `repo-cleanup` (8 frames, `--plan video`) never ran; it is kept in `archive/preregistration_not_run/`.
+- **Reproduction.** `bash harness/download.sh tables && bash scripts/reproduce_tables.sh` reproduces every number in
+  the tables above and in `docs/REBUTTAL_SIGNIFICANCE_20261207.md` from Hugging Face (checked on a clean copy).
+  `./vt-eval run --model {deepseek,sol,argon} --arm {base,text,overlay,flat,videoplan}` builds each arm's command as
+  its runs recorded it, with the models' own plans in `harness/plans/`.
+
 ## Still to do
 
 - Within-benchmark splits by difficulty and video length (exploratory).

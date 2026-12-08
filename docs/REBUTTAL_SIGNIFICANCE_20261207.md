@@ -2,7 +2,8 @@
 
 Run once, on the final numbers in `docs/REBUTTAL_RESULTS_20261207.md`, after every arm had finished. The test
 specification was written down before any test was computed. It is included below; the script is
-`rebuttal_archive/vtdev_scripts/tables/significance_20261207.py` on branch `rebuttal-archive-20261207`.
+`rebuttal_archive/vtdev_scripts/tables/significance_20261207.py` on branch `rebuttal-archive-20261207`;
+the same tests in this repository: `scripts/analysis/significance.py` (run by `scripts/reproduce_tables.sh`, identical output).
 
 ## Summary
 - **Confirmatory (pre-registered tests, exact McNemar on exact correctness, alpha 0.05):**
