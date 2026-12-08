@@ -6,17 +6,21 @@ How the code that produced the paper's runs is organised, and why. For commands,
 
 One run = one model, one arm, one question set. For each question the runner:
 
-1. **Plans** (Perception-as-Text arms only). One text-only LLM call reads the question, never the video or the answer,
-   and names what to prepare: things to track, the moment the question hinges on, whether hands, on-screen text or
-   motion matter (`run_eval.question_plan`). Plans are cached per question (`runs/_cache/question_plan.json`); the
-   reported runs' plans are in `harness/question_plans.json`.
+1. **Plans** (every arm except the baseline). The answering model itself writes the plan: one text-only call reads
+   the question, never the video or the answer, and names what to prepare: things to track, the moment the question
+   hinges on, whether hands, on-screen text or motion matter (`PLAN_PROMPT`). DeepSeek's plans come from
+   `run_eval.question_plan` (cached in `runs/_cache/question_plan.json`; the reported ones in
+   `harness/question_plans.json`); Sol's and Argon's from `harness/make_plans.py` (`harness/plans/`, passed with
+   `native.py --plan-file`). In the planning ablation (`--plan agent` / `--plan-agent`) an agent of the same model
+   writes the plan after it may watch the video (own workspace, no `vt`). `native.py` refuses a `--v5` run without a
+   plan source: until 2026-12-05 it silently used DeepSeek's plans for every model.
 2. **Prepares the overview** (`run_eval.prepare_overview`): sweep pages over the whole clip, camera motion, a change
    timeline, people and posture, replays, origins, close-ups of the planned moment, a speech transcript, plus the
    passes the plan asks for. Each pass is a `vt` command run by the runner; results go to `./overview/` in the agent's
    workspace as text files and images.
 3. **Runs the agent** in its own CLI (dsh, Gemini CLI or Codex) inside a bubblewrap sandbox, with the video, the
    overview and `vt` on its PATH. The agent decides what to call.
-4. **Consistency check**: the session is resumed with every measurement the agent received and the overview images
+4. **Consistency check** (optional, off in the final runs): the session is resumed with every measurement the agent received and the overview images
    it never opened, and asked to keep or revise its answer. The answer after this turn is scored; the one before it
    is kept as `first_answer` in `predictions.jsonl`. A session that ended without an answer is resumed once to ask for
    one (`resumed_for_answer`). What the turn changed and why later runs skip it (`--no-check`): [CHECK_TURN.md](CHECK_TURN.md).
@@ -65,20 +69,22 @@ environment are hidden from the agent.
 
 Per question, the first row with an answer and no error (API failures were retried; requests over the proxy's
 100 MiB limit count as unanswered and were not rerun). No time limit, except that DeepSeek sessions stop after one
-hour. Two answers obtained with leaked answer files count as wrong (`LEAKED` in `scripts/analysis/common.py`; see the
-supplement's errata). The one-hour leaderboard rule is reported as a sensitivity check.
+hour (except in its video-plan arm). Context overflows, oversized requests and CLI out-of-memory crashes count as wrong
+and were not rerun (`scripts/analysis/scoring_inputs/oversize_wrong.json`). The full rules and every deviation are in
+`docs/REBUTTAL_RESULTS_20261207.md`.
 
 ## Analysis
 
 `scripts/analysis/common.py` maps each (model, set, arm) to its run and applies the scoring rules; one script per table
 or test reads the runs from `runs/` (`VT_RUNS`). `scripts/reproduce_tables.sh` runs them all and compares the output
 with `results/expected_tables.txt`. The runs are on Hugging Face; `harness/download.sh tables` fetches what the analysis
-needs (scores and session logs) and flattens the repo's benchmark folders into `runs/`.
+needs (predictions and run.json of the reported runs, `scripts/analysis/fetch_runs.py`) into `runs/`.
 
 ## History and branches
 
-Each experiment was developed on its own branch so that code in use by running jobs stayed fixed: `native-cli`,
-`ablation-observation` (overlays), their merge `native-overlay`, and `ablation-actions` (the flat-tools ablation: the
-same models as flat model-level commands) are all merged into `main`. The setup and queue scripts of the machines the
-runs used are kept in `archive/` for provenance; deviations from the protocol and fixes
-to third-party software are listed in the supplement and in `scripts/patches/apply_patches.py`.
+Each experiment was developed on its own branch so that code in use by running jobs stayed fixed. The reported runs'
+branches are all merged into `final`: `native-cli` (Sol and Argon Text, Sol's video plan), `native-overlay` (Overlay,
+Argon's video plan), `native-flatovl` (Argon's flat tools in overlay mode), `native-tools` (Sol's flat tools),
+`ablation-observation` and `ablation-actions` (DeepSeek's overlay, flat-tools and video-plan arms). The launchers, job
+lists and scoring scripts of the December reruns are on `rebuttal-archive-20261207`; the setup and queue scripts of
+the machines are in `archive/`. Fixes to third-party software are in `scripts/patches/apply_patches.py`.

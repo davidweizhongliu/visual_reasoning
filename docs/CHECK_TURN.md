@@ -42,7 +42,7 @@ The turn's prompt and output are in `traces/qNNNN/reconcile_prompt.txt` and `std
 ## What it changed
 
 Over all 3,552 Perception-as-Text sessions in the paper (eight models, four sets;
-`scripts/analysis/check_and_split.py`):
+`scripts/analysis/check_and_split.py`, removed on 2026-12-07 with the runs it read; it is on branch `clean`):
 
 | Sessions | Answer changed | Wrong to right | Right to wrong | Wrong to wrong |
 |---|---|---|---|---|

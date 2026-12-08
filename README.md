@@ -2,8 +2,10 @@
 
 Code, data pointers and run records for *Perception-as-Text: An Agent-Computer Interface for Video Reasoning*. An
 agent answers questions about a video in its own command-line interface (dsh, Gemini CLI or Codex); the harness adds
-a `vt` command whose specialist models report measurements as text, an overview of the video prepared before the
-agent starts, and a consistency check after its answer. How the pieces fit together: [docs/DESIGN.md](docs/DESIGN.md).
+a `vt` command whose specialist models report measurements as text, and an overview of the video prepared before the
+agent starts from a plan the same model writes from the question. How the pieces fit together:
+[docs/DESIGN.md](docs/DESIGN.md). Final results: [docs/REBUTTAL_RESULTS_20261207.md](docs/REBUTTAL_RESULTS_20261207.md)
+(read its "Corrections and disclosures" section).
 
 Only want the paper's numbers? Skip to [Reproduce the tables](#reproduce-the-tables-no-gpu): no GPU, no API keys.
 
@@ -76,7 +78,7 @@ Every evaluation is one command: a model, an arm and a set.
 ```bash
 ./vt-eval list                                                     # the models, arms and sets below
 ./vt-eval run --model deepseek --arm text --set video-index        # a run
-./vt-eval run --model argon --arm overlay --set vstat-mc --dry-run # print the command it would run
+./vt-eval run --model argon --arm overlay --set vstat-mc --dry-run # print the command it would run (no cost)
 ./vt-eval run --model sol --arm base --set vstat-numeric -- --index 34 --index 38   # only some questions
 ./vt-eval score video-index_deepseek_text                          # accuracy; VSTAT exact match and MRA
 ```
@@ -86,23 +88,26 @@ Runs go to `<paths.runs>/<set>_<model>_<arm>/` (or `--name`) and resume when res
 | Arm (`--arm`) | What the agent gets |
 |---|---|
 | `base` | baseline: its own CLI and shell only |
-| `text` | **Perception-as-Text**: `vt` (measurements as text) and the overview, prepared from a plan made from the question text alone |
+| `text` | **Perception-as-Text**: `vt` (measurements as text) and the overview, prepared from a plan the same model wrote from the question text alone |
 | `overlay` | ablation: the same measurements drawn on frames instead of returned as text |
-| `flat` | ablation: the same models as 13 flat model-level commands with raw outputs (DeepSeek only) |
-| `videoplan` | planning ablation: the plan is made from the question and 8 evenly spaced frames (DeepSeek only) |
+| `flat` | ablation: the same models as flat model-level commands, in each model's ablation mode (DeepSeek and Sol: raw outputs; Argon: drawn on frames) |
+| `videoplan` | planning ablation: the plan is written by an agent of the same model that may watch the video first (Argon: overlay mode) |
+
+Every arm except `base` uses the answering model's own plan: DeepSeek's text plans are seeded from
+`harness/question_plans.json`, Sol's and Argon's are `harness/plans/{sol,argon}.json` (made by `harness/make_plans.py`
+with the same prompt). `native.py` refuses to start a `--v5` run without a plan source: before 2026-12-05 it silently
+used DeepSeek's plans for every model, and those runs are not reported (`--deepseek-plans` reproduces them).
 
 | Model (`--model`) | Paper name | Agent CLI |
 |---|---|---|
 | `deepseek` | DeepSeek-V4.1-Flash-1017 | dsh 0.2.1-rc.2 (`harness/run_eval.py`) |
-| `argon`, `gem38flash`, `gem36flash` | Gemini 4 Argon, Gemini 3.8 / 3.6 Flash | Gemini CLI (`harness/native.py`) |
-| `hydrogen`, `carbon` | Gemini 4 Hydrogen / Carbon | Gemini CLI 0.64.0, `--nudge` (added automatically) |
-| `sol`, `terra` | GPT-6.1 Sol / Terra | Codex |
+| `sol` | GPT-6.1 Sol | Codex 0.154.0 (`harness/native.py`) |
+| `argon` | Gemini 4 Argon | Gemini CLI 0.57.0 (`harness/native.py`) |
 
 | Set (`--set`) | Questions |
 |---|---|
 | `video-index` | Video-Index 1.1, 144 |
 | `vstat-numeric`, `vstat-mc`, `vstat-selfrec` | VSTAT YouTube numeric, YouTube multiple choice, self-recorded; 100 each |
-| `vstat-heldout` | VSTAT held-out YouTube numeric, 393 |
 | `hss` | HSS video subset, 44 (the development set) |
 
 ### vt servers on a SLURM GPU node
@@ -142,26 +147,23 @@ Check your cluster's rules for long-running processes on the machine that runs t
 
 | Experiment | Commands |
 |---|---|
-| Main results (Tables 1, 3) | `./vt-eval run --model M --arm base` and `--arm text`, for every model `M`, on `video-index`, `vstat-numeric`, `vstat-mc`, `vstat-selfrec` |
-| Overlay ablation | `./vt-eval run --model M --arm overlay` for `deepseek`, `argon`, `sol` on the same four sets |
-| Flat-tools ablation | `./vt-eval run --model deepseek --arm flat` on the same four sets |
-| Planning ablation | `./vt-eval run --model deepseek --arm videoplan` on the same four sets |
-| Held-out replication | `./vt-eval run --model argon --arm base`, `text`, `overlay` with `--set vstat-heldout` |
-
-For example, every DeepSeek arm on Video-Index:
+Every reported result is one model x arm x set: `deepseek`, `sol`, `argon` x `base`, `text`, `overlay`, `flat`,
+`videoplan` x `video-index`, `vstat-numeric`, `vstat-mc`, `vstat-selfrec`. For example, every arm of one model:
 
 ```bash
-for arm in base text overlay flat; do ./vt-eval run --model deepseek --arm $arm --set video-index; done
+for arm in base text overlay flat videoplan; do ./vt-eval run --model sol --arm $arm --set video-index; done
 ```
 
 Notes:
-- Gemini 4 Argon and Gemini 3.8 / 3.6 Flash's Video-Index baselines in the paper are the leaderboard's official runs,
-  read from Video-Index's own trace archives; rerunning them is optional.
+- DeepSeek's and Argon's Video-Index baselines are the leaderboard's official results (rerunning them is optional);
+  Sol is not on the leaderboard, and its baseline is our own run with the leaderboard's protocol.
+- Time limits as reported: DeepSeek 3600 s per question except its video plan (none); Sol and Argon none. Routes
+  (`routes:` in config.yaml): Sol's arms used OpenAI directly and OpenRouter, Argon's the Kaggle proxy and Vertex AI.
 - No arm runs the consistency check (check turn) any more: the method's answer is the one before it, which is what
   the paper reports. The paper's earlier text runs did run it; their first answers are what is compared. To get it
   back on a DeepSeek run, add `-- --reconcile`.
 - What is pinned: Python packages, agent CLI versions, every model revision (`harness/models.json`), dataset revisions
-  and the question plans (`./vt-eval run` seeds them, so the prepared overviews match the paper's). What is not: the
+  and each model's question plans (so the prepared overviews match the paper's). What is not: the
   served models behind the API names, and sampling. Agent runs are noisy (two baseline DeepSeek runs on Video-Index
   disagreed on 23 of 144 questions), so a rerun lands near, not on, a reported number.
 - To put your runs into the paper's tables, give them the reported runs' names (`--name`; see
@@ -169,37 +171,42 @@ Notes:
 
 ## Reproduce the tables (no GPU)
 
-Every table and test in the paper and supplement, from the released runs (on Hugging Face:
-`dl3533/vt-harness-runs`). Needs only [uv](https://docs.astral.sh/uv/) and a Hugging Face login with access to
-`Video-Index/Video-Index-v1-1` and the runs repo; no install step, no GPU, no API keys. About 30 minutes.
+Every reported table and test, from the released runs (on Hugging Face: `dl3533/vt-harness-runs`). Needs only
+[uv](https://docs.astral.sh/uv/) and a Hugging Face login with access to `Video-Index/Video-Index-v1-1` and the runs
+repo; no install step, no GPU, no API keys. Downloads about 12 MB (predictions and run.json files) and takes minutes.
 
 ```bash
-bash harness/download.sh tables      # dataset metadata + the reported runs' scores and session logs (no videos)
+bash harness/download.sh tables      # Video-Index metadata + the reported runs' predictions (no videos, no traces)
 bash scripts/reproduce_tables.sh     # writes results/tables.txt and checks it against results/expected_tables.txt
 ```
 
-`results/tables.txt` lists, per script: Tables 1 and 3 and the per-model tests (`main_results.py`), Table 2
-(`tasks.py`), Table 4 and tool-use rates (`tool_use.py`), the held-out test (`heldout.py`), Table 5 (`overlays.py`),
-the supplement's Table 6 intervals (`table6_cis.py`), and the analyses without the consistency check and with a
-question-level tool-use split (`check_and_split.py`). All tests are seeded, so the output is identical on every
-machine. The numbers include the corrections in the supplement's errata (two leaked answers count as wrong: `LEAKED`
-in `scripts/analysis/common.py`); `scripts/analysis/leak_audit.py` reruns the leakage audit.
+`results/tables.txt` lists, per script: the results tables of `docs/REBUTTAL_RESULTS_20261207.md`
+(`final_tables.py`), the tests of `docs/REBUTTAL_SIGNIFICANCE_20261207.md` (`significance.py`), Table 2 (`tasks.py`)
+and session times (`session_time.py`). All tests are seeded, so the output is identical on every machine.
+`scripts/analysis/common.py` maps each model, set and arm to its run folders and holds the scoring rules;
+`scripts/analysis/leak_audit.py` reruns the leakage audit (it needs the session traces).
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `install.sh`, `config.example.yaml`, `vt-eval` | install, configuration, the one command for every run |
-| `harness/run_eval.py` | runner for dsh: sandbox, `vt` servers, overview, agent turn, consistency check |
-| `harness/native.py` | runner for Gemini CLI and Codex, reusing `run_eval.py`'s sandbox, overview and check |
+| `harness/run_eval.py` | runner for dsh: sandbox, `vt` servers, plan, overview, agent turn, optional check turn |
+| `harness/native.py` | runner for Gemini CLI and Codex, reusing `run_eval.py`'s sandbox and overview |
+| `harness/plans/`, `harness/make_plans.py`, `harness/question_plans.json` | each model's own question plans (Sol, Argon; DeepSeek) |
 | `harness/vt_eval.py`, `harness/config.py` | `vt-eval`'s model / arm / set presets, and `config.yaml` -> environment |
 | `harness/vtools/`, `harness/bin/vt` | the `vt` commands (`vt --help` is what the agent reads) and the GPU server |
 | `harness/vtools/observe.py`, `harness/bin_sealed/` | overlay ablation: measurements drawn on frames, sealed client |
-| `harness/vtools/vm.py`, `harness/bin_tools/` | flat-tools ablation: the models as flat commands, sealed client |
+| `harness/vtools/vm.py`, `harness/bin_tools/`, `bin_tools_sealed/` | flat-tools ablation: the models as flat commands (raw outputs; or drawn by `vtools/observe_flat.py`) |
 | `harness/prompt_vtools.txt`, `prompt_tools.txt`, `agent/` | the paragraph added to the agent's prompt; sandbox and agent configuration |
 | `harness/install*.sh`, `download.sh`, `score.py`, `native_cli_pins/` | installers, downloads, scoring, pinned agent CLIs |
 | `scripts/analysis/` | every table and test in the paper (`scripts/reproduce_tables.sh` runs them all) |
 | `scripts/evaluation/` | dataset conversion, downloads, frozen samples (`frozen_samples/*.json`) |
 | `scripts/patches/apply_patches.py` | fixes to third-party code (faster-whisper/PyAV; Gemini CLI), applied by the installers |
 | `docs/` | design notes, the check turn, pre-registrations and rebuttal results |
-| `archive/` | the setup and queue scripts of the machines the reported runs used (provenance; not needed above) |
+| `archive/` | the setup and queue scripts of the machines the reported runs used, and a pre-registration that never ran (provenance) |
+
+Each arm was run from a worktree of its own branch; all of them are merged here: `native-cli` (Sol and Argon Text,
+Sol's video plan), `native-overlay` (Overlay, Argon's video plan), `native-flatovl` (Argon's flat tools),
+`native-tools` (Sol's flat tools), `ablation-observation` and `ablation-actions` (DeepSeek). The launchers, job lists
+and scoring scripts of the December reruns are on branch `rebuttal-archive-20261207`.
