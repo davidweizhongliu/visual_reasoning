@@ -397,9 +397,8 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
 
 
 SPEECH_OVERVIEW = False              # set by --speech-overview
-TOOLS = 'vt'                         # 'models' = the tool-menu ablation (set by native.py --tools models)
 _OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
-TOOLS = 'vt'                         # set by --tools: 'models' = the flat-tools ablation
+TOOLS = 'vt'                         # set by --tools (run_eval.py, native.py): 'models' = the flat-tools ablation
 PLAN_FROM = 'the question alone'     # what the plan was made from, as event.txt tells the agent (--plan)
 SLURM = False                        # set by --slurm: the overview's passes run in the SLURM job too
 OVERVIEW_TIMELINE_MAX_S = 600      # every-frame change timeline for clips up to 10 min; longer ones get the scene outline

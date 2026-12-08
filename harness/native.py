@@ -417,7 +417,7 @@ def cli_cmd(args, workspace, system, schema, resume=None):
                   '-c', 'model_provider="kaggle"', '-c', 'web_search="disabled"',
                   '-c', f'model_catalog_json="{catalog}"',
                   '-c', 'suppress_unstable_features_warning=true', '-c', 'project_doc_max_bytes=0',
-                  '-c', f'model_instructions_file="{cfg / "instructions.txt"}"',
+                  *(['-c', f'model_instructions_file="{cfg / "instructions.txt"}"'] if system else []),  # planner: Codex default
                   '-c', f'log_dir="{state / "logs"}"', '-c', f'sqlite_home="{state}"',
                   '-c', 'shell_environment_policy.inherit="none"',
                   '-c', 'shell_environment_policy.set=' + toml(envset)]
@@ -425,7 +425,7 @@ def cli_cmd(args, workspace, system, schema, resume=None):
             common += ['--enable', f]
         for f in CODEX_FEATURES_OFF:
             common += ['--disable', f]
-        out = ['--output-schema', str(cfg / 'schema.json'), '--output-last-message', str(state / 'final.json')]
+        out = (['--output-schema', str(cfg / 'schema.json')] if schema else []) + ['--output-last-message', str(state / 'final.json')]
         x = str(CLI_ROOT / 'codex' / 'node_modules' / '.bin' / 'codex')
         flags = ['--ignore-user-config', '--ignore-rules', '--strict-config', '--skip-git-repo-check', '--json']
         if not args.v5:
@@ -618,16 +618,25 @@ def _plan_from_text(text):
     return None
 
 
-def _assistant_text(out):
-    """The assistant's text in a Gemini CLI stream-json output (delta messages joined)."""
+def _assistant_text(out, agent='gemini'):
+    """The assistant's text in a CLI's JSON output: Gemini stream-json deltas joined; Codex agent_message items."""
+    if agent == 'codex':
+        return '\n'.join(e['item'].get('text', '') for e in events(out)
+                         if e.get('type') == 'item.completed' and e.get('item', {}).get('type') == 'agent_message')
     return ''.join(e.get('content', '') for e in events(out) if e.get('type') == 'message' and e.get('role') == 'assistant')
 
 
-def agent_plan(q, src, args, out_dir, tag, trace, gpu):   # 2026-12-06: fixed 900 s cap removed -> the run's --timeout (0 = none)
+def _codex_sid(out):
+    return next((e.get('thread_id') for e in events(out) if e.get('type') == 'thread.started'), None)
+
+
+def agent_plan(q, src, args, out_dir, tag, trace, gpu):
     """The plan from a CLI session of the model that may watch the video; resumed once if it ends without the JSON;
-    {} (the question-independent overview) if it still has none. Own workspace, no vt; trace in <trace>/plan/."""
-    if args.agent != 'gemini':
-        raise NotImplementedError('--plan-agent: Gemini CLI only so far')
+    {} (the question-independent overview) if it still has none. Own workspace, no vt; trace in <trace>/plan/.
+    Time limit: the run's --timeout (0 = none), as for the answer session (2026-12-06: was a fixed 900 s).
+    Gemini CLI as in native-overlay (Argon), Codex as in native-cli (Sol)."""
+    if args.agent not in ('gemini', 'codex'):
+        raise NotImplementedError('--plan-agent: Gemini CLI and Codex only')
     ws, ptrace = out_dir / 'work' / (tag + '_plan'), trace / 'plan'
     if ws.exists():
         shutil.rmtree(ws)
@@ -635,6 +644,8 @@ def agent_plan(q, src, args, out_dir, tag, trace, gpu):   # 2026-12-06: fixed 90
     ptrace.mkdir(parents=True, exist_ok=True)
     os.link(src, ws / 'video.mp4')
     prompt = PLAN_AGENT_PROMPT.replace('{video}', 'video.mp4') + q['question'] + '\n\n' + PLAN_AGENT_ENV
+    if args.agent == 'codex':                # Codex's own name for its image tool (as the answer prompt does)
+        prompt = prompt.replace('read_file', 'view_image')
     (ptrace / 'prompt.txt').write_text(prompt)
     pargs = argparse.Namespace(**vars(args))
     pargs.bin_dirs = [d for d in args.bin_dirs if d not in (rv.HERE / 'bin', rv.HERE / 'bin_sealed', rv.HERE / 'bin_tools',
@@ -645,17 +656,18 @@ def agent_plan(q, src, args, out_dir, tag, trace, gpu):   # 2026-12-06: fixed 90
     started = time.monotonic()
     left = lambda: max(120, args.timeout - (time.monotonic() - started)) if args.timeout else None
     out, _ = call(pargs, ws, ptrace, '', cli_cmd(pargs, ws, '', ''), prompt, env, left())
-    plan, resumed = _plan_from_text(_assistant_text(out)), False
-    if plan is None:
-        out2, _ = call(pargs, ws, ptrace, '_resume', cli_cmd(pargs, ws, '', '', resume=True),
+    plan, resumed, out2 = _plan_from_text(_assistant_text(out, args.agent)), False, None
+    sid = _codex_sid(out) if args.agent == 'codex' else True
+    if plan is None and sid:
+        out2, _ = call(pargs, ws, ptrace, '_resume', cli_cmd(pargs, ws, '', '', resume=sid),
                        'You stopped without the plan. Reply now with the plan as JSON only, in the form given above.',
                        env, left())
-        plan, resumed = _plan_from_text(_assistant_text(out2)), True
+        plan, resumed = _plan_from_text(_assistant_text(out2, args.agent)), True
     shutil.rmtree(ws, ignore_errors=True)
     (ptrace / 'plan.json').write_text(json.dumps(dict(plan=plan, resumed=resumed,
                                                       seconds=round(time.monotonic() - started, 1)),
                                                  ensure_ascii=False, indent=1))
-    if plan is None:
+    if plan is None and args.agent == 'gemini' and out2 is not None:
         # 2026-12-06 (user OK): a planner that ended on an API error (Gemini CLI result status "error", e.g. 429 /
         # "fetch failed") is an API failure, not the model declining to plan: the question becomes an error row and is
         # rerun, instead of being answered with the question-independent overview (as happened to YT MCQ q686).
