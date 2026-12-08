@@ -14,10 +14,14 @@ paths:
 keys:
   deepseek: ~/.secrets/deepseek.env          # DEEPSEEK_API_KEY (DeepSeek-V4.1-Flash in dsh)
   model_proxy: ~/.secrets/kaggle_proxy.env   # MODEL_PROXY_URL, MODEL_PROXY_API_KEY (Gemini and GPT, Kaggle's model proxy)
-  # openrouter: ~/.secrets/openrouter.env    # OPENROUTER_API_KEY (only with routes.gpt: openrouter)
+  # openrouter: ~/.secrets/openrouter.env    # OPENROUTER_API_KEY (routes.gpt or routes.gemini: openrouter)
+  # openai: ~/.secrets/openai.env            # OPENAI_API_KEY (routes.gpt: openai)
 
+# Where the Gemini and GPT requests go. The reported runs used: Sol Bare kaggle; Sol's other arms openai and openrouter
+# (split per run folder); Argon Bare and Text kaggle, Overlay kaggle/openrouter/vertex, Flat tools and Video plan vertex.
 routes:
-  gpt: kaggle                 # kaggle (as in the paper) or openrouter (Codex models through OpenRouter)
+  gpt: kaggle                 # kaggle, openrouter or openai (OpenAI's API directly)
+  gemini: kaggle              # kaggle, openrouter, or vertex (a local relay to Vertex AI: archive/runs/_vertex_relay.py)
 
 gpu:
   devices: [0]                # GPUs for the vt servers, e.g. [0, 1]; empty = every GPU nvidia-smi lists; VT_GPUS

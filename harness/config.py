@@ -92,8 +92,13 @@ def settings(cfg, path=None):
             env[var] = str(slurm[key])
     if slurm.get('enabled'):
         env['VT_SLURM'] = '1'
-    if (cfg.get('routes') or {}).get('gpt') == 'openrouter':
+    routes = cfg.get('routes') or {}
+    if routes.get('gpt') == 'openrouter':
         env['NATIVE_CODEX_ROUTE'] = 'openrouter'
+    elif routes.get('gpt') == 'openai':
+        env['VT_OPENAI_DIRECT'] = '1'                 # vt-eval adds native.py --openai-direct (OPENAI_API_KEY)
+    if routes.get('gemini') in ('openrouter', 'vertex'):
+        env['NATIVE_GEMINI_ROUTE'] = routes['gemini']
     hide += [str(_path(p)) for p in (cfg.get('sandbox') or {}).get('hide') or []]
     if path is not None:
         hide.append(str(Path(path).resolve()))

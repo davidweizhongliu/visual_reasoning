@@ -26,39 +26,43 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402
 
-# name: (runner, agent CLI, model id as the CLI names it, extra flags, extra environment, paper name)
+# name: (runner, agent CLI, model id as the CLI names it, extra flags, extra environment, paper name). The three models
+# the paper reports. Other models (Gemini 3.8 / 3.6 Flash, Hydrogen, Carbon, Terra) were run only with DeepSeek's
+# plans before 2026-12-05 and are not reported; native.py --deepseek-plans reproduces those superseded runs.
 MODELS = {
     'deepseek':   ('dsh', None, 'deepseek-flash', [], {}, 'DeepSeek-V4.1-Flash-1017'),
-    'argon':      ('native', 'gemini', 'gemini-4-argon', [], {}, 'Gemini 4 Argon'),
-    'gem38flash': ('native', 'gemini', 'gemini-3.8-flash', [], {}, 'Gemini 3.8 Flash'),
-    'gem36flash': ('native', 'gemini', 'gemini-3.6-flash', [], {}, 'Gemini 3.6 Flash'),
-    'hydrogen':   ('native', 'gemini', 'gemini-4-hydrogen', ['--nudge'], {'NATIVE_GEMINI_CLI': '064'}, 'Gemini 4 Hydrogen'),
-    'carbon':     ('native', 'gemini', 'gemini-4-carbon', ['--nudge'], {'NATIVE_GEMINI_CLI': '064'}, 'Gemini 4 Carbon'),
     'sol':        ('native', 'codex', 'gpt-6.1-sol', [], {}, 'GPT-6.1 Sol'),
-    'terra':      ('native', 'codex', 'gpt-6.1-terra', [], {}, 'GPT-6.1 Terra'),
+    'argon':      ('native', 'gemini', 'gemini-4-argon', [], {}, 'Gemini 4 Argon'),
 }
-# Perception-as-Text in run_eval.py. No check turn (--reconcile / native --no-check): the method's answer is the one
-# before it, as reported in the paper; add `-- --reconcile` to a DeepSeek run to get it back.
+# Each model's own question plans (text-only, same prompt as DeepSeek's; harness/make_plans.py made them).
+PLAN_FILES = {'sol': 'plans/sol.json', 'argon': 'plans/argon.json'}
+# Perception-as-Text in run_eval.py. No check turn: the method's answer is the one before it (DeepSeek's Text,
+# Overlay and Flat runs had one and are scored on the answer before it); add `-- --reconcile` to get it back.
 V5 = ['--vtools', '--overview', '--origins', '--speech-overview']
-# arm: (run_eval.py flags, native.py flags or None if the arm was not run with the native CLIs, description)
+# arm: (run_eval.py flags, native.py flags, description). Native arms other than base also get the model's plan file
+# (--plan-file) unless they make their plan with --plan-agent.
 ARMS = {
     'base':    ([], [], 'baseline: the agent CLI and its own shell only'),
     'text':    (V5, ['--v5', '--no-check'], 'Perception-as-Text: vt and the overview prepared from a text-only plan'),
     'overlay': (V5 + ['--observation', 'overlay'], ['--v5', '--no-check', '--observation', 'overlay'],
                 'ablation: the same measurements drawn on frames instead of returned as text'),
-    'flat':    (V5 + ['--tools', 'models'], None,
-                'ablation: the same models as 13 flat model-level commands (DeepSeek only)'),
-    'videoplan': (V5 + ['--plan', 'video'], None,
-                  'planning ablation: the plan is made from the question and 8 frames, not the question alone '
-                  '(DeepSeek only)'),
+    'flat':    (V5 + ['--tools', 'models'], ['--v5', '--no-check', '--tools', 'models'],
+                'ablation: the same models as flat model-level commands (in each model\'s ablation mode)'),
+    'videoplan': (V5 + ['--plan', 'agent'], ['--v5', '--no-check', '--plan-agent'],
+                  'planning ablation: the plan is written by an agent of the same model that may watch the video'),
 }
+# Each model's ablation mode, as run: Argon's flat-tools and video-plan arms used overlays (its overlay arm led its text
+# arm), DeepSeek's and Sol's used text.
+ARM_EXTRA = {('argon', 'flat'): ['--observation', 'overlay'], ('argon', 'videoplan'): ['--observation', 'overlay']}
+# Per-question time limit (seconds; 0 = none) where the reported runs differ from config.yaml's run: settings:
+# DeepSeek's video-plan runs had none (DeepSeek's other arms: 3600 s, the default).
+TIMEOUT = {('deepseek', 'videoplan'): 0}
 # set: (dataset folder, frozen sample or None for all questions, native --bench, description)
 SETS = {
     'video-index':   ('video_index_v1_1', None, 'videoindex', 'Video-Index 1.1, 144 questions'),
     'vstat-numeric': ('vstat', 'vstat_youtube_numeric100', 'vstat', 'VSTAT YouTube numeric, 100'),
     'vstat-mc':      ('vstat', 'vstat_youtube100', 'vstat', 'VSTAT YouTube multiple choice, 100'),
     'vstat-selfrec': ('vstat', 'vstat_selfrecorded100', 'vstat', 'VSTAT self-recorded, 100'),
-    'vstat-heldout': ('vstat', 'vstat_youtube_numeric_heldout393', 'vstat', 'VSTAT held-out YouTube numeric, 393'),
     'hss':           ('hss', 'hss_video44', 'hss', 'HSS video subset, 44 (development set)'),
 }
 SAMPLES = REPO / 'scripts' / 'evaluation' / 'frozen_samples'
@@ -95,8 +99,9 @@ def build(args, cfg):
         else:
             extra.append(a)
     if runner == 'dsh':
+        timeout = TIMEOUT.get((args.model, args.arm), run.get('timeout_s', 3600))
         cmd = [python(), 'run_eval.py', '--dataset', str(datasets / folder), '--name', name, '--runs', str(runs),
-               '--workers', workers, '--timeout', str(run.get('timeout_s', 3600))] + dflags
+               '--workers', workers, '--timeout', str(timeout or 999999)] + dflags   # run_eval: 999999 = no limit
         picked = sorted(json.load(open(SAMPLES / f'{sample}.json'))['indices']) if sample else None
         if only:
             picked = [i for i in only if picked is None or i in set(picked)]
@@ -104,10 +109,14 @@ def build(args, cfg):
                 sys.exit(f'none of --index {only} is in the {args.set} set')
         cmd += [a for i in picked for a in ('--index', str(i))] if picked is not None else ['--all']
     else:
-        if nflags is None:
-            sys.exit(f'the {args.arm} arm was run with DeepSeek only (try --model deepseek)')
+        nflags = nflags + ARM_EXTRA.get((args.model, args.arm), [])
+        if args.arm not in ('base', 'videoplan'):
+            nflags = nflags + ['--plan-file', str(HERE / PLAN_FILES[args.model])]
+        if agent == 'codex' and os.environ.get('VT_OPENAI_DIRECT') == '1':
+            nflags = nflags + ['--openai-direct']          # config.yaml routes.gpt: openai
+        timeout = TIMEOUT.get((args.model, args.arm), run.get('native_timeout_s', 0))
         cmd = [python(), 'native.py', '--agent', agent, '--model', model_id, '--name', name, '--runs', str(runs),
-               '--workers', workers, '--timeout', str(run.get('native_timeout_s', 0))] + mflags + nflags
+               '--workers', workers, '--timeout', str(timeout)] + mflags + nflags
         cmd += ['--bench', bench] + (['--sample', sample] if sample else [] if only else ['--all'])
         cmd += [a for i in only for a in ('--index', str(i))]   # native.py: --sample with --index = their overlap
     if args.arm != 'base' and (args.slurm or os.environ.get('VT_SLURM') == '1'):
