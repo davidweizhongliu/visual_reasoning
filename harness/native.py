@@ -69,6 +69,21 @@ V5_NOTE = ('Also available for this question (in addition to the tools above): t
            'images to ./vt_out/, and evidence prepared before you started in ./overview/.')
 V5_NOTE_NO_OVERVIEW = ('Also available for this question (in addition to the tools above): the `vt` command, '
                        'which writes its images to ./vt_out/.')
+# --tools models (tool-menu ablation): the same notes, naming the flat model commands instead of `vt`. Text mode (as
+# native-tools, Sol): their outputs are files; overlay mode (as native-flatovl, Argon): images.
+V5_NOTE_TOOLS = {'json': ('Also available for this question (in addition to the tools above): one shell command per '
+                          'vision model (listed below), which write their files to ./vt_out/, and evidence prepared '
+                          'before you started in ./overview/.'),
+                 'overlay': ('Also available for this question (in addition to the tools above): one shell command per '
+                             'vision model (listed below), which write their images to ./vt_out/, and evidence prepared '
+                             'before you started in ./overview/.')}
+V5_NOTE_NO_OVERVIEW_TOOLS = {'json': ('Also available for this question (in addition to the tools above): one shell '
+                                      'command per vision model (listed below), which write their files to ./vt_out/.'),
+                             'overlay': ('Also available for this question (in addition to the tools above): one shell '
+                                         'command per vision model (listed below), which write their images to '
+                                         './vt_out/.')}
+
+
 def answer_again(agent, key='answer_letter'):
     """The leaderboard's closing instruction of each CLI, for the answer key of the question (answer_letter on
     Video-Index; answer_number for VSTAT numeric questions)."""
@@ -622,7 +637,8 @@ def agent_plan(q, src, args, out_dir, tag, trace, gpu):   # 2026-12-06: fixed 90
     prompt = PLAN_AGENT_PROMPT.replace('{video}', 'video.mp4') + q['question'] + '\n\n' + PLAN_AGENT_ENV
     (ptrace / 'prompt.txt').write_text(prompt)
     pargs = argparse.Namespace(**vars(args))
-    pargs.bin_dirs = [d for d in args.bin_dirs if d not in (rv.HERE / 'bin', rv.HERE / 'bin_sealed', rv.HERE / 'bin_tools')]  # no vt / tools for the planner (2026-12-06: bin_sealed was missed)
+    pargs.bin_dirs = [d for d in args.bin_dirs if d not in (rv.HERE / 'bin', rv.HERE / 'bin_sealed', rv.HERE / 'bin_tools',
+                                                            rv.HERE / 'bin_tools_sealed')]   # no vt / tools for the planner
     env = cli_env(pargs, ws, gpu)
     env.pop('VT_SERVER', None)
     pargs.call_env = env
@@ -722,7 +738,8 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
         # Ablation: v5 without the prepared overview (vt + the check turn, whose digest is then only the agent's own
         # vt measurements; no unopened close-ups to list).
         os.link(src, vpath)
-        user = user + '\n\n' + V5_NOTE_NO_OVERVIEW + '\n\n' + args.vt_paragraph
+        user = (user + '\n\n' + (V5_NOTE_NO_OVERVIEW_TOOLS[args.observation] if args.tools == 'models' else V5_NOTE_NO_OVERVIEW) + '\n\n'
+                + args.vt_paragraph)
     elif args.v5:
         # The overview is built under the dataset's file name (same cached passes and evidence as the DeepSeek v5
         # run), then the video takes the leaderboard's name and the overview text follows it.
@@ -769,7 +786,8 @@ def _run_one(q, idx, args, out_dir, lock, preds_path, gpu):
                 t = f.read_text(errors='replace')
                 if src.name in t:
                     f.write_text(t.replace(src.name, VIDEO_PATH[args.agent]))
-        user = user + '\n\n' + V5_NOTE + '\n\n' + args.vt_paragraph + '\n\n' + ov
+        user = (user + '\n\n' + (V5_NOTE_TOOLS[args.observation] if args.tools == 'models' else V5_NOTE) + '\n\n' + args.vt_paragraph
+                + '\n\n' + ov)
     else:
         os.link(src, vpath)
     prompt = user                                   # (Gemini's prompt already starts with the leaderboard preamble)
@@ -898,6 +916,10 @@ def main():
     p.add_argument('--observation', choices=['json', 'overlay'], default='json',
                    help='with --v5: how vt results reach the agent: json (v5) or overlay (ablation: measurements drawn '
                         'on frames, sealed vt client; as run_eval.py --observation overlay)')
+    p.add_argument('--tools', choices=['vt', 'models'], default='vt',
+                   help='with --v5: vt = the intent-level commands; models = the tool-menu ablation (flat commands, one '
+                        'per model: sam3, siglip, depth-anything, moge, vitpose, ocr, whisper, ...): raw outputs, or with '
+                        '--observation overlay drawn on frames and charts by vtools/observe_flat.py (2026-12-06)')
     p.add_argument('--plan-file', type=Path,
                    help='with --v5: question plans written by the answering model itself (JSON sha1(PLAN_PROMPT + '
                         'question) -> plan, e.g. runs/_argon_plans.json) instead of the cached DeepSeek plans; a '
@@ -931,6 +953,22 @@ def main():
         # so the Gemini/GPT v5 runs before 2026-12-05 had another model's plans. The plan source is now explicit.
         sys.exit('--v5 needs a plan source: --plan-file (the model\'s own plans, made with make_plans.py) or '
                  '--plan-agent; --deepseek-plans reproduces the superseded runs that used DeepSeek\'s plans')
+    if args.v5 and args.tools == 'models':
+        # Tool-menu ablation (ablation-actions 2fe188b; native CLIs 2026-12-06): one flat shell command per model, the
+        # vt server runs them; the vt code and the model environment are hidden from the agent, so the models are
+        # reachable only through the flat commands. Text mode: bin_tools/ (raw outputs, as DeepSeek's and Sol's runs);
+        # overlay mode: bin_tools_sealed/ (results drawn by vtools/observe_flat.py, as Argon's run), plus the folder of
+        # numeric sidecars (VT_FLAT_PRIVATE: masks, maps, embeddings; deleted after drawing), hidden too.
+        rv.TOOLS = 'models'
+        venv = (rv.HERE / '.venv').resolve()
+        hide = [str(rv.HERE / 'vtools'), str(venv), str(venv.parent / 'vtools')]
+        if args.observation == 'overlay':
+            private = rv.HERE / '.flat_private'
+            private.mkdir(exist_ok=True)                  # must exist when the sandbox is built (hidden as a folder)
+            os.environ['VT_FLAT_PRIVATE'] = str(private)  # before the vt servers start: they inherit it
+            hide.append(str(private))
+        cur = [h for h in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if h]
+        os.environ['VT_SANDBOX_HIDE'] = ':'.join(cur + [h for h in hide if h not in cur])
     if args.openai_direct:
         if args.agent != 'codex':
             sys.exit('--openai-direct is for --agent codex only')
@@ -1108,14 +1146,19 @@ def _prepare(base, spec):
         if vt_env not in os.environ.get('VT_SANDBOX_HIDE', '').split(':'):
             os.environ['VT_SANDBOX_HIDE'] = ':'.join(p for p in [os.environ.get('VT_SANDBOX_HIDE', ''), vt_env] if p)
     if args.v5:
-        args.bin_dirs.insert(0, rv.HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
-        args.vt_paragraph = (rv.HERE / 'prompt_vtools.txt').read_text().strip()
+        if args.tools == 'models':                    # flat model commands (see main): raw outputs, or overlays
+            overlay = args.observation == 'overlay'
+            args.bin_dirs.insert(0, rv.HERE / ('bin_tools_sealed' if overlay else 'bin_tools'))
+            args.vt_paragraph = (rv.HERE / ('prompt_tools_overlay.txt' if overlay else 'prompt_tools.txt')).read_text().strip()
+        else:
+            args.bin_dirs.insert(0, rv.HERE / ('bin_sealed' if args.observation == 'overlay' else 'bin'))
+            args.vt_paragraph = (rv.HERE / 'prompt_vtools.txt').read_text().strip()
         rv.SPEECH_OVERVIEW = True
         for n, i in enumerate(sorted({questions[i - 1]['video_path']: i for i in todo}.values()), 1):
             v = args.dataset / questions[i - 1]['video_path']
             print(f'[{args.name} index {n}] vt index build {v.name}', flush=True)
             subprocess.run([str(rv.HERE / 'bin' / 'vt'), 'index', 'build', str(v)], stdout=subprocess.DEVNULL)
-    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, codex_route=('openai-direct' if args.openai_direct else CODEX_ROUTE) if args.agent == 'codex' else None, plan_file=str(args.plan_file) if args.plan_file else None, plan_source=('own agent that may watch the video (--plan-agent)' if args.plan_agent else 'own (--plan-file)' if args.plan_file else 'deepseek cache (--deepseek-plans)' if args.deepseek_plans else None), plan_agent=args.plan_agent, nudge=args.nudge, observation=args.observation, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
+    json.dump(dict(dataset=str(args.dataset), bench=args.bench, sample=args.sample, picked=picked, agent=args.agent, model=args.model, v5=args.v5, no_overview=args.no_overview, no_check=args.no_check, codex_route=('openai-direct' if args.openai_direct else CODEX_ROUTE) if args.agent == 'codex' else None, plan_file=str(args.plan_file) if args.plan_file else None, plan_source=('own agent that may watch the video (--plan-agent)' if args.plan_agent else 'own (--plan-file)' if args.plan_file else 'deepseek cache (--deepseek-plans)' if args.deepseek_plans else None), plan_agent=args.plan_agent, nudge=args.nudge, observation=args.observation, tools=args.tools if args.v5 else None, sandbox_hide=os.environ.get('VT_SANDBOX_HIDE', ''), first_party=args.first_party,
                    scheduler=f'shared queue ({base.jobs.name}, {base.workers} workers)' if base.jobs else f'{base.workers} workers',
                    effort='max' if args.agent in ('claude', 'codex') else 'cli default', timeout=args.timeout,
                    cli={'claude': '2.1.300', 'codex': '0.154.0',

@@ -94,7 +94,8 @@ def _execute(argv, cwd, vt_out, convert=False):
                 if convert and code == 0 and observe.OVERLAY:
                     # sealed overlay arm: draw the overlays here, so the agent never receives the measured values
                     obj = json.loads(out.getvalue())
-                    obj = observe.to_overlay(obj, dict(cmd=argv[0], video=argv[1] if len(argv) > 1 else None, argv=argv))
+                    a = argv[1:] if argv[0] == 'vm' else argv       # vm <command> VIDEO ...: the flat command
+                    obj = observe.to_overlay(obj, dict(cmd=a[0], video=a[1] if len(a) > 1 else None, argv=a))
                     out.seek(0)
                     out.truncate()
                     out.write(json.dumps(obj, indent=1, ensure_ascii=False) + '\n')

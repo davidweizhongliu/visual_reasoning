@@ -1,0 +1,44 @@
+Tool-menu ablation: the vision models and signal tools behind vt, each a command of its own (flat, like the
+expanding harness's fixed tools). Results are shown as images only: each command draws what the model found on frames
+or charts under ./vt_out/ and prints the image paths; open each image and judge what it shows yourself (positions,
+sizes, depth, scores and timing are drawn, not stated). Every drawn frame has rulers in source pixels along its top and
+left edges, for the coordinates of follow-up commands. Combining the outputs into an answer (which detection is which,
+distances, contact, counts, timing) is up to you.
+
+Looking
+  video-info VIDEO                                          size, fps, duration, audio
+  frames VIDEO --start S --end E [--fps F | --n N] [--roi x0,y0,x1,y1] [--tile W]   labelled frame sheets
+  sweep VIDEO [--every S] [--tile W]                        the whole clip, one frame every S seconds, paged
+  zoom VIDEO --box x0,y0,x1,y1 --start S --end E [--fps F]  one fixed region over a span, enlarged
+
+Models
+  sam3 VIDEO "<text>" --at T [--threshold P] [--top K]
+        SAM3 (text-prompted instance segmentation) on one frame: the frame with every instance's mask filled, boxed
+        and numbered (#0 = best match)
+  sam3-video VIDEO "<text>" --start S --end E [--fps F] [--threshold P] [--top K]
+        SAM3 on every sampled frame of a window (default 2/s, at most 160 frames): frame sheets with each frame's masks
+        and boxes. Detections are NOT linked across frames (#k counts within one frame)
+  siglip VIDEO "<text>" ["<text>" ...] [--start S --end E]
+        SigLIP 2 image-text match probability (0..1) for every embedded frame of the clip, per text: a chart over time
+  siglip-embed VIDEO [--start S --end E]
+        SigLIP 2 image embeddings of every embedded frame, shown as a frame-by-frame similarity matrix with time axes
+        (bright = alike), e.g. to find where a moment is shown again
+  depth-anything VIDEO --at T [--point x,y ...] [--box x0,y0,x1,y1 ...]
+        Depth Anything relative depth: the frame beside its depth colours (red = near, blue = far, no units), with
+        your points and boxes marked on both
+  moge VIDEO --at T [--point x,y ...] [--box x0,y0,x1,y1 ...]
+        MoGe-3 metric depth: the frame beside its depth colours with a colour scale in metres, with your points and
+        boxes marked on both
+  vitpose VIDEO --at T --box x0,y0,x1,y1 [--box ...]
+        ViTPose body keypoints (17 COCO joints) for the person in each box, drawn as a skeleton on the frame
+  text-detect VIDEO --at T [--min-score P]                  PP-OCRv5 text detection: the frame with text regions boxed
+  ocr VIDEO --at T --box x0,y0,x1,y1 [--box ...]             GLM-OCR text recognition of each box (prints the text)
+  whisper VIDEO [--start S --end E]                         Whisper transcript lines with times (prints the lines)
+  flow VIDEO --start S --end E [--fps F] [--roi x0,y0,x1,y1]
+        dense optical flow (Farneback) between consecutive sampled frames: a chart of mean dx, dy and magnitude
+  framediff VIDEO --start S --end E [--roi x0,y0,x1,y1]
+        grey-level difference between every pair of consecutive frames (after removing a global shift): a chart
+  camera-shift VIDEO --start S --end E [--fps F] [--roi x0,y0,x1,y1]
+        global image shift between consecutive sampled frames (phase correlation): a chart, a camera-motion signal
+
+Coordinates are source pixels (video-info gives the size). Times are seconds from the start of the file.

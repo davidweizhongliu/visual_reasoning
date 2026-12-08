@@ -43,3 +43,4 @@ config.yaml
 *.parquet
 /native_cli/
 /results/tables.txt
+harness/.flat_private/

@@ -42,6 +42,7 @@ Models
 Coordinates are source pixels (video-info gives the size). Times are seconds from the start of the file.
 """
 import argparse
+import json
 import os
 import sys
 
@@ -52,6 +53,37 @@ from . import media
 GPU = {'sam3', 'sam3-video', 'siglip', 'siglip-embed', 'depth-anything', 'moge', 'vitpose', 'text-detect', 'ocr', 'whisper'}
 LOOKING = {'video-info': 'info', 'frames': 'frames', 'sweep': 'sweep', 'zoom': 'zoom'}
 NAMES = GPU | set(LOOKING) | {'flow', 'framediff', 'camera-shift'}
+# Overlay mode (VT_OBSERVATION=overlay, 2026-12-06): the numeric sidecars (masks, depth and point maps, embeddings, full
+# score series) are written to a private folder outside the agent's workspace (VT_FLAT_PRIVATE, hidden from the agent's
+# sandbox by native.py; else a temp folder), read by the overlay renderer (observe_flat) and deleted after drawing.
+# Unset (text mode): they go to ./vt_out/ as before.
+SIDE = None
+SIDECARS = {'sam3', 'sam3-video', 'siglip', 'siglip-embed', 'depth-anything', 'moge', 'framediff'}
+
+
+def _side(name):
+    d = SIDE or media.OUT_DIR
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, name)
+
+
+def _save_png(img, name):
+    """Text mode: media.save, as the DeepSeek and Sol flat-tools runs did (numbered, never overwritten); overlay mode:
+    the private sidecar folder."""
+    if SIDE is None:
+        return media.save(img, name)
+    path = _side(name)
+    img.save(path)
+    return path
+
+
+def _save_json(obj, name):
+    if SIDE is None:
+        return media.save_json(obj, name)
+    path = _side(name)
+    with open(path, 'w') as f:
+        json.dump(obj, f)
+    return path
 
 
 def _r(v, n=3):
@@ -83,7 +115,7 @@ def sam3(video, text, at, threshold, top):
     inst = []
     for k, (mask, box) in enumerate(found):
         ys, xs = np.nonzero(mask)
-        path = media.save(Image.fromarray((mask * 255).astype(np.uint8)), f'sam3_mask_{at:.2f}_{k}.png')
+        path = _save_png(Image.fromarray((mask * 255).astype(np.uint8)), f'sam3_mask_{at:.2f}_{k}.png')
         inst.append(dict(id=k, box=[_r(v, 1) for v in box], mask_area_px=int(mask.sum()),
                          centroid=[_r(xs.mean(), 1), _r(ys.mean(), 1)] if len(xs) else None, mask_png=path))
     return dict(command='sam3', model='SAM3', text=text, at=at, threshold=threshold, n=len(inst), instances=inst,
@@ -106,8 +138,7 @@ def sam3_video(video, text, start, end, fps, threshold, top):
             dets.append(dict(mask_key=f'f{k}_d{j}', box=[_r(v, 1) for v in box], mask_area_px=int(mask.sum()),
                              centroid=[_r(xs.mean(), 1), _r(ys.mean(), 1)] if len(xs) else None))
         frames.append(dict(t=_r(t, 2), detections=dets))
-    os.makedirs(media.OUT_DIR, exist_ok=True)
-    path = os.path.join(media.OUT_DIR, f'sam3_video_masks_{start:.1f}_{end:.1f}.npz')
+    path = _side(f'sam3_video_masks_{start:.1f}_{end:.1f}.npz')
     np.savez_compressed(path, **masks)
     return dict(command='sam3-video', model='SAM3', text=text, start=start, end=end, fps=_r(fps, 2),
                 frames=frames, masks_npz=path,
@@ -126,8 +157,8 @@ def siglip(video, texts, start, end):
         keep &= times <= end
     rows = [dict(t=_r(t, 2), **{q: _r(prob[j][i]) for j, q in enumerate(texts)})
             for i, t in enumerate(times) if keep[i]]
-    path = media.save_json(dict(times=times[keep].tolist(), scores={q: prob[j][keep].tolist() for j, q in enumerate(texts)}),
-                           'siglip_scores.json')
+    path = _save_json(dict(times=times[keep].tolist(), scores={q: prob[j][keep].tolist() for j, q in enumerate(texts)}),
+                      'siglip_scores.json')
     show = rows if len(rows) <= 240 else rows[::max(1, len(rows) // 240)]
     return dict(command='siglip', model='SigLIP 2 (google/siglip2-so400m-patch14-384)', texts=texts, n_frames=len(rows),
                 scores=show, full_scores_json=path,
@@ -143,8 +174,7 @@ def siglip_embed(video, start, end):
         keep &= times >= start
     if end is not None:
         keep &= times <= end
-    os.makedirs(media.OUT_DIR, exist_ok=True)
-    pe, pt = os.path.join(media.OUT_DIR, 'siglip_embeddings.npy'), os.path.join(media.OUT_DIR, 'siglip_times.npy')
+    pe, pt = _side('siglip_embeddings.npy'), _side('siglip_times.npy')
     np.save(pe, np.asarray(emb, np.float32)[keep])
     np.save(pt, times[keep])
     return dict(command='siglip-embed', model='SigLIP 2 (google/siglip2-so400m-patch14-384)', n_frames=int(keep.sum()),
@@ -168,8 +198,7 @@ def depth_anything(video, at, points, boxes):
     d = disparity(img)
     if d is None:
         raise SystemExit('Depth Anything is not available here')
-    os.makedirs(media.OUT_DIR, exist_ok=True)
-    path = os.path.join(media.OUT_DIR, f'depth_anything_{at:.2f}.npy')
+    path = _side(f'depth_anything_{at:.2f}.npy')
     np.save(path, d.astype(np.float32))
     P, B = _pts_boxes(info, points, boxes)
     h, w = d.shape
@@ -189,8 +218,7 @@ def moge(video, at, points, boxes):
     if r is None:
         raise SystemExit('MoGe is not available here')
     pts, valid = r
-    os.makedirs(media.OUT_DIR, exist_ok=True)
-    pm, vm_ = os.path.join(media.OUT_DIR, f'moge_points_{at:.2f}.npy'), os.path.join(media.OUT_DIR, f'moge_valid_{at:.2f}.npy')
+    pm, vm_ = _side(f'moge_points_{at:.2f}.npy'), _side(f'moge_valid_{at:.2f}.npy')
     np.save(pm, pts.astype(np.float32))
     np.save(vm_, valid)
     P, B = _pts_boxes(info, points, boxes)
@@ -209,11 +237,14 @@ def moge(video, at, points, boxes):
                 note='Metres in camera space (x right, y down, z forward), roughly 10-20% off.')
 
 
+
 def vitpose(video, at, boxes):
-    from .spatial import _pose
     info = media.probe(video)
     img = media.frame_at(video, at, info=info)
     B = [media.parse_box(b, info) for b in boxes]
+    # 2026-12-06 (the user): the same 5 joints as the text arm (spatial._pose: nose, eyes, wrists), so the flat-tools
+    # arm is identical across models (its HELP says 17: known text-arm bug, noted for the paper).
+    from .spatial import _pose
     people = _pose(img, [b[:4] for b in B])
     if people is None:
         raise SystemExit('ViTPose is not available here')
@@ -282,7 +313,7 @@ def framediff(video, start, end, roi):
         box = (int(x0), int(y0), int(x1), int(y1))
     vals, shifts, _ = _stream(video, start, end - start, box)
     fps = info['fps']
-    path = media.save_json(dict(fps=fps, start=start, values=[float(v) for v in vals]), 'framediff.json')
+    path = _save_json(dict(fps=fps, start=start, values=[float(v) for v in vals]), 'framediff.json')
     show = [dict(t=_r(start + i / fps, 3), diff=_r(v, 2)) for i, v in enumerate(vals)]
     if len(show) > 300:
         show = show[::max(1, len(show) // 300)]
@@ -331,6 +362,28 @@ def main(argv):
         return code
     p = argparse.ArgumentParser(prog=cmd, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('video')
+    # the overlay renderer needs the flat command's name and video (cli.main set cmd='vm')
+    media.CONTEXT = dict(cmd=cmd, video=argv[1] if len(argv) > 1 else None, argv=list(argv))
+    from . import observe
+    global SIDE
+    SIDE = None
+    if observe.OVERLAY and cmd in SIDECARS:
+        import tempfile
+        base = os.environ.get('VT_FLAT_PRIVATE') or None
+        if base:
+            os.makedirs(base, exist_ok=True)
+        SIDE = tempfile.mkdtemp(prefix=f'{cmd}_', dir=base)
+    try:
+        return _run(cmd, argv, p)
+    except BaseException:                 # failed: nothing will be drawn, so the sidecars go now (on success the
+        if SIDE:                          # overlay renderer deletes them after drawing)
+            import shutil
+            shutil.rmtree(SIDE, ignore_errors=True)
+            SIDE = None
+        raise
+
+
+def _run(cmd, argv, p):
     emit = media.emit
     if cmd == 'sam3':
         p.add_argument('text'); p.add_argument('--at', type=float, required=True)

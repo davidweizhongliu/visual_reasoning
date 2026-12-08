@@ -397,6 +397,7 @@ def _vt_until_done(vt, args, cwd, env, tries=12):
 
 
 SPEECH_OVERVIEW = False              # set by --speech-overview
+TOOLS = 'vt'                         # 'models' = the tool-menu ablation (set by native.py --tools models)
 _OVL_LOCK = threading.Lock()         # overlay observation format: drawing into one output folder at a time
 TOOLS = 'vt'                         # set by --tools: 'models' = the flat-tools ablation
 PLAN_FROM = 'the question alone'     # what the plan was made from, as event.txt tells the agent (--plan)

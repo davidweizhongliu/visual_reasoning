@@ -7,6 +7,9 @@ rulers, coloured borders, depth colours - and the agent judges them itself. Allo
 and scale rulers, and the time labels of frame sheets. Not changed (no visual form other than the raw pixels): OCR text
 (`vt read`), speech (`vt index`), video metadata (`vt info`), and the looking commands (frames, sweep, zoom).
 
+The flat model commands of the tool-menu ablation (vm.py: sam3, siglip, depth-anything, moge, ...) are drawn by
+observe_flat.py under the same rule (ocr, whisper, video-info, frames, sweep and zoom unchanged).
+
 to_overlay(result, ctx) is called by media.emit for every command; ctx = dict(cmd, video, argv) set by cli.main.
 """
 import json
@@ -21,7 +24,8 @@ OVERLAY = os.environ.get('VT_OBSERVATION') == 'overlay'      # draw images in th
 CONVERT = OVERLAY and not os.environ.get('VT_RAW_JSON')
 
 # printed unchanged in both arms
-UNCHANGED = {'info', 'frames', 'sweep', 'zoom', 'read', 'index'}
+UNCHANGED = {'info', 'frames', 'sweep', 'zoom', 'read', 'index',
+             'ocr', 'whisper', 'video-info'}      # flat tools (observe_flat.py): OCR text, transcript, metadata
 # always kept: status of the call and file pointers
 KEEP = {'command', 'status', 'running_s', 'next_step', 'images', 'image', 'curve', 'thumbnails',
         'hands_close_up_every_frame'}
@@ -295,8 +299,13 @@ RENDER = {'camera': _camera, 'contact': _contact, 'handling': _handling}
 def to_overlay(res, ctx):
     """The result as the overlay arm receives it."""
     cmd = (ctx or {}).get('cmd') or res.get('command')
+    if cmd == 'vm' and isinstance(res, dict):       # flat tools: the command named in the result
+        cmd = res.get('command')
     if not isinstance(res, dict) or cmd in UNCHANGED or res.get('status') == 'STILL RUNNING':
         return res
+    from . import observe_flat
+    if cmd in observe_flat.RENDER:                  # flat model commands (tool-menu ablation in overlay mode)
+        return observe_flat.convert(res, dict(ctx or {}, cmd=cmd))
     extra = []
     try:
         if cmd == 'objects' and 'tracks' in res:
