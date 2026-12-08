@@ -145,6 +145,10 @@ def sandbox_cmd(cmd, workspace, args, dsh_home):
              HOME / '.cache' / 'huggingface' / 'token', HOME / '.cache' / 'huggingface' / 'stored_tokens']
     hide += sorted(Path('/tmp').glob('claude-*'))
     hide += sorted((HOME / '.cache' / 'huggingface' / 'hub').glob('datasets--*'))
+    # an HF_HOME elsewhere (e.g. on a data volume) holds the same dataset snapshots (Video-Index gold answers): hide
+    # those too (2026-12-05)
+    for hf in {Path(os.environ.get('HF_HOME', HOME / '.cache' / 'huggingface'))}:
+        hide += sorted((hf / 'hub').glob('datasets--*'))
     hide += [Path(p) for p in os.environ.get('VT_SANDBOX_HIDE', '').split(':') if p]
     if os.environ.get('VT_OBSERVATION') == 'overlay' or TOOLS == 'models':
         # Sealed arms. Overlays: the agent's vt is a standard-library client (bin_sealed); every command runs on the vt
