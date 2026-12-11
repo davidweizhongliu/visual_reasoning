@@ -157,8 +157,8 @@ for arm in base text overlay flat videoplan; do ./vt-eval run --model sol --arm 
 
 Notes:
 - Argon's Video-Index baseline is the leaderboard's official result (rerunning it is optional). DeepSeek and Sol are
-  not on the leaderboard: DeepSeek's baseline is our own bare run (`bare/vidx_bare_deepseek_per_question.csv`, column
-  `bare1_correct`, run on a 150-question pre-release and filtered to these 144), and Sol's is our own run with the
+  not on the leaderboard: DeepSeek's baseline is our own bare run (`bare/vidx_bare_deepseek_per_question.csv` in the runs on Hugging Face,
+  fetched into `runs/bare/` by `harness/download.sh tables`; column `bare1_correct`, run on a 150-question pre-release and filtered to these 144), and Sol's is our own run with the
   leaderboard's protocol.
 - Time limits as reported: DeepSeek 3600 s per question except its video plan (none); Sol and Argon none. Routes
   (`routes:` in config.yaml): Sol's arms used OpenAI directly and OpenRouter, Argon's the Kaggle proxy and Vertex AI.

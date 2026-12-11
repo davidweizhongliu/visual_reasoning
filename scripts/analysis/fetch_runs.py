@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Download what the analysis scripts read from the Hugging Face runs repo: predictions.jsonl and run.json of every
-run folder in common.all_runs() (no traces, no videos), plus DeepSeek's official Video-Index result (bare/), into one
+run folder in common.all_runs() (no traces, no videos), plus DeepSeek's own bare Video-Index run (bare/), into one
 flat folder: <dest>/<run_name>/{predictions.jsonl, run.json} and <dest>/bare/. Files already in <dest> are kept.
 Called by harness/download.sh tables.
    python fetch_runs.py --dest runs
