@@ -45,7 +45,7 @@ plan agreed on 2026-11-13 and is labeled secondary.
 - The main 444: Video-Index v1.1 (144), VSTAT YouTube numeric (100), YouTube MCQ (100), self-recorded (100).
 - Per question, the same scores as `docs/REBUTTAL_RESULTS_20261207.md` (scripts `now_tables.py` / `results_md.py`):
   first valid answer; unanswered and ruled-wrong questions score 0; VI Bare from the official leaderboard
-  (DeepSeek: its official per-question file).
+  for Argon, and from our own runs for DeepSeek (`bare/vidx_bare_deepseek_per_question.csv`) and Sol.
 - Two scores per question: exact (MCQ letter; numeric exact integer) and MRA (MCQ = exact; numeric = official MRA).
 - The DeepSeek-plan columns (Sol, Argon) are reference only: not tested.
 

@@ -50,15 +50,18 @@ Edit `config.yaml` (gitignored; every option is documented in [config.example.ya
 |---|---|
 | `paths` | output folder for runs, datasets folder, caches, agent CLI home |
 | `keys` | **files** holding your API keys, outside the repository (e.g. `~/.secrets/deepseek.env` with `export DEEPSEEK_API_KEY=...`, `chmod 600`). The keys never go in `config.yaml`. |
-| `routes` | Gemini/GPT through Kaggle's model proxy (as in the paper) or GPT through OpenRouter |
+| `routes` | how Gemini and GPT are reached: Kaggle's model proxy, OpenRouter, OpenAI's API (GPT) or Vertex AI (Gemini, through a local relay) |
 | `gpu` | GPUs for the `vt` model servers, servers per GPU |
 | `slurm` | run the `vt` model servers as a SLURM job instead (account, partition, QOS, GPUs, time limit); see [below](#vt-servers-on-a-slurm-gpu-node) |
 | `cpu`, `run` | threads per process, questions in parallel, time limit per question |
 | `sandbox` | extra paths agents must not see |
 
-Keys needed: `DEEPSEEK_API_KEY` for DeepSeek; `MODEL_PROXY_URL` and `MODEL_PROXY_API_KEY` for Gemini and GPT (the
-paper's runs went through Kaggle's model proxy), or `OPENROUTER_API_KEY` with `routes.gpt: openrouter`. Agents run in a
-sandbox that hides the key files, `config.yaml`, the datasets and other runs. An environment variable that is already
+Keys needed, by route: `DEEPSEEK_API_KEY` for DeepSeek; `MODEL_PROXY_URL` and `MODEL_PROXY_API_KEY` for Kaggle's model
+proxy (`kaggle`, the default for Gemini and GPT); `OPENROUTER_API_KEY` for `openrouter`; `OPENAI_API_KEY` for
+`routes.gpt: openai`; for `routes.gemini: vertex`, a Google Cloud service-account key file given to the relay
+(`VERTEX_SA_FILE=<key file> python3 archive/runs/_vertex_relay.py 47900`, started before the run; the agents never see
+the key). Which routes the reported runs used is listed under [The paper's experiments](#the-papers-experiments).
+Agents run in a sandbox that hides the key files, `config.yaml`, the datasets and other runs. An environment variable that is already
 set overrides `config.yaml`. Check what it sets with `./vt-eval config` (key values are never printed).
 
 Then download the data and model weights (once, about 65 GB; Hugging Face access to the gated `facebook/sam3`,
@@ -145,8 +148,6 @@ Check your cluster's rules for long-running processes on the machine that runs t
 
 ### The paper's experiments
 
-| Experiment | Commands |
-|---|---|
 Every reported result is one model x arm x set: `deepseek`, `sol`, `argon` x `base`, `text`, `overlay`, `flat`,
 `videoplan` x `video-index`, `vstat-numeric`, `vstat-mc`, `vstat-selfrec`. For example, every arm of one model:
 
@@ -155,8 +156,10 @@ for arm in base text overlay flat videoplan; do ./vt-eval run --model sol --arm 
 ```
 
 Notes:
-- DeepSeek's and Argon's Video-Index baselines are the leaderboard's official results (rerunning them is optional);
-  Sol is not on the leaderboard, and its baseline is our own run with the leaderboard's protocol.
+- Argon's Video-Index baseline is the leaderboard's official result (rerunning it is optional). DeepSeek and Sol are
+  not on the leaderboard: DeepSeek's baseline is our own bare run (`bare/vidx_bare_deepseek_per_question.csv`, column
+  `bare1_correct`, run on a 150-question pre-release and filtered to these 144), and Sol's is our own run with the
+  leaderboard's protocol.
 - Time limits as reported: DeepSeek 3600 s per question except its video plan (none); Sol and Argon none. Routes
   (`routes:` in config.yaml): Sol's arms used OpenAI directly and OpenRouter, Argon's the Kaggle proxy and Vertex AI.
 - No arm runs the consistency check (check turn) any more: the method's answer is the one before it, which is what

@@ -30,7 +30,8 @@ pre-registered McNemar test (p = 0.020); the other arm differences are within no
 - Multiple choice: exact match. Numeric (YT numeric, self-recorded): MRA, with exact match shown as a second row.
   Pooled rows use MRA for numeric questions.
 - The first valid answer per question; for runs with a check turn, the answer before it.
-- VI Bare for every model is the official Video-Index leaderboard result.
+- VI Bare: Argon's is the official Video-Index leaderboard result. DeepSeek and Sol are not on the leaderboard; their
+  VI Bare are our own runs (see the corrections below).
 - Unanswered questions count as wrong. Failures on our side (API, relay, connection, a stopped process) were rerun.
   Oversized requests, Gemini context overflow and Node out-of-memory crashes count as wrong and were not rerun.
 - "Answered" counts questions with a valid answer; the rest are in the scoring notes per model.
@@ -142,11 +143,38 @@ The audit looked for internet access, reads of hidden files (datasets, other run
 
 ## Corrections and disclosures (2026-12-07, after review; numbers above unchanged)
 
+- **Figure draft provenance (2026-12-08).** The local `../pat_overview_workflow.svg` shows the VSTAT potato-and-spoon question (q338), answer 2, and text feedback "4.03–4.23 s: outlines meet". The downloaded DeepSeek Text trace `vstat/vstat_ytnum100_vtools_v05_01/traces/q0338/session.jsonl` confirms the question and first answer 2, but its recorded `vt contact 0002_pt2.mp4 "spoon" "potato" --start 0 --end 5` output says "outlines meet in 0 of 30 sampled frames", with multiple detection failures. The draft's contact interval is not verified by this trace and must not be attributed to that call. This is a figure provenance discrepancy, not a change to any score. The local source video is `datasets/vstat/videos/youtube/cooking/0002_pt2.mp4`. Resolved 2026-12-10: the paper's
+  figure (`pat_aci_v7_q338`) now shows the trace's own `vt objects 0002_pt2.mp4 "spoon" "potato" --at 4.1` output
+  (potato #4 at 0.0 m closest gap, #2 at 0.1 m, #3 at 0.2 m), checked against the same trace; the figure omits the video
+  argument and its caption says so.
+- **DeepSeek saw the repository's CLAUDE.md (found 2026-12-10).** dsh loads `AGENTS.md`/`CLAUDE.md` from the project
+  root, found through the `.git` above the run folder; the sandbox hid `.git`'s contents but not the folder, so the
+  repository was still the root. The repository's CLAUDE.md (two versions; it says "Video-Index and VSTAT are test
+  sets", gives the deadline and the ablation layout, and holds no answers) was injected as workspace instructions into
+  1,576 of 2,512 scored DeepSeek sessions: Overlay and Flat tools on Video-Index, YT MCQ and self-recorded (not YT
+  numeric), and every video-plan session and planner; never Bare or Text. Agents quoted it, and about 25 sessions,
+  mostly planners, then searched `README.md` and `docs/` for the benchmark names (some read `docs/DESIGN.md`). The
+  leak audit above did not cover this. Talk about "the benchmark" is as frequent without it (97% of all 2,068
+  answering sessions, 94% in Bare), and no session states a remembered answer to its own question. DeepSeek's
+  ablation arms therefore differ from its Text arm in this context as well. Scores unchanged.
+- **Argon's context overflows were caused by audio (found 2026-12-10).** 14 of Argon's 15 overflows (Flat tools VI
+  q18, q19, q24, q28, q29, q30, q104, q134, q139; video plan VI q23, q90, q100, q134, q142) came right after the
+  agent opened an extracted .wav/.mp3 with Gemini CLI's `read_file`; the API counted it at about one token per byte
+  (e.g. q100: 3.7 MB of 16 kHz WAV, 3.56M tokens). All 14 ran after the 2026-12-06 ~19:20 UTC switch to other Vertex
+  projects; 0 of about 109 audio reads before it overflowed (Bare, Text, Overlay, the first video-plan sessions), 14 of
+  32 after. Why the same kind of file was counted normally in other sessions is not known. The 15th (video plan VI
+  q30) read no audio: its session ended normally and the harness's answer-now resume overflowed (2.49M tokens). All
+  15 count as wrong (rule above); 9 fall on Argon's Flat tools VI and 6 on its video-plan VI.
+
+
 Found while merging the code and checking every run's `run.json` and the planner traces. None changes a score.
 
 - **Sol's VI Bare is not a leaderboard result.** Sol is not on the Video-Index leaderboard; its VI Bare is our own
   run with the leaderboard's protocol (`vi144_native_gpt61sol_bare`, same CLI, flags and prompts). "VI Bare for every
-  model is the official Video-Index leaderboard result" above holds for DeepSeek and Argon only.
+  model is the official Video-Index leaderboard result" (the earlier wording above) holds for Argon only.
+- **DeepSeek's VI Bare is not a leaderboard result either (corrected 2026-12-10).** DeepSeek is not among the
+  leaderboard's 21 agents. Its VI Bare is our own bare run, `bare/vidx_bare_deepseek_per_question.csv`, column
+  `bare1_correct`, run on a 150-question pre-release and filtered to these 144. Scores unchanged.
 - **Sol's routes.** Sol's Bare runs went through the Kaggle proxy. Every own-plan arm was split per run folder: folders
   without `_or` went to OpenAI's API directly (`--openai-direct`), `_or` folders through OpenRouter; same model, CLI and
   settings. "Sol ran through the Kaggle proxy and OpenRouter" above is wrong for the own-plan arms.

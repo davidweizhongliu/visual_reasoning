@@ -10,7 +10,7 @@ earlier DeepSeek-plan arms) is outside the reported analysis.
 Reads local files only (override the locations with environment variables):
   VT_RUNS      run folders, one per run (default runs/ in this repository; harness/download.sh tables fills it with
                each run's predictions.jsonl and run.json, see fetch_runs.py)
-  VT_DS_BARE   DeepSeek's official per-question Video-Index result (default <VT_RUNS>/bare/, as downloaded)
+  VT_DS_BARE   DeepSeek's per-question Video-Index bare result (our own run, not the leaderboard) (default <VT_RUNS>/bare/, as downloaded)
   datasets/video_index_v1_1  Video-Index questions (capability labels, index_map.json) and the leaderboard's
                gemini-4-argon trace archive (Argon's official Video-Index result)
 
@@ -22,7 +22,8 @@ Scoring (as in the results doc):
   - multiple choice: first letter of the answer vs. the gold letter. Numeric: last integer, exact match and VSTAT's
     official MRA (harness/score.py). Pooled rows: MCQ exact, numeric MRA.
   - a row with an error or no answer scores 0; a missing question scores 0. No time limit.
-  - Video-Index Bare for DeepSeek and Argon: the official leaderboard results, not our runs.
+  - Video-Index Bare for Argon: the official leaderboard result, not our run. DeepSeek: our own bare run (VT_DS_BARE).
+    Sol: our own run with the leaderboard's protocol.
 """
 import csv
 import json
@@ -177,7 +178,8 @@ def leaderboard(lb_name):
 
 
 def deepseek_vi_bare():
-    """DeepSeek's official per-question Video-Index result (the file numbers 150 questions of an earlier version)."""
+    """DeepSeek's per-question Video-Index bare result: our own run, not the leaderboard (the file numbers the 150
+    questions of a pre-release version)."""
     keep = [r for r in csv.DictReader(open(DS_BARE)) if int(r['index']) not in {72, 73, 74, 75, 100, 150}]
     assert len(keep) == 144
     return {k: r['bare1_correct'] == '1' for k, r in enumerate(keep, 1)}
